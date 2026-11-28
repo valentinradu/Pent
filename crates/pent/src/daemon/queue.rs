@@ -32,7 +32,7 @@ use std::time::{Duration, SystemTime};
 
 use super::random;
 use pent_profile::{
-    exact_target, Access, AgentReason, Answer, Ask, Class, Decision, MenuIndex, Question,
+    exact_target, Access, Advice, AgentReason, Answer, Ask, Class, Decision, MenuIndex, Question,
     QuestionId, RejectReason, Request, Rule, RuleKey, RuleSet, Scope, SessionId, Skip, Source,
     Target, Verdict,
 };
@@ -49,6 +49,8 @@ struct Entry {
     /// The reason of the agent of the session, after a skip. It is
     /// untrusted.
     reason: Option<AgentReason>,
+    /// The advice of the judge.
+    advice: Option<Advice>,
 }
 
 /// The most open questions of one session. A run waits on far fewer; the
@@ -212,6 +214,7 @@ impl Queue {
                 question: question.clone(),
                 orphaned: None,
                 reason: None,
+                advice: None,
             },
         );
         Ok((question, true))
@@ -364,6 +367,56 @@ impl Queue {
             .ok_or(RejectReason::UnknownQuestion)?;
         entry.reason = Some(skip.reason.clone());
         Ok(())
+    }
+
+    /// Check an answer of the judge in the mode `auto` for the question
+    /// `id`, without a change to the queue: the decision `decision` and the
+    /// place `width` of the menu, with the scope `remember` and the source
+    /// [`Source::Model`]. The caller lets the judge decide only a normal
+    /// access.
+    ///
+    /// # Errors
+    /// Returns the reasons of [`Queue::check`].
+    pub(crate) fn check_model(
+        &self,
+        id: QuestionId,
+        decision: Decision,
+        width: MenuIndex,
+    ) -> Result<Plan, RejectReason> {
+        let mut plan = self.check(&Answer {
+            id,
+            decision,
+            width,
+            scope: Scope::Remember,
+            source: Source::Human,
+        })?;
+        plan.source = Source::Model;
+        Ok(plan)
+    }
+
+    /// Keep the advice of the judge on its open question. Returns false
+    /// when the question is not open any more.
+    pub(crate) fn set_advice(&mut self, advice: &Advice) -> bool {
+        let Some(entry) = self
+            .seq_of
+            .get(&advice.id)
+            .and_then(|seq| self.open.get_mut(seq))
+        else {
+            return false;
+        };
+        entry.advice = Some(advice.clone());
+        true
+    }
+
+    /// The open question `id`.
+    pub(crate) fn question(&self, id: QuestionId) -> Option<&Question> {
+        self.entry(id).map(|e| &e.question)
+    }
+
+    /// The advice of each open question that has one, in the order of the
+    /// questions.
+    pub(crate) fn advices(&self) -> impl Iterator<Item = &Advice> + '_ {
+        self.open.values().filter_map(|e| e.advice.as_ref())
     }
 
     /// The skip of each open question that has a reason, in the order of

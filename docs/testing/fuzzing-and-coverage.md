@@ -130,6 +130,9 @@ to `pentd.sock`, and a new protocol on `agent.sock` (`AgentRequest`). No
 fuzz target reads `agent.sock` yet, and `protocol_line` did not run with
 the new messages.
 
+Step 7.2 adds the message `Advice` to `pentd.sock`; `protocol_line` did
+not run with it.
+
 Step 7.1 adds the reader of the header of a GGUF file
 (`pent_profile::gguf::read_summary`). It reads a file that the user
 downloads, so it needs a fuzz target too. No target reads it yet.

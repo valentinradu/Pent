@@ -3056,3 +3056,91 @@ fn the_agent_can_deny_and_skip_but_never_allow() -> TestResult {
     assert!(left.is_empty(), "{left:?}");
     Ok(())
 }
+
+/// The judge (step 7.2): with `[judge] model` in the global `pent.toml`,
+/// pentd asks the model about a question of a real run, and
+/// `pent questions --json` shows its advice next to the open question. The
+/// mode `recommend` decides nothing: the human answers. The test needs a
+/// GGUF model in `PENT_TEST_JUDGE_MODEL`; CI downloads one.
+#[test]
+fn the_judge_advises_on_a_question_of_a_real_run() -> TestResult {
+    let test = "the_judge_advises_on_a_question_of_a_real_run";
+    if !have_tools(test, &["sh", "cat"]) || !sandbox_ready(test) {
+        return Ok(());
+    }
+    let Some(model) = std::env::var_os("PENT_TEST_JUDGE_MODEL") else {
+        let reason = "no GGUF model in PENT_TEST_JUDGE_MODEL";
+        assert!(
+            std::env::var_os("PENT_REQUIRE_ALL_TESTS").is_none(),
+            "the test does not run, and PENT_REQUIRE_ALL_TESTS is set: {reason}"
+        );
+        eprintln!("SKIP {test}: {reason}");
+        return Ok(());
+    };
+    let rt = Runtime::new()?;
+    let env = TestEnv::new()?;
+    let config = env.config_dir().join("pent");
+    std::fs::create_dir_all(&config)?;
+    std::fs::write(
+        config.join("pent.toml"),
+        format!(
+            "[judge]\nmodel = {:?}\nmode = \"recommend\"\n",
+            PathBuf::from(&model).display().to_string()
+        ),
+    )?;
+    let mut daemon = rt.pent(&["daemon"]);
+    daemon
+        .env("HOME", &env.home)
+        .env("XDG_CONFIG_HOME", env.config_dir());
+    if let Some(log) = std::env::var_os("PENT_TEST_PENTD_LOG") {
+        daemon
+            .env("RUST_LOG", "debug")
+            .stderr(std::fs::File::create(log)?);
+    }
+    let _pentd = Reap(daemon.spawn()?);
+    assert!(rt.wait_for_socket());
+    let notes = env.write_home("notes.txt", "NOTES\n")?;
+    let notes = notes.to_str().ok_or("the path is not UTF-8")?.to_string();
+    let run = env
+        .command(&["run", "-w", "--key", "judged", "--", "cat", &notes])
+        .env("XDG_RUNTIME_DIR", rt.xdg())
+        .env("PENT_FILE_DEADLINE_MS", "60000")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let advised = (|| -> Result<pent_profile::Advice, common::e2e::BoxError> {
+        let code = question_for(&rt, &format!("read {notes}"))?;
+        let deadline = Instant::now() + Duration::from_secs(60);
+        loop {
+            let out = rt
+                .pent(&["questions", "--json"])
+                .stdout(Stdio::piped())
+                .output()?;
+            let advice = stdout(&out)
+                .lines()
+                .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+                .filter_map(|v| {
+                    serde_json::from_value::<pent_profile::Advice>(v.get("advice")?.clone()).ok()
+                })
+                .find(|a| a.id.to_string() == code);
+            if let Some(advice) = advice {
+                // The mode `recommend` decides nothing: the question waits.
+                let answer = rt.pent(&["allow", &code]).output()?;
+                assert!(answer.status.success(), "{answer:?}");
+                return Ok(advice);
+            }
+            if Instant::now() > deadline {
+                return Err("no advice of the judge in 60 s".into());
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    })();
+    let out = run.wait_with_output()?;
+    let advice = match advised {
+        Ok(advice) => advice,
+        Err(e) => return Err(format!("{e}; the run gave {out:?}").into()),
+    };
+    assert!(!advice.reason.as_str().is_empty());
+    assert_eq!(stdout(&out), "NOTES\n", "{out:?}");
+    Ok(())
+}

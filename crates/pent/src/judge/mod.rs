@@ -11,6 +11,8 @@
 //! - **One backend** for the process: llama.cpp starts once, and its logs
 //!   go to `tracing`, not to stderr.
 
+pub(crate) mod advice;
+
 use std::os::fd::AsRawFd as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
@@ -80,6 +82,9 @@ pub(crate) enum JudgeError {
         /// The error of llama.cpp.
         reason: String,
     },
+    /// The inference failed, or the answer did not fit the grammar.
+    #[error("the judge cannot answer: {0}")]
+    Infer(String),
 }
 
 /// A count of parameters as text, to one decimal: `3.2 billion`.
@@ -161,37 +166,35 @@ pub(crate) fn settings() -> Result<pent_settings::JudgeSettings, String> {
 }
 
 /// Load the judge of the global settings in a thread of its own, for
-/// pentd: pentd answers at once, and its exit does not wait for a long
-/// load. The judge is in the cell when the load is done. A panic in the
-/// load gives an error in the log, and pentd runs without a judge.
-pub(crate) fn load_in_background() -> Arc<OnceLock<Judge>> {
-    let cell = Arc::new(OnceLock::new());
-    let target = Arc::clone(&cell);
+/// pentd, and give it to `hub` when it is loaded: pentd answers at once,
+/// and its exit does not wait for a long load. A panic in the load gives
+/// an error in the log, and pentd runs without a judge.
+pub(crate) fn load_in_background(hub: Arc<crate::daemon::hub::Hub>) {
+    // The hub asks the judge in tasks of the runtime of pentd.
+    let runtime = tokio::runtime::Handle::current();
     let spawned = std::thread::Builder::new()
         .name("pentd-judge".to_string())
-        .spawn(move || {
-            match std::panic::catch_unwind(load_configured) {
-                Ok(Some(judge)) => {
-                    // The cell is new and only this thread sets it.
-                    let _ = target.set(judge);
-                }
-                Ok(None) => {}
-                Err(_) => {
-                    tracing::error!("the load of the judge panicked; pentd runs without a judge")
-                }
+        .spawn(move || match std::panic::catch_unwind(load_configured) {
+            Ok(Some((judge, mode))) => {
+                let _inside = runtime.enter();
+                hub.set_judge(crate::daemon::hub::JudgeHandle {
+                    advisor: Arc::new(judge),
+                    mode,
+                });
             }
+            Ok(None) => {}
+            Err(_) => tracing::error!("the load of the judge panicked; pentd runs without a judge"),
         });
     if let Err(e) = spawned {
         tracing::error!("pentd cannot start the load of the judge: {e}; it runs without a judge");
     }
-    cell
 }
 
 /// Load the judge of the global settings, for pentd. Without a model there
 /// is no judge. A model that pent refuses, or that llama.cpp cannot load,
 /// gives an error in the log, and pentd runs without a judge: the
 /// questions then go to the human.
-pub(crate) fn load_configured() -> Option<Judge> {
+pub(crate) fn load_configured() -> Option<(Judge, pent_settings::JudgeMode)> {
     let settings = match settings() {
         Ok(settings) => settings,
         Err(e) => {
@@ -208,7 +211,7 @@ pub(crate) fn load_configured() -> Option<Judge> {
                 billions(judge.summary().parameters),
                 settings.mode().name()
             );
-            Some(judge)
+            Some((judge, settings.mode()))
         }
         Err(e) => {
             tracing::error!("{e}; pentd runs without a judge");
@@ -217,13 +220,38 @@ pub(crate) fn load_configured() -> Option<Judge> {
     }
 }
 
+/// A judge that answers a case: the model, or a fake one in the tests of
+/// the hub.
+pub(crate) trait Advisor: Send + Sync {
+    /// See [`Judge::advise`].
+    ///
+    /// # Errors
+    /// Returns `JudgeError::Infer` when no answer fits.
+    fn advise(
+        &self,
+        case: &advice::Case<'_>,
+        mode: pent_settings::JudgeMode,
+    ) -> Result<advice::Answer, JudgeError>;
+}
+
+impl Advisor for Judge {
+    fn advise(
+        &self,
+        case: &advice::Case<'_>,
+        mode: pent_settings::JudgeMode,
+    ) -> Result<advice::Answer, JudgeError> {
+        Judge::advise(self, case, mode)
+    }
+}
+
 /// A loaded judge model.
 pub(crate) struct Judge {
-    /// The model. Step 7.2 asks it.
-    #[allow(dead_code)] // step 7.2 reads the model; until then pentd only holds it
+    /// The model.
     model: LlamaModel,
     path: PathBuf,
     summary: GgufSummary,
+    /// One inference at a time.
+    busy: std::sync::Mutex<()>,
 }
 
 impl std::fmt::Debug for Judge {
@@ -260,6 +288,7 @@ impl Judge {
             model,
             path: path.to_path_buf(),
             summary,
+            busy: std::sync::Mutex::new(()),
         })
     }
 

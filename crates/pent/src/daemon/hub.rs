@@ -226,6 +226,16 @@ pub(crate) struct Hub {
     writes: tokio::sync::Mutex<()>,
     /// The count of new questions, for the notification hook.
     new_questions: watch::Sender<u64>,
+    /// The judge, when its model is loaded.
+    judge: std::sync::OnceLock<JudgeHandle>,
+}
+
+/// The judge of pentd and its mode.
+pub(crate) struct JudgeHandle {
+    /// The model, or a fake one in the tests.
+    pub(crate) advisor: Arc<dyn crate::judge::Advisor>,
+    /// What the judge may do.
+    pub(crate) mode: pent_settings::JudgeMode,
 }
 
 /// The role of one connection.
@@ -271,6 +281,35 @@ impl Hub {
     /// then an answer with the scope `remember` holds only for this run.
     /// `classes` is `None` when pent does not know the home directory; then
     /// pentd refuses each question with `NoAnswer`.
+    /// Give the hub the judge, when its model is loaded, and ask it about
+    /// each open question that came during the load. A second judge
+    /// changes nothing. Call it inside the runtime of pentd.
+    pub(crate) fn set_judge(self: &Arc<Self>, judge: JudgeHandle) {
+        if self.judge.set(judge).is_err() {
+            tracing::debug!("pentd has a judge already");
+            return;
+        }
+        let waiting: Vec<(pent_profile::Question, Vec<String>)> = {
+            let state = self.lock();
+            state
+                .queue
+                .open()
+                .filter(|q| !state.queue.advices().any(|a| a.id == q.id))
+                .map(|q| {
+                    let command = state
+                        .denials
+                        .info(q.ask.session)
+                        .map(|info| info.command)
+                        .unwrap_or_default();
+                    (q.clone(), command)
+                })
+                .collect()
+        };
+        for (question, command) in waiting {
+            self.consult(question, command, None);
+        }
+    }
+
     pub(crate) fn new(rules: Option<RuleStore>, classes: Option<Classes>) -> Arc<Self> {
         Arc::new(Self {
             state: Mutex::new(State {
@@ -286,6 +325,7 @@ impl Hub {
             classes,
             writes: tokio::sync::Mutex::new(()),
             new_questions: watch::Sender::new(0),
+            judge: std::sync::OnceLock::new(),
         })
     }
 
@@ -390,6 +430,9 @@ impl Hub {
                 for skip in state.queue.skips() {
                     batch.push(&Message::Skip(skip));
                 }
+                for advice in state.queue.advices() {
+                    batch.push(&Message::Advice(advice.clone()));
+                }
                 drop(state);
                 batch.push(&Message::End);
                 outbox.send(batch);
@@ -440,6 +483,9 @@ impl Hub {
                 }
                 for skip in state.queue.skips() {
                     batch.push(&Message::Skip(skip));
+                }
+                for advice in state.queue.advices() {
+                    batch.push(&Message::Advice(advice.clone()));
                 }
                 for event in state.denials.recent() {
                     batch.push(&Message::Event(event));
@@ -498,7 +544,13 @@ impl Hub {
     /// Queue the question `ask` of the session `session`. pentd replaces
     /// the class and the menu of the ask with its own. An access in the pent
     /// class gets `NoAnswer`: nobody answers it.
-    fn ask(&self, session: SessionId, key: &RuleKey, outbox: &Outbox, mut ask: pent_profile::Ask) {
+    fn ask(
+        self: &Arc<Self>,
+        session: SessionId,
+        key: &RuleKey,
+        outbox: &Outbox,
+        mut ask: pent_profile::Ask,
+    ) {
         let Some(classes) = &self.classes else {
             reject(outbox, None, RejectReason::NoAnswer);
             return;
@@ -517,6 +569,7 @@ impl Hub {
             }
         };
         let id = question.id;
+        let consult = new.then(|| question.clone());
         // pentd adds the number and the key, so a question can be too long
         // for one line where its ask was not. The session then gets a
         // refusal in its place, and the order of the numbers stays true.
@@ -534,7 +587,115 @@ impl Hub {
             broadcast(&mut state.watchers, &batch);
             self.new_questions.send_modify(|n| *n = n.wrapping_add(1));
         }
+        let command = state
+            .denials
+            .info(session)
+            .map(|info| info.command)
+            .unwrap_or_default();
         self.publish(&state);
+        drop(state);
+        if let Some(question) = consult {
+            self.consult(question, command, None);
+        }
+    }
+
+    /// Ask the judge about the new question `question`, in a blocking
+    /// thread, and take its answer (see [`Hub::advised`]). Without a judge
+    /// nothing happens: the question waits for the human.
+    fn consult(
+        self: &Arc<Self>,
+        question: pent_profile::Question,
+        command: Vec<String>,
+        reason: Option<pent_profile::AgentReason>,
+    ) {
+        let Some(judge) = self.judge.get() else {
+            return;
+        };
+        let advisor = Arc::clone(&judge.advisor);
+        let mode = judge.mode;
+        let store = self.rules.clone();
+        let hub = Arc::clone(self);
+        tokio::spawn(async move {
+            let asked = question.clone();
+            let answer = tokio::task::spawn_blocking(move || {
+                let ask = &asked.ask;
+                let rules = store
+                    .and_then(|s| s.load(&ask.key).ok())
+                    .map(|set| set.rules)
+                    .unwrap_or_default();
+                let case = crate::judge::advice::Case {
+                    key: &ask.key,
+                    command: &command,
+                    program: &ask.program,
+                    request: &ask.request,
+                    class: ask.class,
+                    menu: &ask.menu,
+                    rules: &rules,
+                    reason: reason.as_ref(),
+                };
+                advisor.advise(&case, mode)
+            })
+            .await;
+            match answer {
+                Ok(Ok(answer)) => hub.advised(&question, answer, mode).await,
+                Ok(Err(e)) => tracing::warn!("question {}: {e}", question.id),
+                Err(e) => tracing::error!("question {}: the judge failed: {e}", question.id),
+            }
+        });
+    }
+
+    /// Take the answer of the judge for `question`: each watcher gets the
+    /// advice, and the open question keeps it. In the mode `auto`, for a
+    /// normal access and a choice `allow` or `deny`, the answer also
+    /// decides, with the scope `remember` and the source `model`. A
+    /// sensitive access gets only the advice, in each mode.
+    pub(crate) async fn advised(
+        self: &Arc<Self>,
+        question: &pent_profile::Question,
+        answer: crate::judge::advice::Answer,
+        mode: pent_settings::JudgeMode,
+    ) {
+        let advice = pent_profile::Advice {
+            id: question.id,
+            choice: answer.choice,
+            width: pent_profile::MenuIndex(answer.width),
+            reason: answer.reason,
+        };
+        {
+            let mut state = self.lock();
+            if !state.queue.set_advice(&advice) {
+                // A human answered first.
+                return;
+            }
+            broadcast(
+                &mut state.watchers,
+                &Batch::of(&Message::Advice(advice.clone())),
+            );
+        }
+        let decision = match advice.choice {
+            pent_profile::Choice::Allow => pent_profile::Decision::Allow,
+            pent_profile::Choice::Deny => pent_profile::Decision::Deny,
+            pent_profile::Choice::Skip => return,
+        };
+        if mode != pent_settings::JudgeMode::Auto || question.ask.class != Class::Normal {
+            return;
+        }
+        let _write = self.writes.lock().await;
+        let plan = match self
+            .lock()
+            .queue
+            .check_model(question.id, decision, advice.width)
+        {
+            Ok(plan) => plan,
+            Err(reason) => {
+                tracing::debug!(
+                    "question {}: the judge cannot answer: {reason}",
+                    question.id
+                );
+                return;
+            }
+        };
+        self.apply(None, plan, Answerer::Judge).await;
     }
 
     /// Check `answer`, write the rule, then resolve the questions and send
@@ -559,7 +720,7 @@ impl Hub {
                 return;
             }
         };
-        self.apply(outbox, plan, Answerer::Client).await;
+        self.apply(Some(outbox), plan, Answerer::Client).await;
     }
 
     /// The deny of the agent of `session` for its question `id`
@@ -576,26 +737,43 @@ impl Hub {
                 return;
             }
         };
-        self.apply(outbox, plan, Answerer::Session).await;
+        self.apply(Some(outbox), plan, Answerer::Session).await;
     }
 
     /// Keep the reason of a skip of the agent of `session`, and send the
     /// skip to the session and to each watcher.
-    fn skip(&self, session: SessionId, outbox: &Outbox, skip: Skip) {
+    fn skip(self: &Arc<Self>, session: SessionId, outbox: &Outbox, skip: Skip) {
         let mut state = self.lock();
         if let Err(reason) = state.queue.skip(session, &skip) {
             reject(outbox, Some(skip.id), reason);
             return;
         }
-        let batch = Batch::of(&Message::Skip(skip));
+        let batch = Batch::of(&Message::Skip(skip.clone()));
         outbox.send(batch.clone());
         broadcast(&mut state.watchers, &batch);
+        // In the mode `recommend` the judge reads the reason of the agent
+        // and gives its advice again. In the mode `auto` it decided
+        // already: `skip` is no choice there.
+        let recommends = self
+            .judge
+            .get()
+            .is_some_and(|j| j.mode == pent_settings::JudgeMode::Recommend);
+        let question = state.queue.question(skip.id).cloned();
+        let command = state
+            .denials
+            .info(session)
+            .map(|info| info.command)
+            .unwrap_or_default();
+        drop(state);
+        if let (true, Some(question)) = (recommends, question) {
+            self.consult(question, command, Some(skip.reason));
+        }
     }
 
     /// Resolve the checked answer `plan`, write its rule for `remember`,
     /// and send the verdicts. The caller holds `writes` when the scope is
     /// `remember`.
-    async fn apply(&self, outbox: &Outbox, plan: Plan, answerer: Answerer) {
+    async fn apply(&self, outbox: Option<&Outbox>, plan: Plan, answerer: Answerer) {
         let answer_id = plan.id;
         let scope = match plan.scope {
             Scope::Remember if self.write_rule(&plan).await => Scope::Remember,
@@ -629,12 +807,14 @@ impl Hub {
         // A watcher gets the verdicts with the other watchers, and a
         // session gets them as the session of its question; one copy is
         // enough.
-        if answerer == Answerer::Client && !state.watches(outbox) {
+        if outbox.is_some_and(|o| answerer == Answerer::Client && !state.watches(o)) {
             to_answerer.0.push_str(&to_watchers.0);
         }
         // The answerer gets its batch first: when it watches, its
         // `RuleNotKept` must come before the verdicts of the broadcast.
-        outbox.send(to_answerer);
+        if let Some(outbox) = outbox {
+            outbox.send(to_answerer);
+        }
         broadcast(&mut state.watchers, &to_watchers);
     }
 
@@ -792,6 +972,8 @@ enum Answerer {
     Client,
     /// A session, for its agent.
     Session,
+    /// The judge, in the mode `auto`.
+    Judge,
 }
 
 /// What the client that answered gets besides the verdicts.
@@ -1142,6 +1324,253 @@ mod tests {
             matches!(&replies[..], [Message::Verdict(v)] if v.target == exact),
             "{replies:?}"
         );
+    }
+
+    /// A judge for the tests: it gives `answer` and keeps the reason of the
+    /// agent of each case.
+    struct FakeJudge {
+        answer: crate::judge::advice::Answer,
+        seen: std::sync::Mutex<Vec<Option<String>>>,
+    }
+
+    impl crate::judge::Advisor for FakeJudge {
+        fn advise(
+            &self,
+            case: &crate::judge::advice::Case<'_>,
+            _mode: pent_settings::JudgeMode,
+        ) -> Result<crate::judge::advice::Answer, crate::judge::JudgeError> {
+            self.seen
+                .lock()
+                .unwrap()
+                .push(case.reason.map(|r| r.as_str().to_string()));
+            Ok(self.answer.clone())
+        }
+    }
+
+    fn fake(choice: pent_profile::Choice, width: u16) -> Arc<FakeJudge> {
+        Arc::new(FakeJudge {
+            answer: crate::judge::advice::Answer {
+                choice,
+                width,
+                reason: reason("the build needs it"),
+            },
+            seen: std::sync::Mutex::new(Vec::new()),
+        })
+    }
+
+    /// A hub with the judge `judge` in the mode `mode`, a rule store in
+    /// `state`, and a watcher.
+    fn judged_hub(
+        state: &std::path::Path,
+        judge: Arc<FakeJudge>,
+        mode: pent_settings::JudgeMode,
+    ) -> Arc<Hub> {
+        let dirs = pent_settings::PentDirs::from_vars(None, Some(state.into()), Some(state.into()))
+            .unwrap();
+        let hub = hub_with(Some(RuleStore::new(&dirs)));
+        hub.set_judge(JudgeHandle {
+            advisor: judge,
+            mode,
+        });
+        hub
+    }
+
+    /// The messages that reach `rx` within two seconds, until `done`.
+    async fn wait_for(
+        rx: &mut mpsc::Receiver<Batch>,
+        done: impl Fn(&[Message]) -> bool,
+    ) -> Vec<Message> {
+        let mut all = Vec::new();
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(2);
+        while !done(&all) && tokio::time::Instant::now() < deadline {
+            all.extend(messages(rx));
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        all
+    }
+
+    /// Ask for the file `path` in a new session of `cargo`.
+    async fn ask_file(
+        hub: &Arc<Hub>,
+        path: &str,
+    ) -> (Role, Outbox, mpsc::Receiver<Batch>, QuestionId) {
+        let (session, mut rx, _c) = Outbox::new();
+        let mut role = Role::Client;
+        let hold = Hold::Run {
+            key: "cargo".parse().unwrap(),
+            command: vec!["cargo".into(), "build".into()],
+        };
+        hub.handle(&mut role, &session, Message::Hold(hold)).await;
+        let ask = pent_profile::Ask {
+            session: SessionId(0),
+            key: "cargo".parse().unwrap(),
+            program: "cargo".into(),
+            request: Request::File {
+                kind: pent_profile::FileKind::Read,
+                path: pent_profile::RulePath::new(path).unwrap(),
+            },
+            class: Class::Normal,
+            menu: vec![],
+            asked: Timestamp(0),
+            deadline: pent_profile::Deadline::new(pent_profile::FILE_DEADLINE).unwrap(),
+        };
+        hub.handle(&mut role, &session, Message::Ask(ask)).await;
+        let id = messages(&mut rx)
+            .into_iter()
+            .find_map(|m| match m {
+                Message::Question(q) => Some(q.id),
+                _ => None,
+            })
+            .unwrap();
+        (role, session, rx, id)
+    }
+
+    /// In the mode `recommend` the judge only advises: each watcher gets
+    /// the advice, the question stays open, and `pent questions` and a new
+    /// watcher get the advice too. A skip of the agent asks the judge
+    /// again, with the reason.
+    #[tokio::test]
+    async fn in_the_mode_recommend_the_judge_only_advises() {
+        let state = tempfile::tempdir().unwrap();
+        let judge = fake(pent_profile::Choice::Allow, 1);
+        let hub = judged_hub(
+            state.path(),
+            Arc::clone(&judge),
+            pent_settings::JudgeMode::Recommend,
+        );
+        let (watcher, mut watched, _c) = Outbox::new();
+        hub.handle(&mut Role::Client, &watcher, Message::Watch)
+            .await;
+        let (mut role, session, _rx, id) = ask_file(&hub, "/home/u/proj/a.rs").await;
+        let got = wait_for(&mut watched, |m| {
+            m.iter().any(|m| matches!(m, Message::Advice(_)))
+        })
+        .await;
+        let advice = got
+            .iter()
+            .find_map(|m| match m {
+                Message::Advice(a) => Some(a.clone()),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(
+            (advice.id, advice.choice, advice.width),
+            (id, pent_profile::Choice::Allow, pent_profile::MenuIndex(1))
+        );
+        assert!(
+            !got.iter().any(|m| matches!(m, Message::Verdict(_))),
+            "{got:?}"
+        );
+        assert_eq!(hub.lock().queue.len(), 1);
+        let (client, mut rx_c, _cc) = Outbox::new();
+        hub.handle(&mut Role::Client, &client, Message::Questions)
+            .await;
+        assert!(messages(&mut rx_c).contains(&Message::Advice(advice.clone())));
+
+        let skip = Skip {
+            id,
+            reason: reason("the tests read it"),
+        };
+        hub.handle(&mut role, &session, Message::Skip(skip)).await;
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(2);
+        while judge.seen.lock().unwrap().len() < 2 && tokio::time::Instant::now() < deadline {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert_eq!(
+            *judge.seen.lock().unwrap(),
+            [None, Some("the tests read it".to_string())]
+        );
+    }
+
+    /// A question that came while the model loaded gets its advice when the
+    /// hub gets the judge.
+    #[tokio::test]
+    async fn a_question_during_the_load_gets_its_advice_later() {
+        let hub = hub_with(None);
+        let (watcher, mut watched, _c) = Outbox::new();
+        hub.handle(&mut Role::Client, &watcher, Message::Watch)
+            .await;
+        let (_role, _session, _rx, id) = ask_file(&hub, "/home/u/proj/a.rs").await;
+        drain(&mut watched);
+        hub.set_judge(JudgeHandle {
+            advisor: fake(pent_profile::Choice::Allow, 0),
+            mode: pent_settings::JudgeMode::Recommend,
+        });
+        let got = wait_for(&mut watched, |m| {
+            m.iter().any(|m| matches!(m, Message::Advice(_)))
+        })
+        .await;
+        assert!(
+            got.iter()
+                .any(|m| matches!(m, Message::Advice(a) if a.id == id)),
+            "{got:?}"
+        );
+    }
+
+    /// In the mode `auto` the judge decides a normal access: the session
+    /// gets a verdict with the source `model` and the target of its place
+    /// in the menu, and pentd keeps the rule. A sensitive access gets only
+    /// the advice, and a `skip` decides nothing.
+    #[tokio::test]
+    async fn in_the_mode_auto_the_judge_decides_only_a_normal_access() {
+        let state = tempfile::tempdir().unwrap();
+        let hub = judged_hub(
+            state.path(),
+            fake(pent_profile::Choice::Deny, 1),
+            pent_settings::JudgeMode::Auto,
+        );
+        let (_role, _session, mut rx, id) = ask_file(&hub, "/home/u/proj/a.rs").await;
+        let got = wait_for(&mut rx, |m| {
+            m.iter().any(|m| matches!(m, Message::Verdict(_)))
+        })
+        .await;
+        let verdict = got
+            .iter()
+            .find_map(|m| match m {
+                Message::Verdict(v) => Some(v.clone()),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("no verdict: {got:?}"));
+        assert_eq!(verdict.id, id);
+        assert_eq!(verdict.decision, Decision::Deny);
+        assert_eq!(verdict.source, Source::Model);
+        assert_eq!(verdict.scope, Scope::Remember);
+        assert_eq!(verdict.target.to_string(), "read /home/u/proj/**");
+        assert_eq!(hub.lock().queue.len(), 0);
+        let dirs = pent_settings::PentDirs::from_vars(
+            None,
+            Some(state.path().into()),
+            Some(state.path().into()),
+        )
+        .unwrap();
+        let kept = std::fs::read_to_string(dirs.rules_dir().join("cargo.toml")).unwrap();
+        assert!(kept.contains("model"), "{kept}");
+
+        // A key of ssh is sensitive: only the human answers, also when the
+        // judge chooses `allow` with the one place of its menu.
+        let eager = judged_hub(
+            state.path(),
+            fake(pent_profile::Choice::Allow, 0),
+            pent_settings::JudgeMode::Auto,
+        );
+        let (_r2, _s2, mut rx2, id2) = ask_file(&eager, "/home/u/.ssh/id_ed25519").await;
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        assert!(!messages(&mut rx2)
+            .iter()
+            .any(|m| matches!(m, Message::Verdict(_))));
+        assert!(eager.lock().queue.question(id2).is_some());
+
+        let skipper = judged_hub(
+            state.path(),
+            fake(pent_profile::Choice::Skip, 0),
+            pent_settings::JudgeMode::Auto,
+        );
+        let (_r3, _s3, mut rx3, id3) = ask_file(&skipper, "/home/u/proj/b.rs").await;
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        assert!(!messages(&mut rx3)
+            .iter()
+            .any(|m| matches!(m, Message::Verdict(_))));
+        assert!(skipper.lock().queue.question(id3).is_some());
     }
 
     /// A skip keeps its reason on the question: the session and each
