@@ -65,10 +65,12 @@ refused, and `pent skip ID REASON` sends a question to you with a reason.
 `~/.config/pent/pent.toml`:
 
 ```toml
-# Optional: a local model (GGUF, at most 3B parameters) answers first.
+# Optional: a model behind a local llama.cpp server (llama-server, llama-swap)
+# answers first. Not in this version yet.
 [judge]
-model = "~/.local/share/pent/models/MODEL.gguf"
-mode  = "recommend"         # "auto": the model decides alone, except for sensitive paths
+server = "http://127.0.0.1:8012"
+model  = "qwen2.5-3b"
+mode   = "recommend"        # "auto": the model decides alone, except for sensitive paths
 
 # Optional: a command that pent runs when questions wait.
 [notify]
@@ -81,7 +83,6 @@ command = ["sh", "-c", "notify-send -A open=Open pent \"$PENT_PENDING programs n
 | `pent monitor` | Answer the questions and the proposals of the judge. |
 | `pent accept ID [N...]`, `pent reject ID` | Answer a proposal of the judge before a run. |
 | `pent rules list` / `show KEY` / `forget KEY` | Read and change your rules. |
-| `pent judge download NAME` | Download a tested model. |
 | `pent daemon` | Run pentd in the foreground (it also starts on demand, or as a systemd user unit). |
 | `pent check` | Show what your kernel gives. |
 
@@ -103,15 +104,6 @@ echo "deb [signed-by=/etc/apt/keyrings/pent.gpg arch=$(dpkg --print-architecture
   https://valentinradu.github.io/Pent/apt ./" \
   | sudo tee /etc/apt/sources.list.d/pent.list
 sudo apt update && sudo apt install pent
-```
-
-## Build from source
-
-The judge links llama.cpp, so a build needs `cmake`, a C++ compiler and
-`libclang`, besides Rust. On NixOS, `nix-shell` gives them.
-
-```bash
-cargo build --release -p pent
 ```
 
 ## Security

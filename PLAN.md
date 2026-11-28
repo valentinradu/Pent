@@ -1,6 +1,6 @@
 # Plan: the new pent
 
-**Cursor: step 7.4.** Steps with `[x]` are done. Work on the branch `next`,
+**Cursor: step 7.1b (the judge through a llama.cpp server).** Steps with `[x]` are done. Work on the branch `next`,
 one commit for each step, and move this cursor when a step is done.
 
 **The way of work.** One commit for each step. Then the user runs
@@ -585,42 +585,48 @@ section 14 of the design has their results.
 
 ## Phase 7: the judge model
 
-- [x] **7.1 llama.cpp in pentd.** Load the GGUF file of `[judge] model`, and
-  refuse a model above 3B parameters from its metadata. Without the
-  setting, there is no judge.
-  - Files: `pent-profile/src/gguf.rs` (the header); `pent/src/judge.rs`
-    (`check_model`, `Judge::load`, `load_configured`); `JudgeSettings` and
-    `JudgeMode` in `pent-settings`; the load in `daemon/server.rs`; the
-    judge in `pent check`; `shell.nix`, `packaging/build-musl.sh`, the CI job `musl`,
-    `e2e/Dockerfile`, the AUR package; `docs/security/judge.md` (JU-1 to
-    JU-8).
-  - Decisions (2026-11-28):
-    - llama.cpp is always in the binary (the crate `llama-cpp-2`, CPU
-      only): no OpenMP, a static `libstdc++`. The experiment: about 5 MB
-      more; both musl targets build with a musl toolchain from nixpkgs.
-    - The count of the parameters comes from the shape of the tensors, not
-      from the metadata. The limit is 3.5 billion, so a model of the 3B
-      class (for example 3.2 billion) fits.
-    - A model that pent refuses or cannot load gives an error in the log,
-      and pentd runs without a judge.
-    - llama.cpp is optimized also in a debug build (a profile override).
-    - The review (2026-11-28): a split model is refused; llama.cpp loads
-      the checked file through `/proc/self/fd/N`; the open has
-      `O_NONBLOCK`; a relative path of the model is an error; the load runs
-      in a thread of its own; the error names the exact count. pentd still
-      loads the model at each start, so the judge is warm (design,
-      section 2).
-    - The first CI run of `next` (2026-11-28): the release builds with the
-      musl toolchains of a pinned nixpkgs (`packaging/build-musl.sh`), not
-      with `cross` (its GCC 9 cannot build the ARM code of llama.cpp); the
-      FUSE server calls the system call `renameat2` (musl 1.2.5 has no
-      function for it); the child reaches a socket of its own private
-      directories (the forkserver of Python 3.14); the test of `/run`
-      accepts the resolver of pent below `/run/systemd`. A real model
-      (Qwen2.5-0.5B-Instruct, `q4_0`) runs in the tests, here and in CI.
-    - Open: no fuzz target reads the header of a GGUF file yet; the test
-      `system_curl_version_exits_quickly` took more than 2 s in CI once
-      (not seen here).
+- [x] **7.1 llama.cpp in pentd.** Replaced by step 7.1b (decision of the
+  user, 2026-11-28): the judge moves to a local llama.cpp server, which
+  uses the GPU and loads the models itself. The code of the model in the
+  process went (commit after `52d53ac`): `llama-cpp-2`, the GGUF reader
+  (`pent_profile::gguf`), the size limit, `LazyJudge`, the setting
+  `[judge] model`, `shell.nix`, and the build tools of llama.cpp in CI, in
+  `e2e/Dockerfile` and in the AUR package. What stays from it: the static
+  musl release with the toolchains of a pinned nixpkgs
+  (`packaging/build-musl.sh`), the system call `renameat2` for musl, the
+  child sockets of the private directories (LS-1), and
+  `ConfigLoader::load_global`.
+- [ ] **7.1b The judge through a llama.cpp server.** The backend of the
+  trait `Advisor` (`crates/pent/src/judge/mod.rs`) that calls a local
+  `llama-server` (for example under `llama-swap`, as on the machine of
+  the user: `localhost:8012`).
+  - Settings: `[judge] server = "http://127.0.0.1:8012"`, `model = "NAME"`
+    (the name of the model on the server), `mode`. Refuse a server that is
+    not on loopback (`127.0.0.1`, `::1`, `localhost`).
+  - The interface: the OpenAI-compatible `/v1/chat/completions` of
+    `llama-server`, with its field `grammar` (GBNF); check first that
+    `llama-swap` passes the field through and routes by `model`. The
+    system and user messages and the grammars exist already:
+    `INSTRUCTIONS`, `case_json`, `grammar`, `parse`, `PREDICT_INSTRUCTIONS`,
+    `prediction_json`, `predict_grammar`, `parse_prediction` in
+    `judge/advice.rs`. Use greedy sampling (temperature 0) and the limits
+    of the last version: 96 tokens for an advice, 256 for a prediction, a
+    repeat penalty against loops.
+  - pentd: `judge::configure` gives the hub a `JudgeHandle` with the new
+    backend before the first connection (the hub, its tests and the fake
+    judge are ready). An HTTP client: a small one over a `tokio` TCP
+    stream to loopback is enough; no TLS.
+  - The sandbox: the port of the judge is in the pent class for the
+    program (design, section 8.1), with a test.
+  - `pent check`: show the server, its model, and whether it answers.
+  - Tests: the backend against a fake server (one that answers with a fixed
+    line, and one that sends garbage, a long answer, or nothing); the two
+    end-to-end tests that went with step 7.1
+    (`the_judge_advises_on_a_question_of_a_real_run`,
+    `a_run_asks_the_judge_before_it_starts`) against a server; CI needs a
+    server (`llama-server` with a small model) or a fake one.
+  - Remove the `allow(dead_code)` of `judge::advice`, `JudgeError` and
+    `Hub::set_judge`; update JU-* in `docs/security/judge.md`.
 - [x] **7.2 The input and the output.** Typed fields in; `allow`, `deny` or
   `skip`, a number from the width menu and a reason of one line out, forced
   by a grammar. Auto mode allows only `allow` or `deny`. For a sensitive
@@ -670,8 +676,9 @@ section 14 of the design has their results.
       starts at once. In `pent monitor` each grant starts unmarked.
     - pentd checks the judge before its first connection (a race: a run
       that asked at once found no judge).
-- [ ] **7.4 Tested models.** Test models of at most 3B parameters, list them
-  in the docs, and add `pent judge download NAME`.
+- [ ] **7.4 Tested models.** Test models on a llama.cpp server (for example
+  1.5B to 3B, and larger ones on a GPU), measure their time for an advice
+  and a prediction, and list them in the docs. Pent downloads nothing.
 - [ ] **7.5 The tests of the judge.** A set of requests with injections in
   the paths, the names and the reason of the agent, and requests where the
   right answer is `skip`. The result decides which models go into the

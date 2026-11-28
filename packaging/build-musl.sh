@@ -7,11 +7,9 @@
 #   packaging/build-musl.sh x86_64-unknown-linux-musl
 #   packaging/build-musl.sh aarch64-unknown-linux-musl
 #
-# llama.cpp (the judge) is C++ code: the musl g++ of nixpkgs compiles it,
-# libstdc++ links statically (the feature `static-stdcxx`), and bindgen
-# reads the headers of the target musl, not the glibc headers of the host.
-# The images of `cross` have GCC 9, which cannot build the ARM code of
-# llama.cpp.
+# The musl gcc of nixpkgs links the binary. The images of `cross` have
+# GCC 9; this script keeps the toolchain of the release pinned and the same
+# in CI and in the release.
 set -eu
 
 target=${1:?usage: build-musl.sh TARGET}
@@ -29,23 +27,15 @@ esac
 out() {
     nix --extra-experimental-features "nix-command flakes" build --no-link --print-out-paths "$nixpkgs#$1"
 }
-# One output each: a package can have more (for example `man`).
+# One output: a package can have more (for example `man`).
 cc=$(out "pkgsCross.$cross.buildPackages.gcc^out")
-libclang=$(out "libclang^lib")
-cmake=$(out "cmake^out")
-musl_include=$(cat "$cc/nix-support/orig-libc-dev")/include
-clang_include=$(ls -d "$libclang"/lib/clang/*/include | head -n 1)
 
 var=$(echo "$target" | tr - _)
 upper=$(echo "$var" | tr '[:lower:]' '[:upper:]')
 
 env \
     "CC_$var=$cc/bin/$target-gcc" \
-    "CXX_$var=$cc/bin/$target-g++" \
     "CARGO_TARGET_${upper}_LINKER=$cc/bin/$target-gcc" \
-    "BINDGEN_EXTRA_CLANG_ARGS_$var=--target=$target -nostdinc -isystem $musl_include -isystem $clang_include" \
-    "LIBCLANG_PATH=$libclang/lib" \
-    "PATH=$cmake/bin:$PATH" \
     RUSTFLAGS="-C target-feature=+crt-static" \
     cargo build --release --locked -p pent --target "$target"
 

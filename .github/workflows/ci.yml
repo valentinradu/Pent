@@ -26,9 +26,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # llama.cpp (the judge) builds with cmake, and bindgen needs libclang.
-      - name: Install the tools of llama.cpp
-        run: sudo apt-get update && sudo apt-get install -y cmake libclang-dev
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
@@ -63,26 +60,6 @@ jobs:
             echo "this kernel has no apparmor_restrict_unprivileged_userns knob"
           fi
 
-      # A small real model for the tests of the judge, pinned by its commit
-      # and its SHA-256, and kept in the cache.
-      - name: Cache the test model of the judge
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/pent-test-models
-          key: judge-model-7671c0c304e6ce5a7fc577bcb12aba01e2c155cc2efd29b2213c95b18edaf6ed
-
-      - name: Get the test model of the judge
-        run: |
-          dir=~/.cache/pent-test-models
-          file=$dir/qwen2.5-0.5b-instruct-q4_0.gguf
-          mkdir -p "$dir"
-          if [ ! -f "$file" ]; then
-            curl -fsSL -o "$file" \
-              https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/9217f5db79a29953eb74d5343926648285ec7e67/qwen2.5-0.5b-instruct-q4_0.gguf
-          fi
-          echo "7671c0c304e6ce5a7fc577bcb12aba01e2c155cc2efd29b2213c95b18edaf6ed  $file" | sha256sum -c -
-          echo "PENT_TEST_JUDGE_MODEL=$file" >> "$GITHUB_ENV"
-
       - name: Build
         run: cargo build --workspace --tests
 
@@ -97,9 +74,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # llama.cpp (the judge) builds with cmake, and bindgen needs libclang.
-      - name: Install the tools of llama.cpp
-        run: sudo apt-get update && sudo apt-get install -y cmake libclang-dev
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -133,9 +107,9 @@ jobs:
 
   # The release builds static musl binaries with the toolchains of a pinned
   # nixpkgs (packaging/build-musl.sh, release.yml). This job runs the same
-  # build, so a change that breaks it (for example in the C++ build of
-  # llama.cpp) shows before a tag. The cache keeps the Nix store: the
-  # aarch64 cross compiler is not in the binary cache of NixOS.
+  # build, so a change that breaks it shows before a tag. The cache keeps
+  # the Nix store: the aarch64 cross compiler is not in the binary cache of
+  # NixOS.
   musl:
     name: Release build (${{ matrix.target }})
     runs-on: ubuntu-latest
@@ -183,26 +157,6 @@ jobs:
             echo "this kernel has no apparmor_restrict_unprivileged_userns knob"
           fi
 
-      # A small real model for the tests of the judge, pinned by its commit
-      # and its SHA-256, and kept in the cache.
-      - name: Cache the test model of the judge
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/pent-test-models
-          key: judge-model-7671c0c304e6ce5a7fc577bcb12aba01e2c155cc2efd29b2213c95b18edaf6ed
-
-      - name: Get the test model of the judge
-        run: |
-          dir=~/.cache/pent-test-models
-          file=$dir/qwen2.5-0.5b-instruct-q4_0.gguf
-          mkdir -p "$dir"
-          if [ ! -f "$file" ]; then
-            curl -fsSL -o "$file" \
-              https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/9217f5db79a29953eb74d5343926648285ec7e67/qwen2.5-0.5b-instruct-q4_0.gguf
-          fi
-          echo "7671c0c304e6ce5a7fc577bcb12aba01e2c155cc2efd29b2213c95b18edaf6ed  $file" | sha256sum -c -
-          echo "PENT_TEST_JUDGE_MODEL=$file" >> "$GITHUB_ENV"
-
       - name: Build Docker image
         run: docker build --file e2e/Dockerfile --tag pent-test .
 
@@ -223,8 +177,6 @@ jobs:
             --tmpfs /tmp:exec,mode=1777 \
             --device /dev/fuse \
             --env PENT_REQUIRE_ALL_TESTS=1 \
-            --volume "$HOME/.cache/pent-test-models:/models:ro" \
-            --env PENT_TEST_JUDGE_MODEL=/models/qwen2.5-0.5b-instruct-q4_0.gguf \
             pent-test
 
       # Run 2: the same image with no mask below /proc. The kernel then
@@ -241,6 +193,4 @@ jobs:
             --tmpfs /tmp:exec,mode=1777 \
             --device /dev/fuse \
             --env PENT_REQUIRE_ALL_TESTS=1 \
-            --volume "$HOME/.cache/pent-test-models:/models:ro" \
-            --env PENT_TEST_JUDGE_MODEL=/models/qwen2.5-0.5b-instruct-q4_0.gguf \
             pent-test

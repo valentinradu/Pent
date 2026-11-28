@@ -99,30 +99,6 @@ pub(crate) async fn check(cwd: PathBuf) -> Result<(), CliError> {
         }
     }
 
-    // 5. The judge: the settings and the header of the model. pent check
-    // does not load the model; pentd does.
-    match crate::judge::settings() {
-        Ok(settings) => match settings.model_path() {
-            None => ui::status("judge", "none (no [judge] model in pent.toml)"),
-            Some(path) => match crate::judge::check_model(&path) {
-                Ok(summary) => ui::ok(format!(
-                    "judge {} ({} parameters, mode {})",
-                    path.display(),
-                    crate::judge::billions(summary.parameters),
-                    settings.mode().name()
-                )),
-                Err(e) => {
-                    ui::error(e.to_string());
-                    all_ok = false;
-                }
-            },
-        },
-        Err(e) => {
-            ui::error(format!("judge: {e}"));
-            all_ok = false;
-        }
-    }
-
     if !all_ok {
         return Err(CliError::Other("one or more checks failed".to_string()));
     }

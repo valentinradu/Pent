@@ -286,25 +286,39 @@ next layer.
 
 ## 8. The judge model
 
-### 8.1 Optional, at runtime
+### 8.1 Optional, through a local server
 
-The judge is a local language model of at most 3B parameters, in a GGUF
-file. llama.cpp runs it in the process of pentd. It never uses the network.
-Without `[judge] model` in `pent.toml`, there is no judge, and the chain goes
-from the rules to the human. pent reads the parameter count from the GGUF
-metadata and refuses a larger model.
+The judge is a language model behind a local llama.cpp server
+(`llama-server`, often under `llama-swap`). pentd sends it each case over
+loopback; the server runs the model, on the GPU when the machine has one,
+and it loads and unloads the model itself. Without `[judge] server` in
+`pent.toml`, there is no judge, and the chain goes from the rules to the
+human.
 
 ```toml
 [judge]
-model = "~/.local/share/pent/models/MODEL.gguf"
-mode  = "recommend"   # or "auto"
+server = "http://127.0.0.1:8012"   # a llama.cpp server, on loopback only
+model  = "qwen2.5-3b"              # the name of the model on that server
+mode   = "recommend"               # or "auto"
 ```
+
+- **The interface** is the OpenAI-compatible `/v1/chat/completions` of
+  `llama-server`, with its `grammar` field (GBNF); `llama-swap` routes by
+  the field `model`. Step 7.1b checks this against a real server.
+- **Loopback only.** pent refuses a server that is not on `127.0.0.1`,
+  `::1` or `localhost`: the cases hold paths and command lines.
+- **The sandbox never reaches the server.** The port of the judge is in the
+  pent class for the sandboxed program, so no answer opens it: else the
+  program could talk to the model, or make `llama-swap` load other models.
+- **Each answer is untrusted.** Another process of the user can serve the
+  port. pent checks each answer with its own parser, as for a model in the
+  process.
 
 ### 8.2 Where the model comes from
 
-The documentation lists the models that we tested. The user gives the path
-of one. `pent judge download NAME` downloads a listed model into
-`~/.local/share/pent/models/`, only when the user runs it.
+The user installs the server and the model. The documentation lists the
+models that we tested and the size that fits a judge. Pent downloads
+nothing.
 
 ### 8.3 Input and output
 
@@ -315,7 +329,7 @@ of one. `pent judge download NAME` downloads a listed model into
   model gets them as data.
 - **The output** is `allow`, `deny` or `skip` (in auto mode only `allow` or
   `deny`), a number from a width menu that pent computes, and a reason of
-  one line. A grammar of llama.cpp forces this form. The model cannot write
+  one line. A grammar (GBNF, sent with each case) forces this form. The model cannot write
   a path of its own, so an injection cannot make a wide rule.
 - **Sensitive paths:** the model only recommends, in each mode.
 
@@ -417,7 +431,6 @@ command = ["sh", "-c", "notify-send -A open=Open pent \"$PENT_PENDING programs n
 | `pent denials [SESSION]` | Show the denials of a session, or of each session. pentd keeps them in memory, for 5 minutes after the end of the session. |
 | `pent rules list`, `pent rules show KEY`, `pent rules forget KEY [RULE]` | Read and change the rules. `show` numbers the rules, and `forget` takes that number. `forget` goes through pentd. |
 | `pent daemon` | Run pentd in the foreground. |
-| `pent judge download NAME` | Download a tested model. |
 | `pent check` | Show what the kernel gives (Landlock, user namespaces, FUSE, the PID namespace). |
 | `pent config init`, `show`, `edit` | The global settings. |
 

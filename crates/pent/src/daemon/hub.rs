@@ -290,6 +290,9 @@ impl Hub {
     /// Give the hub the judge, when its model is loaded, and ask it about
     /// each open question that came during the load. A second judge
     /// changes nothing. Call it inside the runtime of pentd.
+    // `judge::configure` calls it once the backend of step 7.1b exists;
+    // until then only the tests give the hub a judge.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn set_judge(self: &Arc<Self>, judge: JudgeHandle) {
         if self.judge.set(judge).is_err() {
             tracing::debug!("pentd has a judge already");
@@ -1205,9 +1208,6 @@ impl Hub {
     /// Drop what is too old at `now`. Each watcher gets `Gone` for each
     /// dropped question, so `pent monitor` does not keep it on the screen.
     fn expire_at(&self, now: std::time::Instant) {
-        if let Some(judge) = self.judge.get() {
-            judge.advisor.release_idle(now, crate::judge::JUDGE_IDLE);
-        }
         let mut state = self.lock();
         let dropped = state.queue.expire(now);
         state.denials.expire(now);
@@ -1627,7 +1627,6 @@ mod tests {
     struct FakeJudge {
         answer: crate::judge::advice::Answer,
         seen: std::sync::Mutex<Vec<Option<String>>>,
-        released: std::sync::atomic::AtomicUsize,
         prediction: Vec<pent_profile::ProposedTarget>,
     }
 
@@ -1650,12 +1649,6 @@ mod tests {
         ) -> Result<Vec<pent_profile::ProposedTarget>, crate::judge::JudgeError> {
             Ok(self.prediction.clone())
         }
-
-        fn release_idle(&self, _now: std::time::Instant, idle: std::time::Duration) {
-            assert_eq!(idle, crate::judge::JUDGE_IDLE);
-            self.released
-                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        }
     }
 
     fn fake(choice: pent_profile::Choice, width: u16) -> Arc<FakeJudge> {
@@ -1666,7 +1659,6 @@ mod tests {
                 reason: reason("the build needs it"),
             },
             seen: std::sync::Mutex::new(Vec::new()),
-            released: std::sync::atomic::AtomicUsize::new(0),
             prediction: Vec::new(),
         })
     }
@@ -1933,19 +1925,6 @@ mod tests {
         other.end(role3, &session3);
         assert!(other.lock().proposals.is_empty());
         assert!(messages(&mut watched2).contains(&Message::ProposalDone(id3)));
-    }
-
-    /// The timer of pentd lets the judge drop an idle model.
-    #[test]
-    fn the_timer_lets_the_judge_drop_an_idle_model() {
-        let hub = hub_with(None);
-        let judge = fake(pent_profile::Choice::Allow, 0);
-        hub.set_judge(JudgeHandle {
-            advisor: Arc::clone(&judge) as Arc<dyn crate::judge::Advisor>,
-            mode: pent_settings::JudgeMode::Recommend,
-        });
-        hub.expire_at(std::time::Instant::now());
-        assert_eq!(judge.released.load(std::sync::atomic::Ordering::Relaxed), 1);
     }
 
     /// A hub with the judge `judge` in the mode `mode`, a rule store in
