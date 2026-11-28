@@ -106,10 +106,10 @@ pub(crate) async fn check(cwd: PathBuf) -> Result<(), CliError> {
             None => ui::status("judge", "none (no [judge] model in pent.toml)"),
             Some(path) => match crate::judge::check_model(&path) {
                 Ok(summary) => ui::ok(format!(
-                    "judge {} ({} parameters, mode {:?})",
+                    "judge {} ({} parameters, mode {})",
                     path.display(),
                     crate::judge::billions(summary.parameters),
-                    settings.mode()
+                    settings.mode().name()
                 )),
                 Err(e) => {
                     ui::error(e.to_string());

@@ -63,6 +63,26 @@ jobs:
             echo "this kernel has no apparmor_restrict_unprivileged_userns knob"
           fi
 
+      # A small real model for the tests of the judge, pinned by its commit
+      # and its SHA-256, and kept in the cache.
+      - name: Cache the test model of the judge
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pent-test-models
+          key: judge-model-7671c0c304e6ce5a7fc577bcb12aba01e2c155cc2efd29b2213c95b18edaf6ed
+
+      - name: Get the test model of the judge
+        run: |
+          dir=~/.cache/pent-test-models
+          file=$dir/qwen2.5-0.5b-instruct-q4_0.gguf
+          mkdir -p "$dir"
+          if [ ! -f "$file" ]; then
+            curl -fsSL -o "$file" \
+              https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/9217f5db79a29953eb74d5343926648285ec7e67/qwen2.5-0.5b-instruct-q4_0.gguf
+          fi
+          echo "7671c0c304e6ce5a7fc577bcb12aba01e2c155cc2efd29b2213c95b18edaf6ed  $file" | sha256sum -c -
+          echo "PENT_TEST_JUDGE_MODEL=$file" >> "$GITHUB_ENV"
+
       - name: Build
         run: cargo build --workspace --tests
 
@@ -164,6 +184,26 @@ jobs:
             echo "this kernel has no apparmor_restrict_unprivileged_userns knob"
           fi
 
+      # A small real model for the tests of the judge, pinned by its commit
+      # and its SHA-256, and kept in the cache.
+      - name: Cache the test model of the judge
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pent-test-models
+          key: judge-model-7671c0c304e6ce5a7fc577bcb12aba01e2c155cc2efd29b2213c95b18edaf6ed
+
+      - name: Get the test model of the judge
+        run: |
+          dir=~/.cache/pent-test-models
+          file=$dir/qwen2.5-0.5b-instruct-q4_0.gguf
+          mkdir -p "$dir"
+          if [ ! -f "$file" ]; then
+            curl -fsSL -o "$file" \
+              https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/9217f5db79a29953eb74d5343926648285ec7e67/qwen2.5-0.5b-instruct-q4_0.gguf
+          fi
+          echo "7671c0c304e6ce5a7fc577bcb12aba01e2c155cc2efd29b2213c95b18edaf6ed  $file" | sha256sum -c -
+          echo "PENT_TEST_JUDGE_MODEL=$file" >> "$GITHUB_ENV"
+
       - name: Build Docker image
         run: docker build --file e2e/Dockerfile --tag pent-test .
 
@@ -184,6 +224,8 @@ jobs:
             --tmpfs /tmp:exec,mode=1777 \
             --device /dev/fuse \
             --env PENT_REQUIRE_ALL_TESTS=1 \
+            --volume "$HOME/.cache/pent-test-models:/models:ro" \
+            --env PENT_TEST_JUDGE_MODEL=/models/qwen2.5-0.5b-instruct-q4_0.gguf \
             pent-test
 
       # Run 2: the same image with no mask below /proc. The kernel then
@@ -200,4 +242,6 @@ jobs:
             --tmpfs /tmp:exec,mode=1777 \
             --device /dev/fuse \
             --env PENT_REQUIRE_ALL_TESTS=1 \
+            --volume "$HOME/.cache/pent-test-models:/models:ro" \
+            --env PENT_TEST_JUDGE_MODEL=/models/qwen2.5-0.5b-instruct-q4_0.gguf \
             pent-test
