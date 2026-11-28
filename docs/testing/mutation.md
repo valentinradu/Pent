@@ -272,6 +272,11 @@ makes one mutation by hand. The test must fail on the mutant. No
 | 7.1 | The load takes a split model. | `judge::tests::a_split_model_is_refused` |
 | 7.1 | The open of the model has no `O_NONBLOCK`. | `judge::tests::a_fifo_is_refused_at_once` (the test then hangs, and its time limit stops it) |
 | 7.1 | The supervisor takes a socket of any device as private. | `containment_supervisor::a_socket_of_the_private_tmp_is_reachable_and_a_host_socket_is_not` |
+| 7.2 | The judge in the mode `auto` decides a sensitive access. | `hub::tests::in_the_mode_auto_the_judge_decides_only_a_normal_access` (the first test chose place 1, which the menu of a sensitive access does not have, so it did not see the mutant; the judge of the case now chooses place 0) |
+| 7.2 | The judge in the mode `recommend` decides. | `hub::tests::in_the_mode_recommend_the_judge_only_advises` |
+| 7.2 | The answer of the judge keeps the source `human`. | `hub::tests::in_the_mode_auto_the_judge_decides_only_a_normal_access` |
+| 7.2 | A skip does not ask the judge again. | `hub::tests::in_the_mode_recommend_the_judge_only_advises` |
+| 7.2 | The judge does not see the questions of the load. | `hub::tests::a_question_during_the_load_gets_its_advice_later` |
 | 7.1 | The supervisor never finds a private socket (the old limit). | `containment_supervisor::a_socket_of_the_private_tmp_is_reachable_and_a_host_socket_is_not`, `security_linux_sandbox::test_python_multiprocessing_works` |
 | 5.4 | A traversal rule above an area gives a listing in it. | `linux_graft::tests::each_kind_asks_and_the_files_of_pent_are_hidden` |
 | 5.4 | The decision sends no event. | `linux_graft::tests::each_kind_asks_and_the_files_of_pent_are_hidden` |

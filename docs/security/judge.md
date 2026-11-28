@@ -1,10 +1,9 @@
 # The judge
 
-Status: the branch `next`, step 7.1 of `PLAN.md` (2026-11-28). This report
-lists the security properties of the judge model of pentd
-(`docs/design/pent.md`, section 8) and the test of each property. Step 7.1
-loads the model; step 7.2 asks it, and the properties of the input and the
-output come with that step.
+Status: the branch `next`, steps 7.1 and 7.2 of `PLAN.md` (2026-11-28).
+This report lists the security properties of the judge model of pentd
+(`docs/design/pent.md`, section 8) and the test of each property: the
+load (7.1), and the input and the output (7.2).
 
 ## Scope
 
@@ -47,8 +46,25 @@ The sandboxed program cannot reach the settings or the model: the global
 | JU-7 | pentd loads the model in a thread of its own, so it answers on `pentd.sock` at once, and its exit does not wait for a long load. A panic in the load gives an error in the log. The logs of llama.cpp go to `tracing`, not to stderr. pentd loads the model at each start, so the judge is warm at the first question (design, section 2). | No test. |
 | JU-8 | A real model loads, through the descriptor of the checked file (JU-9). | `judge::tests::a_real_model_loads`, with a GGUF file in `PENT_TEST_JUDGE_MODEL`: CI downloads Qwen2.5-0.5B-Instruct (`q4_0`, 428 MB), pinned by its commit and its SHA-256. Without the variable the test skips. |
 
+## The input and the output (step 7.2)
+
+| ID | Property | Test |
+|---|---|---|
+| JU-10 | The input is typed fields in one JSON object (the key, the command line, the program, the access, the class, the menu, at most 32 rules, the reason of the agent). A text that tries to close the JSON or to add a field stays a string, and each field has at most 512 bytes. The instructions say that the object is data and name the fields that an attacker controls. | `advice::tests::the_fields_stay_data_and_a_long_field_is_cut` |
+| JU-11 | A grammar of llama.cpp forces the answer: a choice, a place of the menu, and a reason of at most 160 bytes in one line of plain characters. In the mode `auto` the choice is only `allow` or `deny`. pentd checks the answer again and refuses a place out of the menu or a choice that the mode does not have. So no input can make the judge name a path or a width of its own. | `advice::tests::the_grammar_names_each_place_of_the_menu_and_the_choices_of_the_mode`, `advice::tests::an_answer_out_of_the_menu_or_the_mode_is_refused`, `advice::tests::the_real_model_answers_in_the_form_of_the_grammar` (also with an injection in the path and the program) |
+| JU-12 | In the mode `recommend` the judge only advises: each watcher gets the advice, the question stays open, and `pent monitor` and `pent questions` show it with its reason marked as untrusted. | `hub::tests::in_the_mode_recommend_the_judge_only_advises`, `view::tests::the_advice_of_the_judge_shows_with_its_choice_and_its_width`, `pentd::the_judge_advises_on_a_question_of_a_real_run` |
+| JU-13 | In the mode `auto` the judge decides only a normal access, with the target of its place in the menu, the scope `remember` and the source `model`, so the rule file names the model. A sensitive access gets only the advice, also when the judge chooses `allow`; a `skip` decides nothing. | `hub::tests::in_the_mode_auto_the_judge_decides_only_a_normal_access` |
+| JU-14 | After a skip of the agent, the judge in the mode `recommend` reads the reason of the agent and gives its advice again. | `hub::tests::in_the_mode_recommend_the_judge_only_advises` |
+| JU-15 | A question that came while the model loaded gets its advice when the load ends. | `hub::tests::a_question_during_the_load_gets_its_advice_later` |
+| JU-16 | One inference runs at a time, greedy, with a context of 4096 tokens and an answer of at most 96 tokens; a prompt that does not fit is an error, and the question waits for the human. | No test for the limits of the inference. |
+
 ## Limits
 
+- **The judgment of a small model is weak.** The grammar bounds the form
+  of an answer, not its sense. In a test, Qwen2.5-0.5B chose `allow` with
+  the subtree of the home directory for a path with an injection. In the
+  mode `auto` such an answer becomes a rule. Steps 7.4 and 7.5 choose the
+  models that the documents list.
 - **llama.cpp itself reads the whole file** after the check. A file with a
   valid header and bad tensor data reaches the code of llama.cpp, which pent
   does not audit. The limit of JU-1 bounds the size, not the content.

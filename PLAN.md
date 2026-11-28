@@ -1,6 +1,6 @@
 # Plan: the new pent
 
-**Cursor: step 7.2.** Steps with `[x]` are done. Work on the branch `next`,
+**Cursor: step 7.3.** Steps with `[x]` are done. Work on the branch `next`,
 one commit for each step, and move this cursor when a step is done.
 
 **The way of work.** One commit for each step. Then the user runs
@@ -621,10 +621,29 @@ section 14 of the design has their results.
     - Open: no fuzz target reads the header of a GGUF file yet; the test
       `system_curl_version_exits_quickly` took more than 2 s in CI once
       (not seen here).
-- [ ] **7.2 The input and the output.** Typed fields in; `allow`, `deny` or
+- [x] **7.2 The input and the output.** Typed fields in; `allow`, `deny` or
   `skip`, a number from the width menu and a reason of one line out, forced
   by a grammar. Auto mode allows only `allow` or `deny`. For a sensitive
   access, the model only recommends.
+  - Files: `pent/src/judge/advice.rs` (`Case`, `case_json`, `grammar`,
+    `parse`, `Judge::advise`); the trait `Advisor`; `Hub::consult`,
+    `Hub::advised` and `Hub::set_judge`; `Queue::check_model` and the
+    advice of a question; `Advice` and `Choice` in the protocol; the advice
+    in `pent monitor` and `pent questions`; JU-10 to JU-16 in
+    `docs/security/judge.md`.
+  - Decisions (2026-11-28):
+    - In the mode `recommend`, `allow` and `deny` of the model are advice;
+      the human decides (the table of section 7 lists what the model may
+      propose).
+    - In the mode `auto`, an answer of the model has the scope `remember`
+      and the source `model`, so it becomes a rule that names the model.
+    - After a skip of the agent, the judge in the mode `recommend` advises
+      again with the reason of the agent.
+    - A question that came during the load gets its advice at the end of
+      the load.
+    - Open: the judgment of Qwen2.5-0.5B is weak (it chose a wide target
+      for an injection); steps 7.4 and 7.5 decide the listed models, and
+      maybe a limit of the width in the mode `auto`.
 - [ ] **7.3 Grants before the start.** On when a model is set. Keep only the
   rules that the program really uses.
 - [ ] **7.4 Tested models.** Test models of at most 3B parameters, list them

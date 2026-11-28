@@ -95,6 +95,9 @@ fn draw_questions(frame: &mut Frame<'_>, area: Rect, model: &Model) {
             if model.reason(question.id).is_some() {
                 spans.push(Span::raw("  (the agent asks you)"));
             }
+            if let Some(advice) = model.advice(question.id) {
+                spans.push(Span::raw(format!("  (judge: {})", advice.choice.name())));
+            }
             let line = Line::from(spans);
             lines.push(if Some(question.id) == selected {
                 line.style(SELECTED)
@@ -158,6 +161,14 @@ fn detail_lines(model: &Model) -> Vec<Line<'static>> {
             ),
             WARN,
         ));
+    }
+    if let Some(advice) = model.advice(question.id) {
+        lines.push(Line::raw(format!(
+            "the judge advises {} --width {}: {} (untrusted)",
+            advice.choice.name(),
+            advice.width.0,
+            safe(advice.reason.as_str())
+        )));
     }
     if let Some(reason) = model.reason(question.id) {
         lines.push(Line::styled(
@@ -388,6 +399,26 @@ mod tests {
             ),
             "{text}"
         );
+    }
+
+    #[test]
+    fn the_advice_of_the_judge_shows_with_its_choice_and_its_width() {
+        let mut model = Model::default();
+        model.apply(Message::Question(read(4, "claude", "/h/r/a", "/h/r")));
+        model.apply(Message::Advice(pent_profile::Advice {
+            id: pent_profile::QuestionId(4),
+            choice: pent_profile::Choice::Deny,
+            width: pent_profile::MenuIndex(0),
+            reason: pent_profile::AgentReason::try_from("not for a build \u{1b}[2J".to_string())
+                .unwrap(),
+        }));
+        let text = screen(&model, 100, 24);
+        assert!(text.contains("(judge: deny)"), "{text}");
+        assert!(
+            text.contains("the judge advises deny --width 0: not for a build"),
+            "{text}"
+        );
+        assert!(!text.contains('\u{1b}'), "{text}");
     }
 
     #[test]

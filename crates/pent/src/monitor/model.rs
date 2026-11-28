@@ -102,6 +102,8 @@ pub(crate) struct Model {
     /// The reason of the agent for each question that it skipped. It is
     /// untrusted.
     reasons: HashMap<QuestionId, pent_profile::AgentReason>,
+    /// The advice of the judge for each question that has one.
+    advices: HashMap<QuestionId, pent_profile::Advice>,
     selected: Option<QuestionId>,
     scope: Scope,
     details: bool,
@@ -122,6 +124,7 @@ impl Default for Model {
             questions: Vec::new(),
             widths: HashMap::new(),
             reasons: HashMap::new(),
+            advices: HashMap::new(),
             selected: None,
             scope: Scope::Run,
             details: false,
@@ -226,6 +229,11 @@ impl Model {
         self.sessions.iter().find(|s| s.id == id)
     }
 
+    /// The advice of the judge for the question `id`.
+    pub(crate) fn advice(&self, id: QuestionId) -> Option<&pent_profile::Advice> {
+        self.advices.get(&id)
+    }
+
     /// The reason of the agent for the question `id`, after a skip.
     pub(crate) fn reason(&self, id: QuestionId) -> Option<&pent_profile::AgentReason> {
         self.reasons.get(&id)
@@ -313,6 +321,9 @@ impl Model {
             }
             Message::Skip(skip) if self.questions.iter().any(|q| q.id == skip.id) => {
                 self.reasons.insert(skip.id, skip.reason);
+            }
+            Message::Advice(advice) if self.questions.iter().any(|q| q.id == advice.id) => {
+                self.advices.insert(advice.id, advice);
             }
             _ => {}
         }
@@ -439,6 +450,7 @@ impl Model {
         self.questions.retain(|q| q.id != id);
         self.widths.remove(&id);
         self.reasons.remove(&id);
+        self.advices.remove(&id);
         if self.selected != Some(id) {
             return;
         }
