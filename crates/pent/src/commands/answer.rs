@@ -17,7 +17,7 @@ use pent_profile::{
 };
 use pent_settings::RuntimeDir;
 
-use crate::cli::{AnswerArgs, DenialsArgs, QuestionsArgs, SkipArgs};
+use crate::cli::{AcceptArgs, AnswerArgs, DenialsArgs, QuestionsArgs, RejectArgs, SkipArgs};
 use crate::daemon::call::Call;
 use crate::daemon::DaemonError;
 use crate::error::CliError;
@@ -94,11 +94,13 @@ pub(crate) async fn questions(args: &QuestionsArgs) -> Result<(), CliError> {
     let mut questions = Vec::new();
     let mut skips = Vec::new();
     let mut advices = Vec::new();
+    let mut proposals = Vec::new();
     loop {
         match call.next().await? {
             Message::Question(question) => questions.push(question),
             Message::Skip(skip) => skips.push(skip),
             Message::Advice(advice) => advices.push(advice),
+            Message::Proposal(proposal) => proposals.push(proposal),
             Message::Rejected(Rejected { reason, .. }) => {
                 return Err(DaemonError::Rejected(reason).into())
             }
@@ -117,6 +119,10 @@ pub(crate) async fn questions(args: &QuestionsArgs) -> Result<(), CliError> {
         }
         for advice in &advices {
             let tagged = serde_json::json!({ "advice": advice });
+            println!("{}", serde_json::to_string(&tagged).map_err(failed)?);
+        }
+        for proposal in &proposals {
+            let tagged = serde_json::json!({ "proposal": proposal });
             println!("{}", serde_json::to_string(&tagged).map_err(failed)?);
         }
         return Ok(());
@@ -138,10 +144,35 @@ pub(crate) async fn questions(args: &QuestionsArgs) -> Result<(), CliError> {
             );
         }
     }
-    if questions.is_empty() {
+    for proposal in &proposals {
+        print!("{}", proposal_text(proposal));
+    }
+    if questions.is_empty() && proposals.is_empty() {
         ui::status("questions", "none");
     }
     Ok(())
+}
+
+/// The text of one proposal of the judge, with its numbered grants.
+fn proposal_text(proposal: &pent_profile::Proposal) -> String {
+    let mut text = format!(
+        "{}  {}  the judge proposes grants before the start of: {}\n",
+        proposal.id,
+        proposal.key,
+        safe(&proposal.command.join(" "))
+    );
+    for (i, p) in proposal.targets.iter().enumerate() {
+        text.push_str(&format!(
+            "    {i}  {}  ({}, untrusted)\n",
+            safe(&p.target.to_string()),
+            safe(p.reason.as_str())
+        ));
+    }
+    text.push_str(&format!(
+        "    pent accept {} [N...] (--run: only this run), or pent reject {}\n",
+        proposal.id, proposal.id
+    ));
+    text
 }
 
 /// The text of one question, with its menu, on more than one line.
@@ -196,6 +227,82 @@ async fn agent_deny(
         &format!("question {id}: deny (this run)"),
     )
     .await
+}
+
+/// `pent accept ID [N...]`: accept the listed grants of a proposal of the
+/// judge (each grant with no number), for the next runs too, or only for
+/// this run with `--run`.
+pub(crate) async fn accept(args: &AcceptArgs) -> Result<(), CliError> {
+    let id: pent_profile::ProposalId = args.id.parse()?;
+    let mut places: Vec<MenuIndex> = args.places.iter().copied().map(MenuIndex).collect();
+    if places.is_empty() {
+        let count = proposal(id).await?.targets.len();
+        places = (0..count)
+            .filter_map(|i| u16::try_from(i).ok())
+            .map(MenuIndex)
+            .collect();
+    }
+    let scope = if args.run {
+        Scope::Run
+    } else {
+        Scope::Remember
+    };
+    answer_proposal(id, places, scope).await?;
+    ui::ok(format!("proposal {id}: accepted"));
+    Ok(())
+}
+
+/// `pent reject ID`: the run starts without the grants of the proposal.
+pub(crate) async fn reject(args: &RejectArgs) -> Result<(), CliError> {
+    let id: pent_profile::ProposalId = args.id.parse()?;
+    answer_proposal(id, Vec::new(), Scope::Run).await?;
+    ui::ok(format!("proposal {id}: rejected"));
+    Ok(())
+}
+
+/// The open proposal `id`.
+async fn proposal(id: pent_profile::ProposalId) -> Result<pent_profile::Proposal, CliError> {
+    let mut call = Call::send(&RuntimeDir::from_env(), &Message::Questions).await?;
+    loop {
+        match call.next().await? {
+            Message::Proposal(p) if p.id == id => return Ok(p),
+            Message::End => return Err(DaemonError::Rejected(RejectReason::UnknownQuestion).into()),
+            _ => {}
+        }
+    }
+}
+
+/// Send the answer to a proposal, and wait until pentd closes it.
+async fn answer_proposal(
+    id: pent_profile::ProposalId,
+    accepted: Vec<MenuIndex>,
+    scope: Scope,
+) -> Result<(), CliError> {
+    let request = Message::Accept(pent_profile::Accept {
+        id,
+        accepted,
+        scope,
+    });
+    let mut call = Call::send(&RuntimeDir::from_env(), &request).await?;
+    let mut kept = true;
+    loop {
+        match call.next().await? {
+            Message::Rejected(Rejected {
+                reason: RejectReason::RuleNotKept,
+                ..
+            }) => kept = false,
+            Message::Rejected(Rejected { reason, .. }) => {
+                return Err(DaemonError::Rejected(reason).into())
+            }
+            Message::ProposalDone(done) if done == id => {
+                if !kept {
+                    ui::warn(RejectReason::RuleNotKept);
+                }
+                return Ok(());
+            }
+            _ => {}
+        }
+    }
 }
 
 /// `pent skip ID REASON`: send a question up to the human, inside the
@@ -331,6 +438,7 @@ pub(crate) fn why_text(decided_by: DecidedBy) -> String {
         DecidedBy::Deadline { question } => format!("the deadline of question {question}"),
         DecidedBy::Hidden => "a file of pent (ENOENT)".to_string(),
         DecidedBy::Base(_) => "the base".to_string(),
+        DecidedBy::Predicted(_) => "a grant before the start of the run".to_string(),
     }
 }
 

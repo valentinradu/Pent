@@ -321,12 +321,23 @@ of one. `pent judge download NAME` downloads a listed model into
 
 ### 8.4 Grants before the start
 
-When a model is set, pentd asks it one time before the program starts:
-"what does `cargo build` in this workspace need?". The input is the command
-line and the names at the top of the workspace. pent gives the predicted
-rules for this run, and it keeps only the rules that the program really
-uses. No clock runs at this point, so this removes most of the slow first
-questions.
+When a model is set, a run of a key with no rules asks it one time before
+the program starts: "what does `cargo build` in this workspace need?". The
+input is the command line and the names at the top of the workspace. The
+model writes targets in the syntax of the rules, forced by a grammar, and
+pent drops each line that is no target of a rule, each target in the pent
+class, and each subtree of `/`, of a directory directly below `/` or of the
+home directory. No clock runs at this point, so this removes most of the
+slow first questions.
+
+- **In the mode `auto`** the model decides: the targets are grants of this
+  run (a sensitive target goes), and at the end pent keeps only the grants
+  that the program really used, as rules with the source `model`.
+- **In the mode `recommend`** the model only proposes: the targets are one
+  proposal, grouped for an easy review, and the run waits for the human.
+  The human accepts each grant (`pent monitor`, `pent accept ID [N...]`)
+  or rejects the proposal (`pent reject ID`). An accepted grant is a rule
+  by default (`--run` for this run only).
 
 ## 9. Agents
 

@@ -3144,3 +3144,87 @@ fn the_judge_advises_on_a_question_of_a_real_run() -> TestResult {
     assert_eq!(stdout(&out), "NOTES\n", "{out:?}");
     Ok(())
 }
+
+/// The grants before the start (step 7.3), with the real model: a run of a
+/// key with no rules asks the judge first. In the mode `auto` it starts
+/// after the prediction. In the mode `recommend` it waits for the human:
+/// the test rejects the proposal, when one comes, and the run starts. The
+/// test needs a GGUF model in `PENT_TEST_JUDGE_MODEL`.
+#[test]
+fn a_run_asks_the_judge_before_it_starts() -> TestResult {
+    let test = "a_run_asks_the_judge_before_it_starts";
+    if !have_tools(test, &["sh"]) || !sandbox_ready(test) {
+        return Ok(());
+    }
+    let Some(model) = std::env::var_os("PENT_TEST_JUDGE_MODEL") else {
+        let reason = "no GGUF model in PENT_TEST_JUDGE_MODEL";
+        assert!(
+            std::env::var_os("PENT_REQUIRE_ALL_TESTS").is_none(),
+            "the test does not run, and PENT_REQUIRE_ALL_TESTS is set: {reason}"
+        );
+        eprintln!("SKIP {test}: {reason}");
+        return Ok(());
+    };
+    for mode in ["auto", "recommend"] {
+        let rt = Runtime::new()?;
+        let env = TestEnv::new()?;
+        let config = env.config_dir().join("pent");
+        std::fs::create_dir_all(&config)?;
+        std::fs::write(
+            config.join("pent.toml"),
+            format!(
+                "[judge]\nmodel = {:?}\nmode = \"{mode}\"\n",
+                PathBuf::from(&model).display().to_string()
+            ),
+        )?;
+        std::fs::write(env.ws.join("Cargo.toml"), "[package]\nname = \"x\"\n")?;
+        let _pentd = Reap(
+            rt.pent(&["daemon"])
+                .env("HOME", &env.home)
+                .env("XDG_CONFIG_HOME", env.config_dir())
+                .spawn()?,
+        );
+        assert!(rt.wait_for_socket());
+        let mut run = env
+            .command(&["run", "-w", "--key", "fresh", "--", "sh", "-c", "echo ran"])
+            .env("XDG_RUNTIME_DIR", rt.xdg())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        let rejected = (|| -> TestResult {
+            if mode != "recommend" {
+                return Ok(());
+            }
+            // The run waits; a proposal comes, or the judge proposes
+            // nothing and the run starts.
+            let deadline = Instant::now() + Duration::from_secs(120);
+            while Instant::now() < deadline && run.try_wait()?.is_none() {
+                let out = rt
+                    .pent(&["questions", "--json"])
+                    .stdout(Stdio::piped())
+                    .output()?;
+                let proposal = stdout(&out)
+                    .lines()
+                    .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+                    .find_map(|v| {
+                        serde_json::from_value::<pent_profile::Proposal>(v.get("proposal")?.clone())
+                            .ok()
+                    });
+                if let Some(proposal) = proposal {
+                    let code = proposal.id.to_string();
+                    let answer = rt.pent(&["reject", &code]).output()?;
+                    assert!(answer.status.success(), "{answer:?}");
+                    return Ok(());
+                }
+                std::thread::sleep(Duration::from_millis(300));
+            }
+            Ok(())
+        })();
+        let out = run.wait_with_output()?;
+        if let Err(e) = rejected {
+            return Err(format!("{mode}: {e}; the run gave {out:?}").into());
+        }
+        assert_eq!(stdout(&out), "ran\n", "{mode}: {out:?}");
+    }
+    Ok(())
+}

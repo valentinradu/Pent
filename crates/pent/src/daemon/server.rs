@@ -327,9 +327,9 @@ async fn accept_loop(
         }
     };
     let hub = Hub::new(rules, classifier());
-    // The model loads in a thread of its own, so pentd answers at once and
-    // its exit does not wait for the load; the hub gets it at the end.
-    crate::judge::load_in_background(Arc::clone(&hub));
+    // The judge before the first connection: a run that asks at once must
+    // find it. Only the header is read here; the model loads later.
+    crate::judge::configure(&hub).await;
     let _notifier = NotifyTask(tokio::spawn(super::notify::run(Arc::clone(&hub))));
     let mut changes = hub.subscribe();
     let own_uid = pent_settings::current_uid();

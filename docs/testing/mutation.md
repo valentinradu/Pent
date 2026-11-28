@@ -276,6 +276,13 @@ makes one mutation by hand. The test must fail on the mutant. No
 | 7.2 | The judge in the mode `recommend` decides. | `hub::tests::in_the_mode_recommend_the_judge_only_advises` |
 | 7.2 | The answer of the judge keeps the source `human`. | `hub::tests::in_the_mode_auto_the_judge_decides_only_a_normal_access` |
 | 7.2 | A skip does not ask the judge again. | `hub::tests::in_the_mode_recommend_the_judge_only_advises` |
+| 7.3 | The screen keeps a wide target. | `hub::tests::in_the_mode_auto_the_prediction_grants_only_narrow_normal_targets` |
+| 7.3 | The screen keeps a sensitive target in the mode `auto`. | `hub::tests::in_the_mode_auto_the_prediction_grants_only_narrow_normal_targets` |
+| 7.3 | `Used` keeps a target that pentd did not grant. | `hub::tests::in_the_mode_auto_the_prediction_grants_only_narrow_normal_targets` |
+| 7.3 | The judge predicts for a key with rules. | `hub::tests::a_run_with_no_judge_or_with_rules_gets_no_prediction` |
+| 7.3 | The decider does not record a used grant. | `decide::tests::a_grant_before_the_start_allows_after_the_rules_and_is_recorded` |
+| 7.3 | An acceptance with `remember` writes no rule. | `hub::tests::in_the_mode_recommend_the_prediction_waits_for_the_human` |
+| 7.3 | The run does not wait for the human in the mode `recommend`. | `hub::tests::in_the_mode_recommend_the_prediction_waits_for_the_human` |
 | 7.2 | The timer does not let the judge drop an idle model. | `hub::tests::the_timer_lets_the_judge_drop_an_idle_model` |
 | 7.2 | The judge does not see the questions of the load. | `hub::tests::a_question_during_the_load_gets_its_advice_later` |
 | 7.1 | The supervisor never finds a private socket (the old limit). | `containment_supervisor::a_socket_of_the_private_tmp_is_reachable_and_a_host_socket_is_not`, `security_linux_sandbox::test_python_multiprocessing_works` |

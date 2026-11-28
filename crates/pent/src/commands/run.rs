@@ -314,6 +314,12 @@ pub(crate) async fn run(args: RunArgs, cwd: PathBuf) -> Result<(), CliError> {
         }
     }
 
+    // The grants before the start (design, section 8.4). The run waits:
+    // no clock of the program runs yet.
+    if !args.no_sandbox && !args.no_proposals {
+        predict_grants(&decider, sandbox_cfg.workspace.as_deref().unwrap_or(&cwd)).await;
+    }
+
     let (cmd, cmd_args) = args
         .command
         .split_first()
@@ -387,6 +393,8 @@ pub(crate) async fn run(args: RunArgs, cwd: PathBuf) -> Result<(), CliError> {
     if let Some(message) = denied_message(denied.count()) {
         ui::warn(message);
     }
+    // The grants of the judge that an access used become rules in pentd.
+    decider.send_used();
     // The events wait in the task of the session. Drop the decider only
     // after they leave: the drop of the session ends its task.
     decider.flush().await;
@@ -444,6 +452,43 @@ fn make_decider(
         }
     }
     Decider::new(flags, rules, classes, session)
+}
+
+/// Ask pentd for the grants before the start, with the names at the top of
+/// `workspace`, and give them to the decider. A proposal for the human
+/// gets one line, with the command that answers it.
+async fn predict_grants(decider: &crate::commands::decide::Decider, workspace: &Path) {
+    let mut names: Vec<String> = std::fs::read_dir(workspace)
+        .map(|entries| {
+            entries
+                .flatten()
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+    names.sort();
+    names.truncate(pent_profile::MAX_PREDICT_NAMES);
+    let (proposals, mut shown) = tokio::sync::mpsc::unbounded_channel::<pent_profile::Proposal>();
+    let notice = tokio::spawn(async move {
+        while let Some(proposal) = shown.recv().await {
+            ui::status(
+                "judge",
+                format!(
+                    "proposes {} grants before the start; answer in pent monitor, or with \
+                     pent accept {} (pent reject {} to start without them)",
+                    proposal.targets.len(),
+                    proposal.id,
+                    proposal.id
+                ),
+            );
+        }
+    });
+    let granted = decider.predict(names, proposals).await;
+    notice.abort();
+    for target in &granted.targets {
+        ui::status("grant", pent_profile::safe(&target.to_string()));
+    }
+    decider.set_predicted(granted);
 }
 
 /// Start the server of `agent.sock` next to the runtime directory of pentd,

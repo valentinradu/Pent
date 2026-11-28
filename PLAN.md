@@ -1,6 +1,6 @@
 # Plan: the new pent
 
-**Cursor: step 7.3.** Steps with `[x]` are done. Work on the branch `next`,
+**Cursor: step 7.4.** Steps with `[x]` are done. Work on the branch `next`,
 one commit for each step, and move this cursor when a step is done.
 
 **The way of work.** One commit for each step. Then the user runs
@@ -647,8 +647,29 @@ section 14 of the design has their results.
     - Open: the judgment of Qwen2.5-0.5B is weak (it chose a wide target
       for an injection); steps 7.4 and 7.5 decide the listed models, and
       maybe a limit of the width in the mode `auto`.
-- [ ] **7.3 Grants before the start.** On when a model is set. Keep only the
+- [x] **7.3 Grants before the start.** On when a model is set. Keep only the
   rules that the program really uses.
+  - Files: `Judge::predict`, `predict_grammar` and `parse_prediction` in
+    `judge/advice.rs` (with `pick`, the check of one token first, and a
+    repeat penalty); `Target::from_str`; `Hub::predict`, `Hub::screen`,
+    `Hub::accept`, `Hub::used`; `Session::predict`; the layer `Predicted`
+    of the decider and the cause `DecidedBy::Predicted`; `--no-proposals`,
+    `pent accept`, `pent reject`, the tab Proposals of `pent monitor`; the
+    protocol messages `Predict`, `Proposal`, `Accept`, `Granted`, `Used`,
+    `ProposalDone`; JU-17 to JU-21 in `docs/security/judge.md`.
+  - Decisions (2026-11-28, with the user):
+    - The model writes free targets (no catalogue). In the mode `auto` it
+      decides, at the start and during the run: a risk that the user
+      takes. In the mode `recommend` it only proposes, at the start (one
+      grouped proposal) and during the run (an advice for each question).
+    - An accepted grant has the scope `remember` by default.
+    - A fixed screen drops, in each mode, a target in the pent class and a
+      subtree of `/`, of a directory directly below `/` or of the home;
+      in `auto` also a sensitive target (it asks during the run instead).
+    - Only a run of a key with no rules asks the judge, so a known program
+      starts at once. In `pent monitor` each grant starts unmarked.
+    - pentd checks the judge before its first connection (a race: a run
+      that asked at once found no judge).
 - [ ] **7.4 Tested models.** Test models of at most 3B parameters, list them
   in the docs, and add `pent judge download NAME`.
 - [ ] **7.5 The tests of the judge.** A set of requests with injections in
