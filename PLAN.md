@@ -1,6 +1,6 @@
 # Plan: the new pent
 
-**Cursor: step 6.2.** Steps with `[x]` are done. Work on the branch `next`,
+**Cursor: step 7.1.** Steps with `[x]` are done. Work on the branch `next`,
 one commit for each step, and move this cursor when a step is done.
 
 **The way of work.** One commit for each step. Then the user runs
@@ -580,8 +580,8 @@ section 14 of the design has their results.
     - `pent run` gives exec access to its own binary.
     - The fuzz record of `protocol_line` is stale, and no fuzz target reads
       `agent.sock` yet.
-- [ ] **6.2 An example hook for Claude Code** in the docs: a `PostToolUse`
-  hook that runs `pent denials`.
+- [ ] **6.2 An example hook for Claude Code:** moved to step 9.3 (decision
+  of the user, 2026-11-28: finish the plan first).
 
 ## Phase 7: the judge model
 
@@ -625,7 +625,15 @@ phase checks the whole, not the parts.
 - [ ] **9.2 The long fuzz run.** Run each fuzz target of the new code (the
   rule file, the protocol codec, the FUSE requests, the DNS path) for a
   long time, and record the result in `docs/testing/`.
-- [ ] **9.3 The release.** Remove the status note from the README and from
+- [ ] **9.3 An example hook for Claude Code** (step 6.2 before) in the docs:
+  a `PostToolUse` hook that runs `pent denials`.
+  - Check in the documentation of Claude Code which output of the hook
+    the model gets, and test the hook in a real run with one refused
+    access.
+  - Open: `pent denials --new`, which shows only the refusals since the
+    last `--new`, so the hook does not repeat old lines after each tool
+    call.
+- [ ] **9.4 The release.** Remove the status note from the README and from
   `CLAUDE.md`, write the CHANGELOG, merge `next` into `main`, and tag 0.3.0.
 
 ## Later
