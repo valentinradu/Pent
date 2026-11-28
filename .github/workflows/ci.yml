@@ -26,6 +26,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # llama.cpp (the judge) builds with cmake, and bindgen needs libclang.
+      - name: Install the tools of llama.cpp
+        run: sudo apt-get update && sudo apt-get install -y cmake libclang-dev
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
@@ -74,6 +77,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # llama.cpp (the judge) builds with cmake, and bindgen needs libclang.
+      - name: Install the tools of llama.cpp
+        run: sudo apt-get update && sudo apt-get install -y cmake libclang-dev
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -104,6 +110,41 @@ jobs:
 
       - name: Check formatting
         run: cargo fmt --all -- --check
+
+  # The release builds static musl binaries with cross (release.yml). This
+  # job runs the same build, so a change that breaks it (for example in
+  # the C++ build of llama.cpp) shows before a tag. Cross.toml installs the
+  # tools in the images of cross.
+  musl:
+    name: Release build (${{ matrix.target }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [x86_64-unknown-linux-musl, aarch64-unknown-linux-musl]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Install cross
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cross
+
+      - name: Build (musl via cross)
+        run: cross build --release -p pent --target ${{ matrix.target }}
+
+      - name: Check that the binary is static
+        run: |
+          BIN=target/${{ matrix.target }}/release/pent
+          ls -la "$BIN"
+          if readelf -l "$BIN" | grep -qi interp; then
+            echo "the binary is not static"; exit 1
+          fi
 
   test-linux-agents:
     name: E2E (Linux / Docker)

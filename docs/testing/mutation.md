@@ -260,6 +260,13 @@ makes one mutation by hand. The test must fail on the mutant. No
 | 6.1 | The normal end of the run does not drop the socket of the agent. | `pentd::the_agent_can_deny_and_skip_but_never_allow` |
 | 6.1 | An idle connection to `agent.sock` has no time limit. | `agent::tests::an_idle_connection_frees_its_place_and_the_drop_removes_the_socket` |
 | 6.1 | `pent questions --json` writes a skip with no tag. | `pentd::the_agent_can_deny_and_skip_but_never_allow` |
+| 7.1 | The reader has no limit of the depth of the arrays. | `gguf::tests::a_count_or_a_sum_out_of_range_is_refused` |
+| 7.1 | The product of the dimensions saturates in place of an error. | `gguf::tests::a_count_or_a_sum_out_of_range_is_refused` |
+| 7.1 | A skip past the end of the file is no error. | `gguf::tests::a_length_past_the_end_of_the_file_is_an_error`, `gguf::tests::each_cut_of_a_header_is_an_error_and_no_panic` |
+| 7.1 | A tensor may have five dimensions. | `gguf::tests::a_count_or_a_sum_out_of_range_is_refused` |
+| 7.1 | The limit refuses a model at the limit (`>=`). | `judge::tests::a_model_above_the_limit_is_refused_before_llama_reads_it` |
+| 7.1 | The limit is one parameter too high. | `judge::tests::a_model_above_the_limit_is_refused_before_llama_reads_it` |
+| 7.1 | The load does not check the header first. | `judge::tests::a_model_above_the_limit_is_refused_before_llama_reads_it` |
 | 5.4 | A traversal rule above an area gives a listing in it. | `linux_graft::tests::each_kind_asks_and_the_files_of_pent_are_hidden` |
 | 5.4 | The decision sends no event. | `linux_graft::tests::each_kind_asks_and_the_files_of_pent_are_hidden` |
 

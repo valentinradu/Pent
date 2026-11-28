@@ -1,6 +1,6 @@
 # Plan: the new pent
 
-**Cursor: step 7.1.** Steps with `[x]` are done. Work on the branch `next`,
+**Cursor: step 7.2.** Steps with `[x]` are done. Work on the branch `next`,
 one commit for each step, and move this cursor when a step is done.
 
 **The way of work.** One commit for each step. Then the user runs
@@ -585,9 +585,27 @@ section 14 of the design has their results.
 
 ## Phase 7: the judge model
 
-- [ ] **7.1 llama.cpp in pentd.** Load the GGUF file of `[judge] model`, and
+- [x] **7.1 llama.cpp in pentd.** Load the GGUF file of `[judge] model`, and
   refuse a model above 3B parameters from its metadata. Without the
   setting, there is no judge.
+  - Files: `pent-profile/src/gguf.rs` (the header); `pent/src/judge.rs`
+    (`check_model`, `Judge::load`, `load_configured`); `JudgeSettings` and
+    `JudgeMode` in `pent-settings`; the load in `daemon/server.rs`; the
+    judge in `pent check`; `shell.nix`, `Cross.toml`, the CI job `musl`,
+    `e2e/Dockerfile`, the AUR package; `docs/security/judge.md` (JU-1 to
+    JU-8).
+  - Decisions (2026-11-28):
+    - llama.cpp is always in the binary (the crate `llama-cpp-2`, CPU
+      only): no OpenMP, a static `libstdc++`. The experiment: about 5 MB
+      more; both musl targets build with a musl toolchain from nixpkgs.
+    - The count of the parameters comes from the shape of the tensors, not
+      from the metadata. The limit is 3.5 billion, so a model of the 3B
+      class (for example 3.2 billion) fits.
+    - A model that pent refuses or cannot load gives an error in the log,
+      and pentd runs without a judge.
+    - llama.cpp is optimized also in a debug build (a profile override).
+    - Open: the CI job `musl` must run once (it needs a push), and no fuzz
+      target reads the header of a GGUF file yet.
 - [ ] **7.2 The input and the output.** Typed fields in; `allow`, `deny` or
   `skip`, a number from the width menu and a reason of one line out, forced
   by a grammar. Auto mode allows only `allow` or `deny`. For a sensitive

@@ -25,6 +25,7 @@ pub mod agent;
 pub mod class;
 pub mod doc;
 pub mod event;
+pub mod gguf;
 pub mod guard;
 pub mod localhost;
 pub mod name;

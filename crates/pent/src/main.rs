@@ -6,6 +6,7 @@ mod cli;
 mod commands;
 mod daemon;
 mod error;
+mod judge;
 mod monitor;
 mod ui;
 

@@ -391,6 +391,48 @@ pub struct ProxySettings {
     pub private_destinations: Option<PrivateDestinations>,
 }
 
+/// TOML `[judge]` section: the local model that pentd asks before the
+/// human (`docs/design/pent.md`, section 8). Without `model` there is no
+/// judge.
+///
+/// Only the global `pent.toml` can set it: pentd reads only that file.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct JudgeSettings {
+    /// The GGUF file of the model. A leading `~` is the home directory.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<PathBuf>,
+    /// What the judge may do. The default is `recommend`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<JudgeMode>,
+}
+
+impl JudgeSettings {
+    /// The path of the model, with `~` expanded, or `None` for no judge.
+    #[must_use]
+    pub fn model_path(&self) -> Option<PathBuf> {
+        self.model.as_deref().map(expand_home)
+    }
+
+    /// The mode, with its default.
+    #[must_use]
+    pub fn mode(&self) -> JudgeMode {
+        self.mode.unwrap_or_default()
+    }
+}
+
+/// What the judge may do.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum JudgeMode {
+    /// The judge recommends an answer, and the human decides.
+    #[default]
+    Recommend,
+    /// The judge answers `allow` or `deny` itself, except for a sensitive
+    /// access, where it only recommends.
+    Auto,
+}
+
 /// TOML `[notify]` section: the hook that pentd runs when new questions
 /// come.
 ///
@@ -507,6 +549,10 @@ pub struct PentConfig {
     /// The notification hook of pentd.
     #[serde(default)]
     pub notify: NotifySettings,
+
+    /// The judge model of pentd.
+    #[serde(default)]
+    pub judge: JudgeSettings,
 }
 
 impl PentConfig {
@@ -611,6 +657,27 @@ fn dedup_preserve_order(v: &mut Vec<String>) {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
+
+    #[test]
+    fn the_judge_has_a_model_and_a_mode() {
+        let none = PentConfig::parse("").unwrap();
+        assert!(none.judge.model_path().is_none());
+        assert_eq!(none.judge.mode(), JudgeMode::Recommend);
+        let config =
+            PentConfig::parse("[judge]\nmodel = \"/m/judge.gguf\"\nmode = \"auto\"\n").unwrap();
+        assert_eq!(
+            config.judge.model_path(),
+            Some(PathBuf::from("/m/judge.gguf"))
+        );
+        assert_eq!(config.judge.mode(), JudgeMode::Auto);
+        for bad in [
+            "[judge]\nmode = \"allow\"\n",
+            "[judge]\nmodel = 3\n",
+            "[judge]\nmodels = \"/m\"\n",
+        ] {
+            assert!(PentConfig::parse(bad).is_err(), "{bad}");
+        }
+    }
 
     #[test]
     fn the_notify_command_is_a_program_and_its_arguments() {
