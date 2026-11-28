@@ -104,6 +104,15 @@ echo "deb [signed-by=/etc/apt/keyrings/pent.gpg arch=$(dpkg --print-architecture
 sudo apt update && sudo apt install pent
 ```
 
+## Build from source
+
+The judge links llama.cpp, so a build needs `cmake`, a C++ compiler and
+`libclang`, besides Rust. On NixOS, `nix-shell` gives them.
+
+```bash
+cargo build --release -p pent
+```
+
 ## Security
 
 Pent is a guard rail, not a guarantee. For a program that you believe is

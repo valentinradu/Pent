@@ -288,6 +288,9 @@ pub(crate) async fn serve(
         }
     };
     tracing::info!("pentd listens on {}", socket.display());
+    // The model loads in the background, so pentd answers at once. Step 7.2
+    // asks it; until then pentd only holds it for the life of the server.
+    let _judge = tokio::task::spawn_blocking(crate::judge::load_configured);
 
     let result = accept_loop(&listener, holds_itself, linger).await;
     // Remove the socket before the lock ends, so the next pentd never sees
