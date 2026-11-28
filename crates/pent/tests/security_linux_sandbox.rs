@@ -581,20 +581,43 @@ fn test_run_not_shared_with_host() -> TestResult {
         "opengl-driver-32",
         "user",
     ];
+    // An entry that is not kept may hold only the resolver of pent: when
+    // `/etc/resolv.conf` is a link into `/run` (systemd-resolved), the
+    // child makes its target in the tmpfs (NET-5). The probe prints each
+    // file below such an entry, and the target of the resolver.
     let probe = h.script(
         "c.py",
-        "print('PENT_CHILD_RAN')\nimport os\nprint('RUN', ' '.join(sorted(os.listdir('/run'))))\n",
+        &format!(
+            "print('PENT_CHILD_RAN')\nimport os\n\
+             kept = {kept:?}\n\
+             top = sorted(os.listdir('/run'))\n\
+             print('RUN', ' '.join(top))\n\
+             files = [os.path.join(d, f) for t in top if t not in kept\n\
+             \x20        for d, _, fs in os.walk('/run/' + t) for f in fs]\n\
+             print('FILES', ' '.join(files))\n\
+             print('RESOLV', os.path.realpath('/etc/resolv.conf'))\n"
+        ),
     )?;
     let out = h.run(&[py.to_str().unwrap(), "-I", probe.to_str().unwrap()])?;
     assert_child_ran(&combined(&out));
     let text = combined(&out);
-    let line = text
-        .lines()
-        .find(|l| l.starts_with("RUN "))
-        .ok_or("the child could not list /run")?;
-    for entry in line.trim_start_matches("RUN ").split_whitespace() {
+    let field = |name: &str| -> Result<String, String> {
+        text.lines()
+            .find_map(|l| l.strip_prefix(name))
+            .map(str::to_string)
+            .ok_or_else(|| format!("the child did not print {name}:\n{text}"))
+    };
+    let resolver = field("RESOLV ")?;
+    for file in field("FILES")?.split_whitespace() {
+        assert_eq!(
+            file, resolver,
+            "the child saw a host file below /run:\n{text}"
+        );
+    }
+    for entry in field("RUN ")?.split_whitespace() {
+        let only_resolver = resolver.starts_with(&format!("/run/{entry}/"));
         assert!(
-            kept.contains(&entry),
+            kept.contains(&entry) || only_resolver,
             "the child saw the host entry /run/{entry}:\n{text}"
         );
     }
@@ -918,6 +941,8 @@ fn test_python_multiprocessing_works() -> TestResult {
          \x20   lock = mp.Lock()\n\
          \x20   with mp.Pool(2) as pool:\n\
          \x20       print('POOL', pool.map(sq, [1, 2, 3]))\n\
+         \x20   with mp.get_context('forkserver').Pool(2) as pool:\n\
+         \x20       print('FORKSERVER', pool.map(sq, [1, 2, 3]))\n\
          \x20   print('CPUS', os.cpu_count())\n",
     )?;
     let out = h.run(&[py.to_str().unwrap(), "-I", probe.to_str().unwrap()])?;
@@ -926,6 +951,12 @@ fn test_python_multiprocessing_works() -> TestResult {
     assert!(
         text.contains("POOL [1, 4, 9]"),
         "multiprocessing fails in the sandbox:\n{text}"
+    );
+    // The default of Python 3.14: the workers come from a server behind a
+    // Unix socket in the private /tmp.
+    assert!(
+        text.contains("FORKSERVER [1, 4, 9]"),
+        "the forkserver of multiprocessing fails in the sandbox:\n{text}"
     );
     assert!(
         !text.contains("CPUS None"),

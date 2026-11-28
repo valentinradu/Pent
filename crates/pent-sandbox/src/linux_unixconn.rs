@@ -671,9 +671,70 @@ impl PinnedSocket {
     }
 
     /// The path that reaches the pinned socket in this process.
-    fn proc_path(&self) -> PathBuf {
+    pub(crate) fn proc_path(&self) -> PathBuf {
         PathBuf::from(format!("/proc/self/fd/{}", self.fd.as_raw_fd()))
     }
+}
+
+/// The socket at `path` in the view of the task `tid`, when the sandbox
+/// itself made it in one of its private directories (`private`, the paths
+/// of `PRIVATE_DIRS`).
+///
+/// The private directories are tmpfs mounts of the mount namespace of the
+/// child, so only a process of the sandbox can make a socket there: the
+/// forkserver of Python's `multiprocessing`, `tmux`, the control socket of
+/// `ssh`. The allowlist compares paths on the host, where such a socket
+/// does not exist, so without this check the child could not reach its own
+/// socket.
+///
+/// The check opens the path below `/proc/<tid>/root` (or `/proc/<tid>/cwd`
+/// for a relative path) with `O_PATH` and keeps the descriptor. It takes
+/// the socket only when its device is the device of a private directory of
+/// the child and not the device of the same directory on the host, so that
+/// directory is a private mount. A path that pent binds back from the host
+/// has the device of the host, and a link that leads out of the sandbox
+/// lands on a device of the host: both go to the allowlist as before. The
+/// connection goes through the descriptor, so a change of the path after
+/// the check has no effect.
+pub(crate) fn private_socket<'a>(
+    tid: u32,
+    path: &Path,
+    private: impl IntoIterator<Item = &'a str>,
+) -> Option<PinnedSocket> {
+    use std::os::unix::ffi::OsStrExt as _;
+    use std::os::unix::fs::{FileTypeExt as _, MetadataExt as _};
+    let root = PathBuf::from(format!("/proc/{tid}/root"));
+    let inside = match path.strip_prefix("/") {
+        Ok(rel) => root.join(rel),
+        Err(_) => PathBuf::from(format!("/proc/{tid}/cwd")).join(path),
+    };
+    let c_path = std::ffi::CString::new(inside.as_os_str().as_bytes()).ok()?;
+    // SAFETY: open(2) with a NUL-terminated string. `O_PATH` opens the
+    // inode only; it reads nothing and connects to nothing.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+    let raw = unsafe { libc::open(c_path.as_ptr(), libc::O_PATH | libc::O_CLOEXEC) };
+    if raw < 0 {
+        return None;
+    }
+    // SAFETY: `raw` is a new descriptor that nothing else owns.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+    let pinned = PinnedSocket {
+        fd: unsafe { OwnedFd::from_raw_fd(raw) },
+    };
+    let meta = std::fs::metadata(pinned.proc_path()).ok()?;
+    if !meta.file_type().is_socket() {
+        return None;
+    }
+    let dev = meta.dev();
+    let is_private = private.into_iter().any(|dir| {
+        let Ok(rel) = Path::new(dir).strip_prefix("/") else {
+            return false;
+        };
+        let child = std::fs::metadata(root.join(rel)).map(|m| m.dev()).ok();
+        let host = std::fs::metadata(dir).map(|m| m.dev()).ok();
+        child == Some(dev) && host != Some(dev)
+    });
+    is_private.then_some(pinned)
 }
 
 /// Make a socket of the same kind as the socket `fd` of the process `tid`,

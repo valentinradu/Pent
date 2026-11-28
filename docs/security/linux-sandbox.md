@@ -93,8 +93,17 @@ away and the socket of the supervisor takes its number:
   connects without blocking and passes `EAGAIN` back.
 - A refused call gives `EACCES`, also for a path that does not exist,
   where the kernel would give `ENOENT`.
-- A socket that exists only in the private `/tmp` of the child has no host
-  path, so the profile cannot name it and the child cannot reach it.
+- A socket that the child makes in one of its private directories (`/tmp`,
+  `/var/tmp`, `/dev/shm`, `/run`) is reachable, with no rule: only a
+  process of the sandbox can make a socket there (the forkserver of
+  Python's `multiprocessing`, `tmux`). The supervisor opens the path in the
+  view of the child (`/proc/<tid>/root`) and takes it only when the socket
+  is on the device of a private directory of the child, and that device is
+  not the device of the same directory on the host. A socket of the host
+  that the workspace binds back, or that a link in the private `/tmp`
+  points to, stays on the allowlist. The connection goes through the
+  descriptor of the checked socket (2026-11-28; before, the child could not
+  reach its own socket).
 
 **What stays open.** Three limits of the control itself (NET-4):
 `sendmmsg(2)` with a path gets `EACCES`, also for a path on the list; a
