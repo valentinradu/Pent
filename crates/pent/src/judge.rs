@@ -203,10 +203,10 @@ pub(crate) fn load_configured() -> Option<Judge> {
     match Judge::load(&path) {
         Ok(judge) => {
             tracing::info!(
-                "the judge is {} ({} parameters, mode {:?})",
+                "the judge is {} ({} parameters, mode {})",
                 judge.path().display(),
                 billions(judge.summary().parameters),
-                settings.mode()
+                settings.mode().name()
             );
             Some(judge)
         }
@@ -393,11 +393,20 @@ mod tests {
     }
 
     /// A real model loads. The test needs a GGUF file of at most 3B
-    /// parameters in `PENT_TEST_JUDGE_MODEL`, so it does not run by default.
+    /// parameters in `PENT_TEST_JUDGE_MODEL`; CI downloads one (see
+    /// `.github/workflows/ci.yml`). Without it the test skips, and with
+    /// `PENT_REQUIRE_ALL_TESTS` a skip is a failure.
     #[test]
-    #[ignore = "needs a GGUF model in PENT_TEST_JUDGE_MODEL"]
     fn a_real_model_loads() {
-        let path = PathBuf::from(std::env::var_os("PENT_TEST_JUDGE_MODEL").unwrap());
+        let Some(path) = std::env::var_os("PENT_TEST_JUDGE_MODEL").map(PathBuf::from) else {
+            let reason = "no GGUF model in PENT_TEST_JUDGE_MODEL";
+            assert!(
+                std::env::var_os("PENT_REQUIRE_ALL_TESTS").is_none(),
+                "the test does not run, and PENT_REQUIRE_ALL_TESTS is set: {reason}"
+            );
+            eprintln!("skip: {reason}");
+            return;
+        };
         let judge = Judge::load(&path).unwrap();
         assert!(judge.summary().parameters > 0);
         assert_eq!(judge.path(), path);

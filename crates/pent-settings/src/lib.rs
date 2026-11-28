@@ -408,6 +408,17 @@ pub struct JudgeSettings {
     pub mode: Option<JudgeMode>,
 }
 
+impl JudgeMode {
+    /// The name of the mode, as `pent.toml` writes it.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Recommend => "recommend",
+            Self::Auto => "auto",
+        }
+    }
+}
+
 impl JudgeSettings {
     /// The path of the model, with `~` expanded, or `None` for no judge.
     #[must_use]
