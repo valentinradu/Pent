@@ -61,6 +61,19 @@ impl ConfigLoader {
             .map(|bytes| PentConfig::parse_file_contents(path, &bytes))
             .transpose()
     }
+
+    /// Load only the global config, for the settings that no other file may
+    /// set (`[notify]`, `[judge]`). `None` when the directories are not
+    /// known or the file is absent.
+    ///
+    /// # Errors
+    /// Returns an error if the file is readable but not a valid config.
+    pub fn load_global(dirs: Option<&PentDirs>) -> Result<Option<PentConfig>, SettingsError> {
+        match Self::global_config_path(dirs) {
+            Some(path) => Self::load_file(&path),
+            None => Ok(None),
+        }
+    }
 }
 
 /// Read a config file, returning `None` if it is absent or inaccessible.

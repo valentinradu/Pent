@@ -604,6 +604,12 @@ section 14 of the design has their results.
     - A model that pent refuses or cannot load gives an error in the log,
       and pentd runs without a judge.
     - llama.cpp is optimized also in a debug build (a profile override).
+    - The review (2026-11-28): a split model is refused; llama.cpp loads
+      the checked file through `/proc/self/fd/N`; the open has
+      `O_NONBLOCK`; a relative path of the model is an error; the load runs
+      in a thread of its own; the error names the exact count. pentd still
+      loads the model at each start, so the judge is warm (design,
+      section 2).
     - Open: the CI job `musl` must run once (it needs a push), and no fuzz
       target reads the header of a GGUF file yet.
 - [ ] **7.2 The input and the output.** Typed fields in; `allow`, `deny` or

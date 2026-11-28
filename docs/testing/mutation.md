@@ -267,6 +267,10 @@ makes one mutation by hand. The test must fail on the mutant. No
 | 7.1 | The limit refuses a model at the limit (`>=`). | `judge::tests::a_model_above_the_limit_is_refused_before_llama_reads_it` |
 | 7.1 | The limit is one parameter too high. | `judge::tests::a_model_above_the_limit_is_refused_before_llama_reads_it` |
 | 7.1 | The load does not check the header first. | `judge::tests::a_model_above_the_limit_is_refused_before_llama_reads_it` |
+| 7.1 | A skip past the end of the data is no error. | `gguf::tests::a_length_past_the_end_of_the_file_is_an_error` (a short skip finds the end itself, so the first test did not see it; the new case is a long skip, with a seek, as the last field) |
+| 7.1 | The reader does not read `split.count`. | `gguf::tests::the_count_of_the_files_of_a_split_model_is_read` |
+| 7.1 | The load takes a split model. | `judge::tests::a_split_model_is_refused` |
+| 7.1 | The open of the model has no `O_NONBLOCK`. | `judge::tests::a_fifo_is_refused_at_once` (the test then hangs, and its time limit stops it) |
 | 5.4 | A traversal rule above an area gives a listing in it. | `linux_graft::tests::each_kind_asks_and_the_files_of_pent_are_hidden` |
 | 5.4 | The decision sends no event. | `linux_graft::tests::each_kind_asks_and_the_files_of_pent_are_hidden` |
 

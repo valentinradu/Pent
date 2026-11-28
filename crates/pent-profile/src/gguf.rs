@@ -58,6 +58,18 @@ pub enum GgufError {
     Invalid(&'static str),
 }
 
+/// The key of the metadata that names the number of files of a split
+/// model.
+pub const SPLIT_COUNT_KEY: &str = "split.count";
+
+/// The longest key that the reader compares with [`SPLIT_COUNT_KEY`]; a
+/// longer key is only skipped.
+const MAX_COMPARED_KEY: u64 = 64;
+
+/// A skip up to this size reads the bytes; a longer one seeks. A seek of a
+/// `BufReader` drops its buffer, and the header has many short fields.
+const READ_SKIP: u64 = 64 * 1024;
+
 /// What pent reads from the header.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GgufSummary {
@@ -65,44 +77,201 @@ pub struct GgufSummary {
     pub version: u32,
     /// The number of tensors.
     pub tensors: u64,
-    /// The number of parameters: the sum of the elements of each tensor.
+    /// The number of parameters of this file: the sum of the elements of
+    /// each tensor.
     pub parameters: u64,
+    /// The number of files of the model (`split.count`), 1 for a model in
+    /// one file. llama.cpp loads each file of a split model, so the count
+    /// of this file alone is not the size of the model.
+    pub splits: u64,
 }
 
-/// Read the header of a GGUF file from `reader`.
+/// The reader with its position and the length of the data, so a skip
+/// past the end is an error with no extra seek.
+struct Input<R> {
+    inner: std::io::BufReader<R>,
+    pos: u64,
+    len: u64,
+}
+
+impl<R: Read + Seek> Input<R> {
+    fn new(mut inner: R) -> Result<Self, GgufError> {
+        let start = inner.stream_position()?;
+        let end = inner.seek(SeekFrom::End(0))?;
+        inner.seek(SeekFrom::Start(start))?;
+        Ok(Self {
+            inner: std::io::BufReader::new(inner),
+            pos: start,
+            len: end,
+        })
+    }
+
+    fn read_exact(&mut self, buf: &mut [u8]) -> Result<(), GgufError> {
+        self.inner.read_exact(buf)?;
+        let n = u64::try_from(buf.len()).map_err(|_| GgufError::Invalid("a field is too long"))?;
+        self.pos = self.pos.saturating_add(n);
+        Ok(())
+    }
+
+    fn u32(&mut self) -> Result<u32, GgufError> {
+        let mut bytes = [0_u8; 4];
+        self.read_exact(&mut bytes)?;
+        Ok(u32::from_le_bytes(bytes))
+    }
+
+    fn u64(&mut self) -> Result<u64, GgufError> {
+        let mut bytes = [0_u8; 8];
+        self.read_exact(&mut bytes)?;
+        Ok(u64::from_le_bytes(bytes))
+    }
+
+    /// Move forward `count` bytes. A count past the end of the data is an
+    /// error.
+    fn skip(&mut self, count: u64) -> Result<(), GgufError> {
+        let at = self
+            .pos
+            .checked_add(count)
+            .ok_or(GgufError::Invalid("a length is too large"))?;
+        if at > self.len {
+            return Err(GgufError::Io(std::io::ErrorKind::UnexpectedEof.into()));
+        }
+        if count <= READ_SKIP {
+            let copied = std::io::copy(&mut (&mut self.inner).take(count), &mut std::io::sink())?;
+            if copied != count {
+                return Err(GgufError::Io(std::io::ErrorKind::UnexpectedEof.into()));
+            }
+        } else {
+            let offset =
+                i64::try_from(count).map_err(|_| GgufError::Invalid("a length is too large"))?;
+            self.inner.seek_relative(offset)?;
+        }
+        self.pos = at;
+        Ok(())
+    }
+
+    /// The length of a string, checked against its limit.
+    fn string_len(&mut self) -> Result<u64, GgufError> {
+        let len = self.u64()?;
+        if len > MAX_STRING {
+            return Err(GgufError::Invalid("a string is too long"));
+        }
+        Ok(len)
+    }
+
+    fn skip_string(&mut self) -> Result<(), GgufError> {
+        let len = self.string_len()?;
+        self.skip(len)
+    }
+
+    /// Read a key: true when it is [`SPLIT_COUNT_KEY`]. A long key is only
+    /// skipped.
+    fn key_is_split_count(&mut self) -> Result<bool, GgufError> {
+        let len = self.string_len()?;
+        if len > MAX_COMPARED_KEY {
+            self.skip(len)?;
+            return Ok(false);
+        }
+        let mut key = [0_u8; 64];
+        let size = usize::try_from(len).map_err(|_| GgufError::Invalid("a key is too long"))?;
+        let field = key
+            .get_mut(..size)
+            .ok_or(GgufError::Invalid("a key is too long"))?;
+        self.read_exact(field)?;
+        Ok(field == SPLIT_COUNT_KEY.as_bytes())
+    }
+
+    /// Read an integer value of the type `kind` (any width, signed or not).
+    fn integer(&mut self, kind: u32) -> Result<u64, GgufError> {
+        let value = match kind {
+            0 | 1 => {
+                let mut b = [0_u8; 1];
+                self.read_exact(&mut b)?;
+                u64::from(u8::from_le_bytes(b))
+            }
+            2 | 3 => {
+                let mut b = [0_u8; 2];
+                self.read_exact(&mut b)?;
+                u64::from(u16::from_le_bytes(b))
+            }
+            4 | 5 => u64::from(self.u32()?),
+            10 | 11 => self.u64()?,
+            _ => return Err(GgufError::Invalid("split.count is not an integer")),
+        };
+        Ok(value)
+    }
+
+    /// Skip one value of the type `kind`.
+    fn skip_value(&mut self, kind: u32, depth: u32) -> Result<(), GgufError> {
+        if let Some(size) = fixed_size(kind) {
+            return self.skip(size);
+        }
+        match kind {
+            8 => self.skip_string(),
+            9 => {
+                if depth >= MAX_DEPTH {
+                    return Err(GgufError::Invalid("the arrays are nested too deep"));
+                }
+                let inner = self.u32()?;
+                let len = self.u64()?;
+                if len > MAX_ARRAY {
+                    return Err(GgufError::Invalid("an array is too long"));
+                }
+                if let Some(size) = fixed_size(inner) {
+                    let bytes = size
+                        .checked_mul(len)
+                        .ok_or(GgufError::Invalid("an array is too long"))?;
+                    return self.skip(bytes);
+                }
+                for _ in 0..len {
+                    self.skip_value(inner, depth.saturating_add(1))?;
+                }
+                Ok(())
+            }
+            _ => Err(GgufError::Invalid("a value has an unknown type")),
+        }
+    }
+}
+
+/// Read the header of a GGUF file from `reader`, from its current place.
 ///
 /// # Errors
 /// Returns `GgufError::NotGguf` for another file, `GgufError::Version` for
 /// an unknown version, `GgufError::Invalid` for a count, a length, a type or
 /// a sum out of its range, and `GgufError::Io` for a file that ends too
 /// early.
-pub fn read_summary<R: Read + Seek>(mut reader: R) -> Result<GgufSummary, GgufError> {
+pub fn read_summary<R: Read + Seek>(reader: R) -> Result<GgufSummary, GgufError> {
+    let mut input = Input::new(reader)?;
     let mut magic = [0_u8; 4];
-    reader.read_exact(&mut magic)?;
+    input.read_exact(&mut magic)?;
     if magic != GGUF_MAGIC {
         return Err(GgufError::NotGguf);
     }
-    let version = read_u32(&mut reader)?;
+    let version = input.u32()?;
     if !(2..=3).contains(&version) {
         return Err(GgufError::Version(version));
     }
-    let tensors = read_u64(&mut reader)?;
+    let tensors = input.u64()?;
     if tensors > MAX_TENSORS {
         return Err(GgufError::Invalid("too many tensors"));
     }
-    let keys = read_u64(&mut reader)?;
+    let keys = input.u64()?;
     if keys > MAX_KEYS {
         return Err(GgufError::Invalid("too many keys"));
     }
+    let mut splits = 1;
     for _ in 0..keys {
-        skip_string(&mut reader)?;
-        let kind = read_u32(&mut reader)?;
-        skip_value(&mut reader, kind, 0)?;
+        let split_key = input.key_is_split_count()?;
+        let kind = input.u32()?;
+        if split_key {
+            splits = input.integer(kind)?;
+        } else {
+            input.skip_value(kind, 0)?;
+        }
     }
     let mut parameters: u64 = 0;
     for _ in 0..tensors {
-        skip_string(&mut reader)?;
-        let dims = read_u32(&mut reader)?;
+        input.skip_string()?;
+        let dims = input.u32()?;
         if dims == 0 || dims > MAX_DIMS {
             return Err(GgufError::Invalid(
                 "a tensor has a bad number of dimensions",
@@ -110,13 +279,13 @@ pub fn read_summary<R: Read + Seek>(mut reader: R) -> Result<GgufSummary, GgufEr
         }
         let mut elements: u64 = 1;
         for _ in 0..dims {
-            let dim = read_u64(&mut reader)?;
+            let dim = input.u64()?;
             elements = elements
                 .checked_mul(dim)
                 .ok_or(GgufError::Invalid("a tensor has too many elements"))?;
         }
         // The type and the offset of the data.
-        skip(&mut reader, 4 + 8)?;
+        input.skip(4 + 8)?;
         parameters = parameters
             .checked_add(elements)
             .ok_or(GgufError::Invalid("the model has too many parameters"))?;
@@ -125,40 +294,8 @@ pub fn read_summary<R: Read + Seek>(mut reader: R) -> Result<GgufSummary, GgufEr
         version,
         tensors,
         parameters,
+        splits,
     })
-}
-
-fn read_u32<R: Read>(reader: &mut R) -> Result<u32, GgufError> {
-    let mut bytes = [0_u8; 4];
-    reader.read_exact(&mut bytes)?;
-    Ok(u32::from_le_bytes(bytes))
-}
-
-fn read_u64<R: Read>(reader: &mut R) -> Result<u64, GgufError> {
-    let mut bytes = [0_u8; 8];
-    reader.read_exact(&mut bytes)?;
-    Ok(u64::from_le_bytes(bytes))
-}
-
-/// Move forward `count` bytes. A seek past the end does not fail, so the
-/// position is checked against the end of the data.
-fn skip<R: Read + Seek>(reader: &mut R, count: u64) -> Result<(), GgufError> {
-    let offset = i64::try_from(count).map_err(|_| GgufError::Invalid("a length is too large"))?;
-    let at = reader.seek(SeekFrom::Current(offset))?;
-    let end = reader.seek(SeekFrom::End(0))?;
-    if at > end {
-        return Err(GgufError::Io(std::io::ErrorKind::UnexpectedEof.into()));
-    }
-    reader.seek(SeekFrom::Start(at))?;
-    Ok(())
-}
-
-fn skip_string<R: Read + Seek>(reader: &mut R) -> Result<(), GgufError> {
-    let len = read_u64(reader)?;
-    if len > MAX_STRING {
-        return Err(GgufError::Invalid("a string is too long"));
-    }
-    skip(reader, len)
 }
 
 /// The size of one value of a fixed-size type, or `None` for a string or
@@ -174,37 +311,6 @@ const fn fixed_size(kind: u32) -> Option<u64> {
         // u64, i64, f64
         10..=12 => Some(8),
         _ => None,
-    }
-}
-
-/// Skip one value of the type `kind`.
-fn skip_value<R: Read + Seek>(reader: &mut R, kind: u32, depth: u32) -> Result<(), GgufError> {
-    if let Some(size) = fixed_size(kind) {
-        return skip(reader, size);
-    }
-    match kind {
-        8 => skip_string(reader),
-        9 => {
-            if depth >= MAX_DEPTH {
-                return Err(GgufError::Invalid("the arrays are nested too deep"));
-            }
-            let inner = read_u32(reader)?;
-            let len = read_u64(reader)?;
-            if len > MAX_ARRAY {
-                return Err(GgufError::Invalid("an array is too long"));
-            }
-            if let Some(size) = fixed_size(inner) {
-                let bytes = size
-                    .checked_mul(len)
-                    .ok_or(GgufError::Invalid("an array is too long"))?;
-                return skip(reader, bytes);
-            }
-            for _ in 0..len {
-                skip_value(reader, inner, depth.saturating_add(1))?;
-            }
-            Ok(())
-        }
-        _ => Err(GgufError::Invalid("a value has an unknown type")),
     }
 }
 
@@ -301,6 +407,7 @@ mod tests {
                     version,
                     tensors: 3,
                     parameters: 4096 * 32000 + 4096 + 120,
+                    splits: 1,
                 }
             );
         }
@@ -374,6 +481,28 @@ mod tests {
         assert!(matches!(summary(&many), Err(GgufError::Invalid(_))));
     }
 
+    /// `split.count` names a split model: llama.cpp loads each file, so
+    /// the caller must know it. A long skip seeks, and the result is the
+    /// same.
+    #[test]
+    fn the_count_of_the_files_of_a_split_model_is_read() {
+        for (kind, value) in [
+            (2_u32, 20_u16.to_le_bytes().to_vec()),
+            (4, 20_u32.to_le_bytes().to_vec()),
+        ] {
+            let split = model().key(SPLIT_COUNT_KEY, kind, &value).bytes(3);
+            assert_eq!(summary(&split).unwrap_or_else(|e| panic!("{e}")).splits, 20);
+        }
+        let not_int = Header::default().key(SPLIT_COUNT_KEY, 6, &[0; 4]).bytes(3);
+        assert!(matches!(summary(&not_int), Err(GgufError::Invalid(_))));
+        // A string of 100 KiB is skipped with a seek.
+        let mut long = Vec::new();
+        string(&mut long, &"x".repeat(100 * 1024));
+        let sought = model().key("general.license", 8, &long).bytes(3);
+        let got = summary(&sought).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!((got.tensors, got.splits), (3, 1));
+    }
+
     /// A string length that points past the end of the file is an error,
     /// also when the seek itself does not fail.
     #[test]
@@ -382,5 +511,9 @@ mod tests {
             .key("x", 8, &100_u64.to_le_bytes())
             .bytes(3);
         assert!(matches!(summary(&past), Err(GgufError::Io(_))));
+        // A long string (a seek) as the last field, with no bytes behind it.
+        let far = (READ_SKIP + 1).to_le_bytes();
+        let sought = Header::default().key("x", 8, &far).bytes(3);
+        assert!(matches!(summary(&sought), Err(GgufError::Io(_))));
     }
 }
