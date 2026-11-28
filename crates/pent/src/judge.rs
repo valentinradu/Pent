@@ -11,8 +11,9 @@
 //! - **One backend** for the process: llama.cpp starts once, and its logs
 //!   go to `tracing`, not to stderr.
 
+use std::os::fd::AsRawFd as _;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use llama_cpp_2::llama_backend::LlamaBackend;
 use llama_cpp_2::model::params::LlamaModelParams;
@@ -47,14 +48,26 @@ pub(crate) enum JudgeError {
     /// The model has too many parameters.
     #[error(
         "the judge model {path} has {} parameters; the limit is {}",
-        billions(*parameters),
-        billions(MAX_PARAMETERS)
+        grouped(*parameters),
+        grouped(MAX_PARAMETERS)
     )]
     TooLarge {
         /// The file.
         path: PathBuf,
         /// The count of the parameters.
         parameters: u64,
+    },
+    /// The model is split into more than one file. llama.cpp would load
+    /// each file, and pent checks only one.
+    #[error(
+        "the judge model {path} is split into {splits} files; pent takes a model in one file \
+         (merge it with llama-gguf-split --merge)"
+    )]
+    Split {
+        /// The first file.
+        path: PathBuf,
+        /// The number of files.
+        splits: u64,
     },
     /// llama.cpp could not start.
     #[error("llama.cpp cannot start: {0}")]
@@ -69,42 +82,71 @@ pub(crate) enum JudgeError {
     },
 }
 
-/// A count of parameters as text: `3.2 billion`.
+/// A count of parameters as text, to one decimal: `3.2 billion`.
 pub(crate) fn billions(parameters: u64) -> String {
     let tenths = parameters / 100_000_000;
     format!("{}.{} billion", tenths / 10, tenths % 10)
 }
 
-/// Check the model at `path` without llama.cpp: a regular file with a
-/// valid GGUF header and at most [`MAX_PARAMETERS`] parameters.
-///
-/// # Errors
-/// Returns `JudgeError::Open`, `JudgeError::Header` or
-/// `JudgeError::TooLarge`.
-pub(crate) fn check_model(path: &Path) -> Result<GgufSummary, JudgeError> {
+/// A count with a comma for each group of three digits: `3,500,000,000`.
+fn grouped(count: u64) -> String {
+    let digits = count.to_string();
+    let mut out = String::new();
+    for (i, digit) in digits.chars().enumerate() {
+        if i > 0 && digits.len().saturating_sub(i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(digit);
+    }
+    out
+}
+
+/// Open the model at `path` and check it without llama.cpp: a regular file
+/// in one piece, with a valid GGUF header and at most [`MAX_PARAMETERS`]
+/// parameters. The open does not block on a FIFO or a device
+/// (`O_NONBLOCK`), and the check reads the open file, so the caller can
+/// give llama.cpp the same file.
+fn open_model(path: &Path) -> Result<(std::fs::File, GgufSummary), JudgeError> {
+    use std::os::unix::fs::OpenOptionsExt as _;
     let open = |source| JudgeError::Open {
         path: path.to_path_buf(),
         source,
     };
-    let file = std::fs::File::open(path).map_err(open)?;
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(path)
+        .map_err(open)?;
     let meta = file.metadata().map_err(open)?;
     if !meta.is_file() {
         return Err(open(std::io::Error::other("not a regular file")));
     }
-    let summary =
-        pent_profile::gguf::read_summary(std::io::BufReader::new(file)).map_err(|source| {
-            JudgeError::Header {
-                path: path.to_path_buf(),
-                source,
-            }
-        })?;
+    let summary = pent_profile::gguf::read_summary(&file).map_err(|source| JudgeError::Header {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    if summary.splits != 1 {
+        return Err(JudgeError::Split {
+            path: path.to_path_buf(),
+            splits: summary.splits,
+        });
+    }
     if summary.parameters > MAX_PARAMETERS {
         return Err(JudgeError::TooLarge {
             path: path.to_path_buf(),
             parameters: summary.parameters,
         });
     }
-    Ok(summary)
+    Ok((file, summary))
+}
+
+/// Check the model at `path` without llama.cpp (see [`Judge::load`]).
+///
+/// # Errors
+/// Returns `JudgeError::Open`, `JudgeError::Header`, `JudgeError::Split`
+/// or `JudgeError::TooLarge`.
+pub(crate) fn check_model(path: &Path) -> Result<GgufSummary, JudgeError> {
+    open_model(path).map(|(_, summary)| summary)
 }
 
 /// The judge settings of the global `pent.toml`, or the default (no judge)
@@ -113,15 +155,36 @@ pub(crate) fn check_model(path: &Path) -> Result<GgufSummary, JudgeError> {
 /// # Errors
 /// Returns the error of the settings file as text.
 pub(crate) fn settings() -> Result<pent_settings::JudgeSettings, String> {
-    let Some(path) = pent_settings::ConfigLoader::global_config_path(
-        pent_settings::PentDirs::from_env().as_ref(),
-    ) else {
-        return Ok(pent_settings::JudgeSettings::default());
-    };
-    match pent_settings::ConfigLoader::load_file(&path) {
-        Ok(config) => Ok(config.map(|c| c.judge).unwrap_or_default()),
-        Err(e) => Err(e.to_string()),
+    pent_settings::ConfigLoader::load_global(pent_settings::PentDirs::from_env().as_ref())
+        .map(|config| config.map(|c| c.judge).unwrap_or_default())
+        .map_err(|e| e.to_string())
+}
+
+/// Load the judge of the global settings in a thread of its own, for
+/// pentd: pentd answers at once, and its exit does not wait for a long
+/// load. The judge is in the cell when the load is done. A panic in the
+/// load gives an error in the log, and pentd runs without a judge.
+pub(crate) fn load_in_background() -> Arc<OnceLock<Judge>> {
+    let cell = Arc::new(OnceLock::new());
+    let target = Arc::clone(&cell);
+    let spawned = std::thread::Builder::new()
+        .name("pentd-judge".to_string())
+        .spawn(move || {
+            match std::panic::catch_unwind(load_configured) {
+                Ok(Some(judge)) => {
+                    // The cell is new and only this thread sets it.
+                    let _ = target.set(judge);
+                }
+                Ok(None) => {}
+                Err(_) => {
+                    tracing::error!("the load of the judge panicked; pentd runs without a judge")
+                }
+            }
+        });
+    if let Err(e) = spawned {
+        tracing::error!("pentd cannot start the load of the judge: {e}; it runs without a judge");
     }
+    cell
 }
 
 /// Load the judge of the global settings, for pentd. Without a model there
@@ -181,13 +244,18 @@ impl Judge {
     /// Returns the errors of [`check_model`], `JudgeError::Backend` and
     /// `JudgeError::Load`.
     pub(crate) fn load(path: &Path) -> Result<Self, JudgeError> {
-        let summary = check_model(path)?;
+        let (file, summary) = open_model(path)?;
         let backend = backend()?;
-        let model = LlamaModel::load_from_file(backend, path, &LlamaModelParams::default())
+        // llama.cpp opens the file that pent checked, through its open
+        // descriptor: a change of the path after the check (a link, a
+        // download that goes on) cannot give it another file.
+        let checked = PathBuf::from(format!("/proc/self/fd/{}", file.as_raw_fd()));
+        let model = LlamaModel::load_from_file(backend, &checked, &LlamaModelParams::default())
             .map_err(|e| JudgeError::Load {
                 path: path.to_path_buf(),
                 reason: e.to_string(),
             })?;
+        drop(file);
         Ok(Self {
             model,
             path: path.to_path_buf(),
@@ -254,10 +322,42 @@ mod tests {
         assert!(refused
             .unwrap_err()
             .to_string()
-            .contains("has 3.5 billion parameters; the limit is 3.5 billion"));
+            .contains("has 3,500,000,001 parameters; the limit is 3,500,000,000"));
         let fits = tmp.path().join("fits.gguf");
         std::fs::write(&fits, header(MAX_PARAMETERS)).unwrap();
         assert_eq!(check_model(&fits).unwrap().parameters, MAX_PARAMETERS);
+    }
+
+    /// A split model is refused: llama.cpp would load each file, and the
+    /// limit counts only the first one.
+    #[test]
+    fn a_split_model_is_refused() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut bytes = b"GGUF".to_vec();
+        bytes.extend_from_slice(&3_u32.to_le_bytes());
+        bytes.extend_from_slice(&0_u64.to_le_bytes());
+        bytes.extend_from_slice(&1_u64.to_le_bytes());
+        bytes.extend_from_slice(&11_u64.to_le_bytes());
+        bytes.extend_from_slice(b"split.count");
+        bytes.extend_from_slice(&2_u32.to_le_bytes());
+        bytes.extend_from_slice(&20_u16.to_le_bytes());
+        let split = tmp.path().join("model-00001-of-00020.gguf");
+        std::fs::write(&split, bytes).unwrap();
+        assert!(matches!(
+            Judge::load(&split),
+            Err(JudgeError::Split { splits: 20, .. })
+        ));
+    }
+
+    /// A FIFO is no model, and the check does not wait for a writer.
+    #[test]
+    fn a_fifo_is_refused_at_once() {
+        let tmp = tempfile::tempdir().unwrap();
+        let fifo = tmp.path().join("model.gguf");
+        let name = std::ffi::CString::new(fifo.as_os_str().as_encoded_bytes()).unwrap();
+        // SAFETY: `name` is a NUL-terminated path.
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+        assert!(matches!(check_model(&fifo), Err(JudgeError::Open { .. })));
     }
 
     #[test]

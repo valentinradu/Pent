@@ -82,8 +82,7 @@ pub(crate) async fn run(hub: Arc<Hub>) {
 /// The command of the global settings, or `None` when no command is set or
 /// the settings cannot be read.
 fn notify_command() -> Option<NotifyCommand> {
-    let path = ConfigLoader::global_config_path(PentDirs::from_env().as_ref())?;
-    match ConfigLoader::load_file(&path) {
+    match ConfigLoader::load_global(PentDirs::from_env().as_ref()) {
         Ok(Some(config)) => config.notify.command,
         Ok(None) => None,
         Err(e) => {
