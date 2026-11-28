@@ -2240,6 +2240,29 @@ impl Supervisor {
             }
             AddrKind::Unix(target) => target.clone(),
         };
+        if let Some(pinned) = self.private_socket(tid, &target) {
+            // A socket that the sandbox made in its private directories:
+            // the child reaches its own socket, as the kernel would let it.
+            if self.unix.enforces() {
+                if !self.id_valid(notif.id) {
+                    return;
+                }
+                self.answer = Answer::connected(
+                    crate::linux_unixconn::connect_for_child(
+                        tid,
+                        sockfd,
+                        socket.kind(),
+                        &pinned,
+                        flags,
+                        crate::linux_unixconn::CONNECT_LIMIT,
+                    ),
+                    sockfd,
+                    flags.cloexec,
+                );
+            }
+            self.record_unix_event(tid, &target, UnixDecision::Child.outcome());
+            return;
+        }
         let decision = self.unix.policy().decide(&target);
         if self.unix.enforces() {
             // The address must belong to a task that still runs: a dead
@@ -2277,6 +2300,20 @@ impl Supervisor {
             };
         }
         self.record_unix_event(tid, &target, decision.outcome());
+    }
+
+    /// The socket at the path `target` that the sandbox made in one of its
+    /// private directories, seen from the task `tid` (see
+    /// [`crate::linux_unixconn::private_socket`]).
+    fn private_socket(
+        &self,
+        tid: u32,
+        target: &crate::linux_unixconn::UnixAddr,
+    ) -> Option<crate::linux_unixconn::PinnedSocket> {
+        let crate::linux_unixconn::UnixAddr::Path(path) = target else {
+            return None;
+        };
+        crate::linux_unixconn::private_socket(tid, path, crate::linux::private_dir_paths())
     }
 
     /// Decide a Unix socket that the list does not hold, with the decider.
@@ -2925,6 +2962,18 @@ impl Supervisor {
             AddrKind::Raw => return self.fail_if_enforced(libc::EINVAL),
             AddrKind::Unix(target) => target.clone(),
         };
+        if let Some(pinned) = self.private_socket(send.tid, &target) {
+            // A socket that the sandbox made in its private directories.
+            if self.unix.enforces() {
+                if !self.id_valid(notif.id) {
+                    return;
+                }
+                let path = pinned.proc_path();
+                self.answer = self.perform_send(&path, socket, send);
+            }
+            self.record_unix_event(send.tid, &target, UnixDecision::Child.outcome());
+            return;
+        }
         let decision = self.unix.policy().decide(&target);
         if self.unix.enforces() {
             // The call must belong to a task that still runs: its

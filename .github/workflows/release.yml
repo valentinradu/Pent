@@ -31,10 +31,17 @@ jobs:
         with:
           targets: ${{ matrix.target }}
 
-      - name: Install cross (Linux musl targets)
-        uses: taiki-e/install-action@v2
+      # The musl toolchains come from a pinned nixpkgs (see
+      # packaging/build-musl.sh); the cache keeps the Nix store.
+      - name: Install Nix
+        uses: cachix/install-nix-action@v31
+
+      - name: Cache the Nix store
+        uses: nix-community/cache-nix-action@v7
         with:
-          tool: cross
+          primary-key: nix-musl-${{ matrix.target }}-${{ hashFiles('packaging/build-musl.sh') }}
+          restore-prefixes-first-match: nix-musl-${{ matrix.target }}-
+          gc-max-store-size-linux: 4G
 
       - name: Cache Cargo
         uses: actions/cache@v4
@@ -47,8 +54,8 @@ jobs:
           restore-keys: |
             ${{ matrix.target }}-cargo-
 
-      - name: Build (Linux musl via cross)
-        run: cross build --release -p pent --target ${{ matrix.target }}
+      - name: Build (Linux musl with nixpkgs)
+        run: packaging/build-musl.sh ${{ matrix.target }}
 
       - name: Package binary
         shell: bash
@@ -88,10 +95,20 @@ jobs:
         with:
           targets: ${{ matrix.target }}
 
-      - name: Install cross and cargo-deb
+      - name: Install cargo-deb
         uses: taiki-e/install-action@v2
         with:
-          tool: cross,cargo-deb
+          tool: cargo-deb
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@v31
+
+      - name: Cache the Nix store
+        uses: nix-community/cache-nix-action@v7
+        with:
+          primary-key: nix-musl-${{ matrix.target }}-${{ hashFiles('packaging/build-musl.sh') }}
+          restore-prefixes-first-match: nix-musl-${{ matrix.target }}-
+          gc-max-store-size-linux: 4G
 
       - name: Cache Cargo
         uses: actions/cache@v4
@@ -103,7 +120,7 @@ jobs:
           key: deb-${{ matrix.target }}-${{ hashFiles('**/Cargo.lock') }}
 
       - name: Build binary
-        run: cross build --release -p pent --target ${{ matrix.target }}
+        run: packaging/build-musl.sh ${{ matrix.target }}
 
       - name: Build .deb
         run: |

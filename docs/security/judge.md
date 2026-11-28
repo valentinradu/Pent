@@ -56,6 +56,8 @@ The sandboxed program cannot reach the settings or the model: the global
   for a longer one, so the many short fields of a tokenizer cost no seek.
 - **No fuzz target reads the header yet.** `docs/testing/fuzzing-and-coverage.md`
   names it as open.
-- **The release build through `cross`** (both musl targets) runs in the CI
-  job `musl`. It did not run yet: this machine has no Docker. The build of
-  both targets with a musl toolchain from nixpkgs works (2026-11-28).
+- **The release build** (both musl targets) uses the toolchains of a
+  pinned nixpkgs (`packaging/build-musl.sh`), in the release and in the CI
+  job `musl`. The images of `cross` have GCC 9, which cannot build the ARM
+  code of llama.cpp, and musl 1.2.5 has no `renameat2`, so the FUSE server
+  calls the system call directly.

@@ -271,6 +271,8 @@ makes one mutation by hand. The test must fail on the mutant. No
 | 7.1 | The reader does not read `split.count`. | `gguf::tests::the_count_of_the_files_of_a_split_model_is_read` |
 | 7.1 | The load takes a split model. | `judge::tests::a_split_model_is_refused` |
 | 7.1 | The open of the model has no `O_NONBLOCK`. | `judge::tests::a_fifo_is_refused_at_once` (the test then hangs, and its time limit stops it) |
+| 7.1 | The supervisor takes a socket of any device as private. | `containment_supervisor::a_socket_of_the_private_tmp_is_reachable_and_a_host_socket_is_not` |
+| 7.1 | The supervisor never finds a private socket (the old limit). | `containment_supervisor::a_socket_of_the_private_tmp_is_reachable_and_a_host_socket_is_not`, `security_linux_sandbox::test_python_multiprocessing_works` |
 | 5.4 | A traversal rule above an area gives a listing in it. | `linux_graft::tests::each_kind_asks_and_the_files_of_pent_are_hidden` |
 | 5.4 | The decision sends no event. | `linux_graft::tests::each_kind_asks_and_the_files_of_pent_are_hidden` |
 

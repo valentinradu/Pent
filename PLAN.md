@@ -591,7 +591,7 @@ section 14 of the design has their results.
   - Files: `pent-profile/src/gguf.rs` (the header); `pent/src/judge.rs`
     (`check_model`, `Judge::load`, `load_configured`); `JudgeSettings` and
     `JudgeMode` in `pent-settings`; the load in `daemon/server.rs`; the
-    judge in `pent check`; `shell.nix`, `Cross.toml`, the CI job `musl`,
+    judge in `pent check`; `shell.nix`, `packaging/build-musl.sh`, the CI job `musl`,
     `e2e/Dockerfile`, the AUR package; `docs/security/judge.md` (JU-1 to
     JU-8).
   - Decisions (2026-11-28):
@@ -610,8 +610,17 @@ section 14 of the design has their results.
       in a thread of its own; the error names the exact count. pentd still
       loads the model at each start, so the judge is warm (design,
       section 2).
-    - Open: the CI job `musl` must run once (it needs a push), and no fuzz
-      target reads the header of a GGUF file yet.
+    - The first CI run of `next` (2026-11-28): the release builds with the
+      musl toolchains of a pinned nixpkgs (`packaging/build-musl.sh`), not
+      with `cross` (its GCC 9 cannot build the ARM code of llama.cpp); the
+      FUSE server calls the system call `renameat2` (musl 1.2.5 has no
+      function for it); the child reaches a socket of its own private
+      directories (the forkserver of Python 3.14); the test of `/run`
+      accepts the resolver of pent below `/run/systemd`. A real model
+      (Qwen2.5-0.5B-Instruct, `q4_0`) runs in the tests, here and in CI.
+    - Open: no fuzz target reads the header of a GGUF file yet; the test
+      `system_curl_version_exits_quickly` took more than 2 s in CI once
+      (not seen here).
 - [ ] **7.2 The input and the output.** Typed fields in; `allow`, `deny` or
   `skip`, a number from the width menu and a reason of one line out, forced
   by a grammar. Auto mode allows only `allow` or `deny`. For a sensitive

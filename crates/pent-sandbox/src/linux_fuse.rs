@@ -1875,10 +1875,14 @@ impl Tree {
                 pent_profile::FsOp::Create,
             )?;
         }
-        // SAFETY: both names are NUL-terminated; the flags are integers.
+        // The system call directly: musl 1.2.5, the libc of the static
+        // release, has no `renameat2` function.
+        // SAFETY: both names are NUL-terminated; the descriptors and the
+        // flags are integers, as the system call takes them.
         // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
         let ret = unsafe {
-            libc::renameat2(
+            libc::syscall(
+                libc::SYS_renameat2,
                 from.as_raw_fd(),
                 cname.as_ptr(),
                 to.as_raw_fd(),

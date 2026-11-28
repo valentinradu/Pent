@@ -261,7 +261,7 @@ Each test below passes. It guards a property that holds.
 | A named socket works; the descriptor keeps its number, its kind, `O_NONBLOCK` and `FD_CLOEXEC`. A datagram socket keeps its kind and its data arrives. | `a_named_socket_works_and_keeps_the_kind_and_the_flags` |
 | The server sees pent as the peer, not the child. | `the_server_sees_pent_as_the_peer_not_the_child` |
 | Each address outside the profile gets `EACCES`: another path, a symbolic link, a relative path, a path that does not exist, an abstract name, an empty name. | `every_address_outside_the_rules_is_refused` |
-| A socket that exists only in the private `/tmp` of the child is not reachable. | `a_socket_only_in_the_private_tmp_is_not_reachable` |
+| A socket that the child makes in its private `/tmp` is reachable, for a stream and for a datagram. A socket of the host stays refused, also when the workspace binds it into the sandbox, and through a link in the private `/tmp`. | `a_socket_of_the_private_tmp_is_reachable_and_a_host_socket_is_not`, `test_python_multiprocessing_works` (the forkserver) |
 | The supervisor answers every call: a descriptor that is not a socket (`EACCES`), a closed descriptor (`EACCES`), an address that is too short (`EFAULT`), an address with no name (`EINVAL`), an address that it cannot read (`EFAULT`), a permitted path with no server (`ECONNREFUSED`), and 320 calls from four threads. | `the_supervisor_answers_every_connection` |
 | A blocking connection to a queue that is full ends with an error, and the supervisor still serves the next call. | `a_blocking_connection_to_a_full_queue_ends_with_an_error` |
 | A second thread that changes the path after the check cannot change the result (400 tries). | `a_second_thread_cannot_change_the_path_after_the_check` |

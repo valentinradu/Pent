@@ -240,6 +240,12 @@ const PRIVATE_DIRS: &[PrivateDir] = &[
     },
 ];
 
+/// The paths of the private directories of the child, for the supervisor
+/// of the Unix sockets (see [`crate::linux_unixconn::private_socket`]).
+pub(crate) fn private_dir_paths() -> impl Iterator<Item = &'static str> {
+    PRIVATE_DIRS.iter().map(|d| d.path)
+}
+
 /// The paths under a private directory that pent always binds back when they
 /// exist. NixOS keeps the system profile, the setuid wrappers and the
 /// graphics drivers under `/run`, and no program starts without them.
