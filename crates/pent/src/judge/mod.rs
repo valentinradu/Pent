@@ -169,30 +169,19 @@ pub(crate) fn settings() -> Result<pent_settings::JudgeSettings, String> {
 /// it, and the next question loads it again.
 pub(crate) const JUDGE_IDLE: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 
-/// Check the judge of the global settings in a thread of its own, for
-/// pentd, and give it to `hub`. The check reads only the header of the
-/// model; the first question loads the model ([`LazyJudge`]). A panic gives
-/// an error in the log, and pentd runs without a judge.
-pub(crate) fn load_in_background(hub: Arc<crate::daemon::hub::Hub>) {
-    // The hub asks the judge in tasks of the runtime of pentd.
-    let runtime = tokio::runtime::Handle::current();
-    let spawned = std::thread::Builder::new()
-        .name("pentd-judge".to_string())
-        .spawn(move || match std::panic::catch_unwind(configured) {
-            Ok(Some((judge, mode))) => {
-                let _inside = runtime.enter();
-                hub.set_judge(crate::daemon::hub::JudgeHandle {
-                    advisor: Arc::new(judge),
-                    mode,
-                });
-            }
-            Ok(None) => {}
-            Err(_) => {
-                tracing::error!("the check of the judge panicked; pentd runs without a judge")
-            }
-        });
-    if let Err(e) = spawned {
-        tracing::error!("pentd cannot start the check of the judge: {e}; it runs without a judge");
+/// Check the judge of the global settings and give it to `hub`, before
+/// pentd accepts a connection: a run that asks at once must find its
+/// judge. The check reads only the header of the model, in a blocking
+/// thread; the first question loads the model ([`LazyJudge`]). A panic
+/// gives an error in the log, and pentd runs without a judge.
+pub(crate) async fn configure(hub: &Arc<crate::daemon::hub::Hub>) {
+    match tokio::task::spawn_blocking(configured).await {
+        Ok(Some((judge, mode))) => hub.set_judge(crate::daemon::hub::JudgeHandle {
+            advisor: Arc::new(judge),
+            mode,
+        }),
+        Ok(None) => {}
+        Err(e) => tracing::error!("the check of the judge failed: {e}; pentd runs without a judge"),
     }
 }
 
@@ -303,6 +292,16 @@ impl Advisor for LazyJudge {
         answer
     }
 
+    fn predict(
+        &self,
+        prediction: &advice::Prediction<'_>,
+    ) -> Result<Vec<pent_profile::ProposedTarget>, JudgeError> {
+        let judge = self.judge()?;
+        let targets = judge.predict(prediction);
+        self.touch();
+        targets
+    }
+
     fn release_idle(&self, now: std::time::Instant, idle: std::time::Duration) {
         let mut loaded = self
             .loaded
@@ -333,6 +332,15 @@ pub(crate) trait Advisor: Send + Sync {
         mode: pent_settings::JudgeMode,
     ) -> Result<advice::Answer, JudgeError>;
 
+    /// See [`Judge::predict`].
+    ///
+    /// # Errors
+    /// Returns `JudgeError::Infer` when the inference fails.
+    fn predict(
+        &self,
+        prediction: &advice::Prediction<'_>,
+    ) -> Result<Vec<pent_profile::ProposedTarget>, JudgeError>;
+
     /// Drop the model when its last use is `idle` or more before `now`.
     /// The default keeps nothing in memory, so it does nothing.
     fn release_idle(&self, now: std::time::Instant, idle: std::time::Duration) {
@@ -347,6 +355,13 @@ impl Advisor for Judge {
         mode: pent_settings::JudgeMode,
     ) -> Result<advice::Answer, JudgeError> {
         Judge::advise(self, case, mode)
+    }
+
+    fn predict(
+        &self,
+        prediction: &advice::Prediction<'_>,
+    ) -> Result<Vec<pent_profile::ProposedTarget>, JudgeError> {
+        Judge::predict(self, prediction)
     }
 }
 

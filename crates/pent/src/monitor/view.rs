@@ -35,6 +35,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, model: &Model) {
     draw_tabs(frame, top, model);
     match model.tab() {
         Tab::Questions => draw_questions(frame, body, model),
+        Tab::Proposals => draw_proposals(frame, body, model),
         Tab::Events => draw_events(frame, body, model),
         Tab::Rules => draw_rules(frame, body, model),
     }
@@ -43,6 +44,9 @@ pub(crate) fn draw(frame: &mut Frame<'_>, model: &Model) {
     let keys = match model.tab() {
         Tab::Questions => {
             "a allow  d deny  ←→ width  s scope  enter details  ↑↓ select  tab next  q quit"
+        }
+        Tab::Proposals => {
+            "↑↓ grant  space mark  a accept marked  r reject  s scope  tab next  q quit"
         }
         Tab::Events => "f session  r refusals  tab next  q quit",
         Tab::Rules => "↑↓ key  tab next  q quit",
@@ -57,6 +61,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, model: &Model) {
 fn draw_tabs(frame: &mut Frame<'_>, area: Rect, model: &Model) {
     let titles = Tab::ALL.iter().map(|tab| match tab {
         Tab::Questions => format!("Questions ({})", model.open()),
+        Tab::Proposals => format!("Proposals ({})", model.proposals().len()),
         Tab::Events => "Events".to_string(),
         Tab::Rules => "Rules".to_string(),
     });
@@ -128,6 +133,52 @@ fn draw_questions(frame: &mut Frame<'_>, area: Rect, model: &Model) {
             .block(Block::bordered().title(title))
             .wrap(Wrap { trim: false }),
         detail,
+    );
+}
+
+/// The proposals of the judge, with a mark for each grant.
+fn draw_proposals(frame: &mut Frame<'_>, area: Rect, model: &Model) {
+    let mut lines = Vec::new();
+    for proposal in model.proposals() {
+        lines.push(Line::styled(
+            format!(
+                "{}  {}  before the start of: {}",
+                proposal.id,
+                proposal.key,
+                safe(&proposal.command.join(" "))
+            ),
+            GROUP,
+        ));
+        for (i, p) in proposal.targets.iter().enumerate() {
+            let mark = if model.is_marked(proposal.id, i) {
+                "[x]"
+            } else {
+                "[ ]"
+            };
+            let line = Line::raw(format!(
+                "  {mark} {i}  {}  ({}, untrusted)",
+                safe(&p.target.to_string()),
+                safe(p.reason.as_str())
+            ));
+            lines.push(if model.cursor() == Some((proposal.id, i)) {
+                line.style(SELECTED)
+            } else {
+                line
+            });
+        }
+    }
+    if lines.is_empty() {
+        lines.push(Line::raw("No proposal of the judge."));
+    }
+    let scope = match model.scope() {
+        Scope::Run => "scope [this run]  remember",
+        Scope::Remember => "scope  this run  [remember]",
+    };
+    lines.push(Line::raw(""));
+    lines.push(Line::raw(scope));
+    frame.render_widget(
+        Paragraph::new(lines).block(Block::bordered().title("Proposals of the judge")),
+        area,
     );
 }
 
@@ -401,6 +452,59 @@ mod tests {
         );
     }
 
+    /// A proposal shows each grant unmarked; space marks one, and `a` sends
+    /// only the marked grants with the scope of the screen.
+    #[test]
+    fn a_proposal_sends_only_the_marked_grants() {
+        let mut model = Model::default();
+        let id = pent_profile::ProposalId(7);
+        let grant = |t: &str| pent_profile::ProposedTarget {
+            target: t.parse().unwrap(),
+            reason: pent_profile::AgentReason::try_from("the build \u{1b}[2J".to_string()).unwrap(),
+        };
+        model.apply(Message::Proposal(pent_profile::Proposal {
+            id,
+            session: pent_profile::SessionId(1),
+            key: "cargo".parse().unwrap(),
+            command: vec!["cargo".into(), "build".into()],
+            targets: vec![
+                grant("read /h/.cargo/registry/**"),
+                grant("domain crates.io"),
+            ],
+        }));
+        model.key(Key::Tab);
+        assert_eq!(model.tab(), Tab::Proposals);
+        let text = screen(&model, 110, 24);
+        assert!(text.contains("Proposals (1)"), "{text}");
+        assert!(text.contains("[ ] 0  read /h/.cargo/registry/**"), "{text}");
+        assert!(!text.contains('\u{1b}'), "{text}");
+        model.key(Key::Down);
+        model.key(Key::Char(' '));
+        let sent = model.key(Key::Char('a'));
+        assert_eq!(
+            sent,
+            [crate::monitor::model::Action::Send(Message::Accept(
+                pent_profile::Accept {
+                    id,
+                    accepted: vec![pent_profile::MenuIndex(1)],
+                    scope: Scope::Run,
+                }
+            ))]
+        );
+        assert_eq!(
+            model.key(Key::Char('r')),
+            [crate::monitor::model::Action::Send(Message::Accept(
+                pent_profile::Accept {
+                    id,
+                    accepted: vec![],
+                    scope: Scope::Run,
+                }
+            ))]
+        );
+        model.apply(Message::ProposalDone(id));
+        assert!(model.proposals().is_empty());
+    }
+
     #[test]
     fn the_advice_of_the_judge_shows_with_its_choice_and_its_width() {
         let mut model = Model::default();
@@ -460,6 +564,7 @@ mod tests {
             count: 9,
         }));
         model.key(Key::Tab);
+        model.key(Key::Tab);
         let text = screen(&model, 120, 12);
         assert!(
             text.contains("pentd dropped 9 events for this screen"),
@@ -472,6 +577,7 @@ mod tests {
     #[test]
     fn the_rules_tab_shows_the_rules_of_the_selected_key() {
         let mut model = Model::default();
+        model.key(Key::Tab);
         model.key(Key::Tab);
         model.key(Key::Tab);
         model.set_rules(vec![KeyRules {

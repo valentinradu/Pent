@@ -33,8 +33,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use pent_profile::Class;
 use pent_profile::{
-    Answer, EventsDropped, Forget, Forgotten, Hold, Message, QuestionId, RejectReason, Rejected,
-    RuleKey, Scope, SessionId, SessionInfo, Skip, Verdict,
+    Answer, Decision, EventsDropped, Forget, Forgotten, Hold, Message, QuestionId, RejectReason,
+    Rejected, Rule, RuleKey, Scope, SessionId, SessionInfo, Skip, Source, Target, Verdict,
 };
 
 use super::classes::Classes;
@@ -203,6 +203,12 @@ struct State {
     pending: Vec<String>,
     /// The events above [`MAX_PENDING`] since the last flush.
     pending_lost: u64,
+    /// The proposals of the judge that wait for the human, with the
+    /// connection of the session that waits for them.
+    proposals: HashMap<pent_profile::ProposalId, (pent_profile::Proposal, Outbox)>,
+    /// The grants that the judge gave each session in the mode `auto`. Only
+    /// these can become rules at the end of the run.
+    predicted: HashMap<SessionId, Vec<Target>>,
 }
 
 impl State {
@@ -319,6 +325,8 @@ impl Hub {
                 watchers: Vec::new(),
                 pending: Vec::new(),
                 pending_lost: 0,
+                proposals: HashMap::new(),
+                predicted: HashMap::new(),
             }),
             activity: watch::Sender::new(Activity::default()),
             rules,
@@ -433,6 +441,9 @@ impl Hub {
                 for advice in state.queue.advices() {
                     batch.push(&Message::Advice(advice.clone()));
                 }
+                for (proposal, _) in state.proposals.values() {
+                    batch.push(&Message::Proposal(proposal.clone()));
+                }
                 drop(state);
                 batch.push(&Message::End);
                 outbox.send(batch);
@@ -487,6 +498,9 @@ impl Hub {
                 for advice in state.queue.advices() {
                     batch.push(&Message::Advice(advice.clone()));
                 }
+                for (proposal, _) in state.proposals.values() {
+                    batch.push(&Message::Proposal(proposal.clone()));
+                }
                 for event in state.denials.recent() {
                     batch.push(&Message::Event(event));
                 }
@@ -496,6 +510,27 @@ impl Hub {
                         dropped: 0,
                     });
                 }
+            }
+            Message::Predict(predict) => {
+                let Role::Session { id, key } = role else {
+                    reject(outbox, None, RejectReason::NotPermitted);
+                    return;
+                };
+                self.predict(*id, key, outbox, predict);
+            }
+            Message::Accept(accept) => {
+                if matches!(role, Role::Session { .. }) {
+                    reject(outbox, None, RejectReason::NotPermitted);
+                    return;
+                }
+                self.accept(outbox, accept).await;
+            }
+            Message::Used(used) => {
+                let Role::Session { id, key } = role else {
+                    reject(outbox, None, RejectReason::NotPermitted);
+                    return;
+                };
+                self.used(*id, key, used).await;
             }
             Message::AgentDeny(id) => {
                 let Role::Session { id: session, .. } = role else {
@@ -855,29 +890,276 @@ impl Hub {
     /// threads of the runtime. A rule for the same target takes the place of
     /// the old one. Returns true when the rule is in the file.
     async fn write_rule(&self, plan: &Plan) -> bool {
+        self.write_rules(&plan.key, vec![plan.rule()]).await
+    }
+
+    /// Write `rules` into the rule file of `key`, in one update. A rule
+    /// replaces a rule of the same target. The caller holds `writes`.
+    async fn write_rules(&self, key: &RuleKey, rules: Vec<Rule>) -> bool {
         let Some(store) = self.rules.clone() else {
             tracing::warn!("pentd cannot find the rule files; the answer is not kept");
             return false;
         };
-        let key = plan.key.clone();
-        let rule = plan.rule();
+        let file_key = key.clone();
         let write = tokio::task::spawn_blocking(move || {
-            store.update(&key, |set| {
-                set.rules.retain(|r| r.target != rule.target);
-                set.rules.push(rule);
+            store.update(&file_key, |set| {
+                for rule in rules {
+                    set.rules.retain(|r| r.target != rule.target);
+                    set.rules.push(rule);
+                }
             })
         });
         match write.await {
             Ok(Ok(())) => true,
             Ok(Err(e)) => {
-                tracing::warn!("pentd cannot write the rule of {}: {e}", plan.key);
+                tracing::warn!("pentd cannot write the rules of {key}: {e}");
                 false
             }
             Err(e) => {
-                tracing::warn!("the write of the rule of {} failed: {e}", plan.key);
+                tracing::warn!("the write of the rules of {key} failed: {e}");
                 false
             }
         }
+    }
+
+    /// The prediction of the judge before a run (`docs/design/pent.md`,
+    /// section 8.4). Without a judge, or when the key has rules already, the
+    /// session gets no grant at once. Else the judge predicts in a blocking
+    /// thread, and [`Hub::screen`] drops each target that is too wide. In
+    /// the mode `auto` the session gets the targets as grants; in the mode
+    /// `recommend` each watcher gets one proposal, and the session waits
+    /// for the answer of the human ([`Hub::accept`]).
+    fn predict(
+        self: &Arc<Self>,
+        session: SessionId,
+        key: &RuleKey,
+        outbox: &Outbox,
+        predict: pent_profile::Predict,
+    ) {
+        let none = || {
+            Batch::of(&Message::Granted(pent_profile::Granted {
+                targets: Vec::new(),
+                source: Source::Human,
+            }))
+        };
+        let Some(judge) = self.judge.get() else {
+            outbox.send(none());
+            return;
+        };
+        let advisor = Arc::clone(&judge.advisor);
+        let mode = judge.mode;
+        let store = self.rules.clone();
+        let hub = Arc::clone(self);
+        let session_box = outbox.clone();
+        let key = key.clone();
+        let command = self
+            .lock()
+            .denials
+            .info(session)
+            .map(|info| info.command)
+            .unwrap_or_default();
+        let names: Vec<String> = predict
+            .names
+            .into_iter()
+            .take(pent_profile::MAX_PREDICT_NAMES)
+            .filter(|n| n.len() <= pent_profile::MAX_PREDICT_NAME)
+            .collect();
+        tokio::spawn(async move {
+            let ask_key = key.clone();
+            let ask_command = command.clone();
+            let predicted = tokio::task::spawn_blocking(move || {
+                let known = store
+                    .and_then(|s| s.load(&ask_key).ok())
+                    .is_some_and(|set| !set.rules.is_empty());
+                if known {
+                    // The rules of the key hold what earlier runs needed.
+                    return Ok(Vec::new());
+                }
+                let home = dirs::home_dir();
+                advisor.predict(&crate::judge::advice::Prediction {
+                    key: &ask_key,
+                    command: &ask_command,
+                    names: &names,
+                    home: home.as_deref(),
+                })
+            })
+            .await;
+            let targets = match predicted {
+                Ok(Ok(targets)) => hub.screen(targets, mode),
+                Ok(Err(e)) => {
+                    tracing::warn!("the prediction of {key}: {e}");
+                    Vec::new()
+                }
+                Err(e) => {
+                    tracing::error!("the prediction of {key} failed: {e}");
+                    Vec::new()
+                }
+            };
+            if targets.is_empty() {
+                session_box.send(none());
+                return;
+            }
+            let mut state = hub.lock();
+            if !state.sessions.contains_key(&session) {
+                return;
+            }
+            match mode {
+                pent_settings::JudgeMode::Auto => {
+                    let grants: Vec<Target> = targets.into_iter().map(|p| p.target).collect();
+                    state.predicted.insert(session, grants.clone());
+                    session_box.send(Batch::of(&Message::Granted(pent_profile::Granted {
+                        targets: grants,
+                        source: Source::Model,
+                    })));
+                }
+                pent_settings::JudgeMode::Recommend => {
+                    let id = pent_profile::ProposalId(random::fresh(|v| {
+                        state.proposals.contains_key(&pent_profile::ProposalId(v))
+                    }));
+                    let proposal = pent_profile::Proposal {
+                        id,
+                        session,
+                        key,
+                        command,
+                        targets,
+                    };
+                    let batch = Batch::of(&Message::Proposal(proposal.clone()));
+                    session_box.send(batch.clone());
+                    broadcast(&mut state.watchers, &batch);
+                    state.proposals.insert(id, (proposal, session_box));
+                    hub.new_questions.send_modify(|n| *n = n.wrapping_add(1));
+                }
+            }
+        });
+    }
+
+    /// The predicted targets that may reach a run or a human. Pent drops a
+    /// target in the pent class, and a subtree of `/`, of a directory
+    /// directly below `/` or of the home directory: no command needs such a
+    /// grant, and a small model writes them. In the mode `auto` it also
+    /// drops a sensitive target and a subtree that holds a sensitive place:
+    /// only the human answers for them, during the run.
+    fn screen(
+        &self,
+        targets: Vec<pent_profile::ProposedTarget>,
+        mode: pent_settings::JudgeMode,
+    ) -> Vec<pent_profile::ProposedTarget> {
+        let Some(classes) = &self.classes else {
+            return Vec::new();
+        };
+        targets
+            .into_iter()
+            .filter(|p| {
+                let pent_profile::Target::File { kind, width } = &p.target else {
+                    return true;
+                };
+                let (pent_profile::PathWidth::Exact(base) | pent_profile::PathWidth::Subtree(base)) =
+                    width;
+                let path = base.as_path();
+                let request = pent_profile::Request::File {
+                    kind: *kind,
+                    path: base.clone(),
+                };
+                let class = classes.decide(&request).0;
+                if class == Class::Pent {
+                    return false;
+                }
+                if let pent_profile::PathWidth::Subtree(_) = width {
+                    let too_wide = path.parent().is_none_or(|p| p == std::path::Path::new("/"))
+                        || classes.is_home(path);
+                    if too_wide {
+                        return false;
+                    }
+                    if mode == pent_settings::JudgeMode::Auto
+                        && classes.subtree_holds_guard(path, *kind)
+                    {
+                        return false;
+                    }
+                }
+                mode != pent_settings::JudgeMode::Auto || class == Class::Normal
+            })
+            .collect()
+    }
+
+    /// The answer of the human to a proposal: the accepted targets become
+    /// grants of the run, and rules for the scope `remember` (with the
+    /// source `human`, who accepted them). An empty list rejects. The
+    /// session gets its grants, and each watcher and the answerer learn
+    /// that the proposal is closed.
+    async fn accept(&self, outbox: &Outbox, accept: pent_profile::Accept) {
+        let _write = self.writes.lock().await;
+        let Some((proposal, session_box)) = self.lock().proposals.remove(&accept.id) else {
+            reject(outbox, None, RejectReason::UnknownQuestion);
+            return;
+        };
+        let mut targets: Vec<Target> = Vec::new();
+        for place in &accept.accepted {
+            let Some(p) = proposal.targets.get(usize::from(place.0)) else {
+                // The proposal stays closed; a wrong place refuses all.
+                reject(outbox, None, RejectReason::BadWidth);
+                session_box.send(Batch::of(&Message::Granted(pent_profile::Granted {
+                    targets: Vec::new(),
+                    source: Source::Human,
+                })));
+                self.close_proposal(outbox, accept.id);
+                return;
+            };
+            if !targets.contains(&p.target) {
+                targets.push(p.target.clone());
+            }
+        }
+        if accept.scope == Scope::Remember && !targets.is_empty() {
+            let rules = targets
+                .iter()
+                .map(|t| Rule {
+                    target: t.clone(),
+                    decision: Decision::Allow,
+                    source: Source::Human,
+                    created: std::time::SystemTime::now(),
+                })
+                .collect();
+            if !self.write_rules(&proposal.key, rules).await {
+                reject(outbox, None, RejectReason::RuleNotKept);
+            }
+        }
+        session_box.send(Batch::of(&Message::Granted(pent_profile::Granted {
+            targets,
+            source: Source::Human,
+        })));
+        self.close_proposal(outbox, accept.id);
+    }
+
+    /// Tell each watcher and `outbox` that the proposal `id` is closed.
+    fn close_proposal(&self, outbox: &Outbox, id: pent_profile::ProposalId) {
+        let batch = Batch::of(&Message::ProposalDone(id));
+        let mut state = self.lock();
+        if !state.watches(outbox) {
+            outbox.send(batch.clone());
+        }
+        broadcast(&mut state.watchers, &batch);
+    }
+
+    /// At the end of a run of the mode `auto`, keep each grant of the judge
+    /// that an access used as a rule, with the source `model`. A target
+    /// that pentd did not grant to this session is ignored.
+    async fn used(&self, session: SessionId, key: &RuleKey, used: pent_profile::Used) {
+        let granted = self.lock().predicted.remove(&session).unwrap_or_default();
+        let rules: Vec<Rule> = used
+            .targets
+            .into_iter()
+            .filter(|t| granted.contains(t))
+            .map(|target| Rule {
+                target,
+                decision: Decision::Allow,
+                source: Source::Model,
+                created: std::time::SystemTime::now(),
+            })
+            .collect();
+        if rules.is_empty() {
+            return;
+        }
+        let _write = self.writes.lock().await;
+        self.write_rules(key, rules).await;
     }
 
     /// The connection of `role`, which `outbox` reached, ended. Its
@@ -888,6 +1170,17 @@ impl Hub {
         if let Role::Session { id, .. } = role {
             let now = std::time::Instant::now();
             state.sessions.remove(&id);
+            state.predicted.remove(&id);
+            let closed: Vec<pent_profile::ProposalId> = state
+                .proposals
+                .iter()
+                .filter(|(_, (p, _))| p.session == id)
+                .map(|(pid, _)| *pid)
+                .collect();
+            for pid in closed {
+                state.proposals.remove(&pid);
+                broadcast(&mut state.watchers, &Batch::of(&Message::ProposalDone(pid)));
+            }
             state.queue.end_session(id, now);
             // The watchers get the last events of the run before its end.
             flush(&mut state);
@@ -1335,6 +1628,7 @@ mod tests {
         answer: crate::judge::advice::Answer,
         seen: std::sync::Mutex<Vec<Option<String>>>,
         released: std::sync::atomic::AtomicUsize,
+        prediction: Vec<pent_profile::ProposedTarget>,
     }
 
     impl crate::judge::Advisor for FakeJudge {
@@ -1348,6 +1642,13 @@ mod tests {
                 .unwrap()
                 .push(case.reason.map(|r| r.as_str().to_string()));
             Ok(self.answer.clone())
+        }
+
+        fn predict(
+            &self,
+            _prediction: &crate::judge::advice::Prediction<'_>,
+        ) -> Result<Vec<pent_profile::ProposedTarget>, crate::judge::JudgeError> {
+            Ok(self.prediction.clone())
         }
 
         fn release_idle(&self, _now: std::time::Instant, idle: std::time::Duration) {
@@ -1366,7 +1667,272 @@ mod tests {
             },
             seen: std::sync::Mutex::new(Vec::new()),
             released: std::sync::atomic::AtomicUsize::new(0),
+            prediction: Vec::new(),
         })
+    }
+
+    /// A judge that predicts `targets` before a run.
+    fn predicting(targets: &[&str]) -> Arc<FakeJudge> {
+        let mut judge = Arc::into_inner(fake(pent_profile::Choice::Skip, 0)).unwrap();
+        judge.prediction = targets
+            .iter()
+            .map(|t| pent_profile::ProposedTarget {
+                target: t.parse().unwrap(),
+                reason: reason("the build needs it"),
+            })
+            .collect();
+        Arc::new(judge)
+    }
+
+    /// The prediction of the fake judge of [`predicting`]: one narrow normal
+    /// target, and targets that the screen drops in each mode or in `auto`.
+    const PREDICTED: &[&str] = &[
+        "read /home/u/.cargo/registry/**",
+        "write /**",
+        "list /home/**",
+        "read /home/u/**",
+        "read /home/u/.config/pent/pent.toml",
+        "read /home/u/.ssh/id_ed25519",
+        "domain crates.io",
+    ];
+
+    /// Hold a session of `cargo` and send `Predict`.
+    async fn predict_in(hub: &Arc<Hub>) -> (Role, Outbox, mpsc::Receiver<Batch>) {
+        let (session, rx, _c) = Outbox::new();
+        let mut role = Role::Client;
+        let hold = Hold::Run {
+            key: "cargo".parse().unwrap(),
+            command: vec!["cargo".into(), "build".into()],
+        };
+        hub.handle(&mut role, &session, Message::Hold(hold)).await;
+        let predict = pent_profile::Predict {
+            names: vec!["Cargo.toml".into()],
+        };
+        hub.handle(&mut role, &session, Message::Predict(predict))
+            .await;
+        (role, session, rx)
+    }
+
+    fn granted(messages: &[Message]) -> Option<pent_profile::Granted> {
+        messages.iter().find_map(|m| match m {
+            Message::Granted(g) => Some(g.clone()),
+            _ => None,
+        })
+    }
+
+    /// Without a judge, or when the key has rules, the session gets no
+    /// grant at once; only a session may send `Predict`.
+    #[tokio::test]
+    async fn a_run_with_no_judge_or_with_rules_gets_no_prediction() {
+        let hub = hub_with(None);
+        let (_role, _session, mut rx) = predict_in(&hub).await;
+        let got = wait_for(&mut rx, |m| granted(m).is_some()).await;
+        assert_eq!(granted(&got).map(|g| g.targets), Some(Vec::new()));
+
+        let state = tempfile::tempdir().unwrap();
+        let judged = judged_hub(
+            state.path(),
+            predicting(PREDICTED),
+            pent_settings::JudgeMode::Auto,
+        );
+        let dirs = pent_settings::PentDirs::from_vars(
+            None,
+            Some(state.path().into()),
+            Some(state.path().into()),
+        )
+        .unwrap();
+        RuleStore::new(&dirs)
+            .update(&"cargo".parse().unwrap(), |set| {
+                set.rules.push(Rule {
+                    target: "domain example.com".parse().unwrap(),
+                    decision: Decision::Allow,
+                    source: Source::Human,
+                    created: std::time::SystemTime::now(),
+                });
+            })
+            .unwrap();
+        let (_r, _s, mut rx2) = predict_in(&judged).await;
+        let got = wait_for(&mut rx2, |m| granted(m).is_some()).await;
+        assert_eq!(granted(&got).map(|g| g.targets), Some(Vec::new()));
+
+        let (client, mut rx_c, _cc) = Outbox::new();
+        let predict = pent_profile::Predict { names: vec![] };
+        hub.handle(&mut Role::Client, &client, Message::Predict(predict))
+            .await;
+        assert!(matches!(
+            &messages(&mut rx_c)[..],
+            [Message::Rejected(Rejected {
+                reason: RejectReason::NotPermitted,
+                ..
+            })]
+        ));
+    }
+
+    /// In the mode `auto` the session gets the narrow normal targets as
+    /// grants of the model; the screen drops the wide, the pent and the
+    /// sensitive ones. At the end, only a granted target that the run used
+    /// becomes a rule of the model.
+    #[tokio::test]
+    async fn in_the_mode_auto_the_prediction_grants_only_narrow_normal_targets() {
+        let state = tempfile::tempdir().unwrap();
+        let hub = judged_hub(
+            state.path(),
+            predicting(PREDICTED),
+            pent_settings::JudgeMode::Auto,
+        );
+        let (mut role, session, mut rx) = predict_in(&hub).await;
+        let got = wait_for(&mut rx, |m| granted(m).is_some()).await;
+        let g = granted(&got).unwrap();
+        let names: Vec<String> = g.targets.iter().map(ToString::to_string).collect();
+        assert_eq!(
+            names,
+            ["read /home/u/.cargo/registry/**", "domain crates.io"]
+        );
+        assert_eq!(g.source, Source::Model);
+
+        let used = pent_profile::Used {
+            targets: vec![
+                "read /home/u/.cargo/registry/**".parse().unwrap(),
+                "write /**".parse().unwrap(),
+            ],
+        };
+        hub.handle(&mut role, &session, Message::Used(used)).await;
+        let dirs = pent_settings::PentDirs::from_vars(
+            None,
+            Some(state.path().into()),
+            Some(state.path().into()),
+        )
+        .unwrap();
+        let rules = RuleStore::new(&dirs)
+            .load(&"cargo".parse().unwrap())
+            .unwrap()
+            .rules;
+        let kept: Vec<(String, Source)> = rules
+            .iter()
+            .map(|r| (r.target.to_string(), r.source))
+            .collect();
+        assert_eq!(
+            kept,
+            [("read /home/u/.cargo/registry/**".to_string(), Source::Model)]
+        );
+    }
+
+    /// In the mode `recommend` the prediction is one proposal for the human:
+    /// the session and each watcher get it (with the sensitive target, but
+    /// not the wide or the pent ones), and the session waits. An answer
+    /// grants the accepted places, keeps them as rules of the human, and
+    /// closes the proposal.
+    #[tokio::test]
+    async fn in_the_mode_recommend_the_prediction_waits_for_the_human() {
+        let state = tempfile::tempdir().unwrap();
+        let hub = judged_hub(
+            state.path(),
+            predicting(PREDICTED),
+            pent_settings::JudgeMode::Recommend,
+        );
+        let (watcher, mut watched, _c) = Outbox::new();
+        hub.handle(&mut Role::Client, &watcher, Message::Watch)
+            .await;
+        let (_role, _session, mut rx) = predict_in(&hub).await;
+        let to_session = wait_for(&mut rx, |m| {
+            m.iter().any(|m| matches!(m, Message::Proposal(_)))
+        })
+        .await;
+        let proposal = to_session
+            .iter()
+            .find_map(|m| match m {
+                Message::Proposal(p) => Some(p.clone()),
+                _ => None,
+            })
+            .unwrap();
+        assert!(granted(&to_session).is_none(), "the session must wait");
+        let names: Vec<String> = proposal
+            .targets
+            .iter()
+            .map(|p| p.target.to_string())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "read /home/u/.cargo/registry/**",
+                "read /home/u/.ssh/id_ed25519",
+                "domain crates.io"
+            ]
+        );
+        assert!(messages(&mut watched).contains(&Message::Proposal(proposal.clone())));
+
+        // A session cannot accept.
+        let (s2, mut rx_s2, _c2) = Outbox::new();
+        let mut session_role = Role::Session {
+            id: SessionId(1),
+            key: "cargo".parse().unwrap(),
+        };
+        let accept = pent_profile::Accept {
+            id: proposal.id,
+            accepted: vec![pent_profile::MenuIndex(0)],
+            scope: Scope::Remember,
+        };
+        hub.handle(&mut session_role, &s2, Message::Accept(accept.clone()))
+            .await;
+        assert!(matches!(
+            &messages(&mut rx_s2)[..],
+            [Message::Rejected(Rejected {
+                reason: RejectReason::NotPermitted,
+                ..
+            })]
+        ));
+
+        let (client, mut rx_c, _cc) = Outbox::new();
+        hub.handle(&mut Role::Client, &client, Message::Accept(accept))
+            .await;
+        let g = granted(&messages(&mut rx)).unwrap();
+        let names: Vec<String> = g.targets.iter().map(ToString::to_string).collect();
+        assert_eq!(names, ["read /home/u/.cargo/registry/**"]);
+        assert_eq!(g.source, Source::Human);
+        assert_eq!(messages(&mut rx_c), [Message::ProposalDone(proposal.id)]);
+        assert_eq!(messages(&mut watched), [Message::ProposalDone(proposal.id)]);
+        let dirs = pent_settings::PentDirs::from_vars(
+            None,
+            Some(state.path().into()),
+            Some(state.path().into()),
+        )
+        .unwrap();
+        let rules = RuleStore::new(&dirs)
+            .load(&"cargo".parse().unwrap())
+            .unwrap()
+            .rules;
+        assert!(
+            matches!(&rules[..], [r] if r.source == Source::Human && r.target.to_string() == "read /home/u/.cargo/registry/**")
+        );
+
+        // The end of a session closes its proposal. The key has a rule now,
+        // so a second hub with no rules makes the proposal.
+        let fresh = tempfile::tempdir().unwrap();
+        let other = judged_hub(
+            fresh.path(),
+            predicting(PREDICTED),
+            pent_settings::JudgeMode::Recommend,
+        );
+        let (watcher2, mut watched2, _c3) = Outbox::new();
+        other
+            .handle(&mut Role::Client, &watcher2, Message::Watch)
+            .await;
+        let (role3, session3, mut rx3) = predict_in(&other).await;
+        let got = wait_for(&mut rx3, |m| {
+            m.iter().any(|x| matches!(x, Message::Proposal(_)))
+        })
+        .await;
+        let id3 = got
+            .iter()
+            .find_map(|m| match m {
+                Message::Proposal(p) => Some(p.id),
+                _ => None,
+            })
+            .unwrap();
+        drain(&mut watched2);
+        other.end(role3, &session3);
+        assert!(other.lock().proposals.is_empty());
+        assert!(messages(&mut watched2).contains(&Message::ProposalDone(id3)));
     }
 
     /// The timer of pentd lets the judge drop an idle model.

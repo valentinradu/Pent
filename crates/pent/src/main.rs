@@ -51,6 +51,8 @@ async fn dispatch(cli: Cli) -> Result<(), CliError> {
         }
         Command::Deny(args) => commands::answer::answer(&args, pent_profile::Decision::Deny).await,
         Command::Skip(args) => commands::answer::skip(&args).await,
+        Command::Accept(args) => commands::answer::accept(&args).await,
+        Command::Reject(args) => commands::answer::reject(&args).await,
         Command::Questions(args) => commands::answer::questions(&args).await,
         Command::Monitor => monitor::monitor().await,
         Command::Denials(args) => commands::answer::denials(&args).await,

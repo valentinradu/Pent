@@ -20,6 +20,8 @@ use pent_profile::{
 #[derive(Debug, Clone)]
 pub(crate) struct Classes {
     views: Vec<Classifier>,
+    /// The home directory, and its form with the links resolved.
+    homes: Vec<PathBuf>,
 }
 
 impl Classes {
@@ -34,11 +36,18 @@ impl Classes {
             }
         }
         let mut views = vec![Classifier::new(home, &dirs)];
+        let mut homes = vec![home.to_path_buf()];
         let real_home = resolve(home);
         if real_home != home {
             views.push(Classifier::new(&real_home, &dirs));
+            homes.push(real_home);
         }
-        Self { views }
+        Self { views, homes }
+    }
+
+    /// Return true if `path` is the home directory, in one of its forms.
+    pub(crate) fn is_home(&self, path: &Path) -> bool {
+        self.homes.iter().any(|h| h == path)
     }
 
     /// The class and the menu of `request`.

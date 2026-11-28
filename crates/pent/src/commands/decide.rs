@@ -73,6 +73,16 @@ pub(crate) struct Decider {
     hooked: Mutex<std::collections::VecDeque<Hooked>>,
     /// The refusals of the run, for `agent.sock`. No decision reads them.
     refusals: Mutex<crate::agent::DenialLog>,
+    /// The grants before the start (`docs/design/pent.md`, section 8.4):
+    /// they come after the answers, so a deny of a rule wins over them.
+    predicted: Mutex<Predicted>,
+}
+
+/// The grants of the run before its start, and the ones that an access used.
+struct Predicted {
+    rules: RuleSet,
+    source: Source,
+    used: Vec<Target>,
 }
 
 /// The most hook decisions that wait for their event.
@@ -100,6 +110,7 @@ impl Decider {
         session: Option<Session>,
     ) -> Self {
         let answers = RuleSet::new(rules.key.clone());
+        let predicted = RuleSet::new(rules.key.clone());
         Self {
             flags,
             rules,
@@ -111,7 +122,101 @@ impl Decider {
             session,
             hooked: Mutex::new(std::collections::VecDeque::new()),
             refusals: Mutex::new(crate::agent::DenialLog::default()),
+            predicted: Mutex::new(Predicted {
+                rules: predicted,
+                source: Source::Human,
+                used: Vec::new(),
+            }),
         }
+    }
+
+    /// Ask pentd for the grants before the start (see
+    /// [`Session::predict`]). Without pentd the run gets no grant.
+    pub(crate) async fn predict(
+        &self,
+        names: Vec<String>,
+        proposals: tokio::sync::mpsc::UnboundedSender<pent_profile::Proposal>,
+    ) -> pent_profile::Granted {
+        match &self.session {
+            Some(session) => {
+                session
+                    .predict(pent_profile::Predict { names }, proposals)
+                    .await
+            }
+            None => pent_profile::Granted {
+                targets: Vec::new(),
+                source: Source::Human,
+            },
+        }
+    }
+
+    /// Send the grants of the judge that the run used, so pentd keeps them
+    /// as rules. Nothing when no grant of the judge was used.
+    pub(crate) fn send_used(&self) {
+        let targets = self.used_predictions();
+        if let (Some(session), false) = (&self.session, targets.is_empty()) {
+            session.send_used(pent_profile::Used { targets });
+        }
+    }
+
+    /// Take the grants of the run before its start (`Message::Granted`).
+    pub(crate) fn set_predicted(&self, granted: pent_profile::Granted) {
+        let mut predicted = self
+            .predicted
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        predicted.rules = RuleSet::new(self.rules.key.clone());
+        predicted.source = granted.source;
+        for target in granted.targets {
+            predicted.rules.rules.push(Rule {
+                target,
+                decision: Decision::Allow,
+                source: granted.source,
+                created: SystemTime::now(),
+            });
+        }
+    }
+
+    /// The grants of the judge in the mode `auto` that an access used, for
+    /// `Message::Used`. A grant that the human accepted is a rule already,
+    /// so it is not here.
+    pub(crate) fn used_predictions(&self) -> Vec<Target> {
+        let predicted = self
+            .predicted
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if predicted.source == Source::Model {
+            predicted.used.clone()
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// The decision of the grants before the start for `access`, and the
+    /// record of the grant that it used.
+    fn predicted_decides(&self, access: &Access<'_>, sensitive: bool) -> Option<DecidedBy> {
+        let mut predicted = self
+            .predicted
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let decision = decide_in(&predicted.rules, access, sensitive)?;
+        let target = predicted
+            .rules
+            .rules
+            .iter()
+            .find(|r| {
+                predicted
+                    .rules
+                    .decide_where(access, |x| std::ptr::eq(x, *r))
+                    == Some(decision)
+            })
+            .map(|r| r.target.clone());
+        if let Some(target) = target {
+            if !predicted.used.contains(&target) {
+                predicted.used.push(target);
+            }
+        }
+        Some(DecidedBy::Predicted(decision))
     }
 
     /// The refusals of the run for the agent, and the number of refusals
@@ -188,7 +293,10 @@ impl Decider {
                 answers.keep(&verdict);
             }
         }
-        let decision = decide_in(&answers.rules, &access, sensitive)?;
+        let Some(decision) = decide_in(&answers.rules, &access, sensitive) else {
+            drop(answers);
+            return self.predicted_decides(&access, sensitive);
+        };
         // The event names one answer that alone gives the same decision.
         // For a sensitive access, only an exact answer allows, but a deny
         // of any width refuses (see `decide_in`).
@@ -404,6 +512,13 @@ impl Decider {
         match decided {
             DecidedBy::Flag(Decision::Allow) => find(&self.flags),
             DecidedBy::Rule(Decision::Allow) => find(&self.rules),
+            DecidedBy::Predicted(Decision::Allow) => find(
+                &self
+                    .predicted
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .rules,
+            ),
             DecidedBy::Answer {
                 question,
                 decision: Decision::Allow,
@@ -1604,6 +1719,49 @@ mod tests {
         let added = u64::try_from(total + probes.len()).unwrap();
         let kept = u64::try_from(list.len()).unwrap();
         assert_eq!(dropped, added - kept);
+    }
+
+    /// The grants before the start come after the rules: a deny rule wins.
+    /// A grant allows, names its target for a graft, and is recorded as
+    /// used; only the grants of the model count for `Used`.
+    #[test]
+    fn a_grant_before_the_start_allows_after_the_rules_and_is_recorded() {
+        let rules = set(vec![file(
+            FileKind::Read,
+            PathWidth::Subtree(path("/home/u/proj/secret")),
+            Decision::Deny,
+        )]);
+        let chain = Decider::new(set(vec![]), rules, classes(), None);
+        let grant: Target = "read /home/u/proj/**".parse().unwrap();
+        chain.set_predicted(pent_profile::Granted {
+            targets: vec![grant.clone()],
+            source: Source::Model,
+        });
+        assert_eq!(
+            chain.known(&read("/home/u/proj/secret/key")),
+            Some(DecidedBy::Rule(Decision::Deny))
+        );
+        assert!(chain.used_predictions().is_empty());
+        let request = read("/home/u/proj/src/a.rs");
+        let decided = chain.known(&request);
+        assert_eq!(decided, Some(DecidedBy::Predicted(Decision::Allow)));
+        assert_eq!(
+            chain.target_of(&request, DecidedBy::Predicted(Decision::Allow)),
+            Some(grant.clone())
+        );
+        assert_eq!(chain.used_predictions(), std::slice::from_ref(&grant));
+        assert_eq!(chain.known(&read("/home/u/other")), None);
+
+        // A grant that the human accepted is a rule already: no `Used`.
+        chain.set_predicted(pent_profile::Granted {
+            targets: vec![grant],
+            source: Source::Human,
+        });
+        assert_eq!(
+            chain.known(&request),
+            Some(DecidedBy::Predicted(Decision::Allow))
+        );
+        assert!(chain.used_predictions().is_empty());
     }
 
     #[test]

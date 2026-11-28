@@ -1,9 +1,10 @@
 # The judge
 
-Status: the branch `next`, steps 7.1 and 7.2 of `PLAN.md` (2026-11-28).
+Status: the branch `next`, steps 7.1 to 7.3 of `PLAN.md` (2026-11-28).
 This report lists the security properties of the judge model of pentd
 (`docs/design/pent.md`, section 8) and the test of each property: the
-load (7.1), and the input and the output (7.2).
+load (7.1), the input and the output (7.2), and the grants before the
+start (7.3).
 
 ## Scope
 
@@ -58,8 +59,23 @@ The sandboxed program cannot reach the settings or the model: the global
 | JU-15 | A question that came while the model loaded gets its advice when the load ends. | `hub::tests::a_question_during_the_load_gets_its_advice_later` |
 | JU-16 | One inference runs at a time, greedy, with a context of 4096 tokens and an answer of at most 96 tokens; a prompt that does not fit is an error, and the question waits for the human. | No test for the limits of the inference. |
 
+## The grants before the start (step 7.3)
+
+| ID | Property | Test |
+|---|---|---|
+| JU-17 | A run of a key with no rules asks the judge before the program starts, with the command line and the names at the top of the workspace (at most 64 names of 255 bytes). A key with rules, a run with no judge, or `--no-proposals` starts at once. pentd checks the judge before its first connection, so a run that asks at once finds it. | `hub::tests::a_run_with_no_judge_or_with_rules_gets_no_prediction`, `pentd::a_run_asks_the_judge_before_it_starts`; the order at the start: no test |
+| JU-18 | The model writes its targets in the syntax of a rule, forced by a grammar (at most 16 lines; a file target starts with `/` or `~/`, a domain has a dot). Each line must parse as a target of a rule file (an absolute normal path, a valid domain, no wildcard over a public suffix), or it goes. | `advice::tests::a_prediction_keeps_only_the_targets_of_a_rule`, `advice::tests::the_grammar_of_a_prediction_has_a_limit_of_lines_and_no_space_in_a_target`, `rule::tests::a_target_reads_back_from_its_text`, `advice::tests::the_real_model_predicts_in_the_form_of_the_grammar` |
+| JU-19 | In each mode pentd drops a target in the pent class, and a subtree of `/`, of a directory directly below `/`, or of the home directory. In the mode `auto` it also drops a sensitive target and a subtree that holds a sensitive place. | `hub::tests::in_the_mode_auto_the_prediction_grants_only_narrow_normal_targets`, `hub::tests::in_the_mode_recommend_the_prediction_waits_for_the_human` |
+| JU-20 | In the mode `auto` the targets are grants of this run, after the rules in the chain, so a deny rule wins. At the end, only a grant that an access used becomes a rule with the source `model`, and pentd takes only a target that it granted to that session. | `decide::tests::a_grant_before_the_start_allows_after_the_rules_and_is_recorded`, `hub::tests::in_the_mode_auto_the_prediction_grants_only_narrow_normal_targets` |
+| JU-21 | In the mode `recommend` the targets are one proposal for the human, and the run waits with no deadline: no clock of the program runs yet. The human accepts the marked grants (`pent monitor`, where each grant starts unmarked) or the listed ones (`pent accept ID [N...]`), or rejects (`pent reject ID`). An accepted grant becomes a grant of the run, and with the scope `remember` (the default) a rule with the source `human`. A session cannot accept. The end of the session closes its proposal. A lost connection to pentd ends the wait with no grant. | `hub::tests::in_the_mode_recommend_the_prediction_waits_for_the_human`, `client::tests::a_run_waits_for_its_grants_and_hears_of_a_proposal`, `view::tests::a_proposal_sends_only_the_marked_grants`, `pentd::a_run_asks_the_judge_before_it_starts` |
+
 ## Limits
 
+- **A prediction of a small model is mostly noise.** In a test,
+  Qwen2.5-0.5B wrote `write /**` and `list /**` for `cargo build`; the
+  screen (JU-19) drops such targets, but not a narrow target that is
+  wrong. With 256 tokens at most, a prediction takes about 15 s on a busy
+  machine.
 - **The judgment of a small model is weak.** The grammar bounds the form
   of an answer, not its sense. In a test, Qwen2.5-0.5B chose `allow` with
   the subtree of the home directory for a path with an injection. In the

@@ -57,6 +57,9 @@ pub enum RuleError {
     /// A wildcard would cover a public suffix or a shared hosting domain.
     #[error("the wildcard {0:?} is too wide: it covers a public suffix")]
     WildcardTooWide(String),
+    /// The text of a target has no known kind or no value.
+    #[error("the target {0:?} is not `KIND VALUE` with a known kind")]
+    InvalidTarget(String),
 }
 
 // ── The key ─────────────────────────────────────────────────────────────────
@@ -452,6 +455,41 @@ impl fmt::Display for Target {
     }
 }
 
+impl FromStr for Target {
+    type Err = RuleError;
+
+    /// Parse the form of [`fmt::Display`]: `read /a/b`, `read /a/**`,
+    /// `domain *.example.com`, `unix-socket /run/x.sock`,
+    /// `localhost 5432`. The checks are those of a rule file: an absolute
+    /// normal path, a valid domain, no wildcard over a public suffix.
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let invalid = || RuleError::InvalidTarget(s.to_string());
+        let (kind, value) = s.trim().split_once(' ').ok_or_else(invalid)?;
+        let value = value.trim();
+        let file = |kind: FileKind| -> Result<Self, RuleError> {
+            let width = match value.strip_suffix("/**") {
+                Some("") => PathWidth::Subtree(RulePath::new("/")?),
+                Some(base) => PathWidth::Subtree(RulePath::new(base)?),
+                None => PathWidth::Exact(RulePath::new(value)?),
+            };
+            Ok(Self::File { kind, width })
+        };
+        match kind {
+            "list" => file(FileKind::List),
+            "read" => file(FileKind::Read),
+            "write" => file(FileKind::Write),
+            "exec" => file(FileKind::Exec),
+            "domain" => value.parse().map(Self::Domain),
+            "unix-socket" => RulePath::new(value).map(Self::UnixSocket),
+            "localhost" => value
+                .parse::<NonZeroU16>()
+                .map(Self::Localhost)
+                .map_err(|_| invalid()),
+            _ => Err(invalid()),
+        }
+    }
+}
+
 /// The decision of a rule.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -725,6 +763,36 @@ fn domain_points(width: &DomainWidth) -> Vec<DomainName> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_target_reads_back_from_its_text() {
+        for text in [
+            "read /home/u/a.txt",
+            "write /home/u/proj/**",
+            "list /**",
+            "exec /usr/local/bin/tool",
+            "domain crates.io",
+            "domain *.crates.io",
+            "unix-socket /run/user/1000/bus",
+            "localhost 5432",
+        ] {
+            let target = text.parse::<Target>().map(|t| t.to_string());
+            assert_eq!(target.as_deref(), Ok(text), "{text}");
+        }
+        for bad in [
+            "read",
+            "read relative/path",
+            "read /home/u/../x",
+            "domain *.com",
+            "domain not a domain",
+            "localhost 0",
+            "localhost x",
+            "delete /home/u",
+            "",
+        ] {
+            assert!(bad.parse::<Target>().is_err(), "{bad}");
+        }
+    }
+
     use super::*;
 
     type TestResult = Result<(), RuleError>;

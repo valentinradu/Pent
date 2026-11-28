@@ -78,7 +78,8 @@ command = ["sh", "-c", "notify-send -A open=Open pent \"$PENT_PENDING programs n
 | Command | Description |
 |---|---|
 | `pent run [-w[=DIR]] -- CMD` | Run a command. `--read`, `--write`, `--allow DOMAIN` and the other flags answer in advance for one run. |
-| `pent monitor` | Answer the questions. |
+| `pent monitor` | Answer the questions and the proposals of the judge. |
+| `pent accept ID [N...]`, `pent reject ID` | Answer a proposal of the judge before a run. |
 | `pent rules list` / `show KEY` / `forget KEY` | Read and change your rules. |
 | `pent judge download NAME` | Download a tested model. |
 | `pent daemon` | Run pentd in the foreground (it also starts on demand, or as a systemd user unit). |
