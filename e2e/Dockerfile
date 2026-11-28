@@ -29,14 +29,8 @@ FROM rust:1.91-slim-bookworm
 # sudo            the watch guard test (sudo must not get privileges)
 # python3         the tests of the security suites that need a helper
 # dbus            /run/dbus/system_bus_socket for the socket tests
-# cmake, make, g++ the build of llama.cpp (the judge)
-# libclang-dev    bindgen, for the bindings of llama.cpp
 # The base image has sh, getent (libc-bin) and the coreutils.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    cmake \
-    make \
-    g++ \
-    libclang-dev \
     curl \
     ca-certificates \
     sudo \

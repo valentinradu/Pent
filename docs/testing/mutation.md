@@ -260,18 +260,8 @@ makes one mutation by hand. The test must fail on the mutant. No
 | 6.1 | The normal end of the run does not drop the socket of the agent. | `pentd::the_agent_can_deny_and_skip_but_never_allow` |
 | 6.1 | An idle connection to `agent.sock` has no time limit. | `agent::tests::an_idle_connection_frees_its_place_and_the_drop_removes_the_socket` |
 | 6.1 | `pent questions --json` writes a skip with no tag. | `pentd::the_agent_can_deny_and_skip_but_never_allow` |
-| 7.1 | The reader has no limit of the depth of the arrays. | `gguf::tests::a_count_or_a_sum_out_of_range_is_refused` |
-| 7.1 | The product of the dimensions saturates in place of an error. | `gguf::tests::a_count_or_a_sum_out_of_range_is_refused` |
-| 7.1 | A skip past the end of the file is no error. | `gguf::tests::a_length_past_the_end_of_the_file_is_an_error`, `gguf::tests::each_cut_of_a_header_is_an_error_and_no_panic` |
-| 7.1 | A tensor may have five dimensions. | `gguf::tests::a_count_or_a_sum_out_of_range_is_refused` |
-| 7.1 | The limit refuses a model at the limit (`>=`). | `judge::tests::a_model_above_the_limit_is_refused_before_llama_reads_it` |
-| 7.1 | The limit is one parameter too high. | `judge::tests::a_model_above_the_limit_is_refused_before_llama_reads_it` |
-| 7.1 | The load does not check the header first. | `judge::tests::a_model_above_the_limit_is_refused_before_llama_reads_it` |
-| 7.1 | A skip past the end of the data is no error. | `gguf::tests::a_length_past_the_end_of_the_file_is_an_error` (a short skip finds the end itself, so the first test did not see it; the new case is a long skip, with a seek, as the last field) |
-| 7.1 | The reader does not read `split.count`. | `gguf::tests::the_count_of_the_files_of_a_split_model_is_read` |
-| 7.1 | The load takes a split model. | `judge::tests::a_split_model_is_refused` |
-| 7.1 | The open of the model has no `O_NONBLOCK`. | `judge::tests::a_fifo_is_refused_at_once` (the test then hangs, and its time limit stops it) |
 | 7.1 | The supervisor takes a socket of any device as private. | `containment_supervisor::a_socket_of_the_private_tmp_is_reachable_and_a_host_socket_is_not` |
+| 7.1 | The checks of step 7.1 (the GGUF header, the size limit, the load on demand) went with their code on 2026-11-28: the judge moves to a llama.cpp server (step 7.1b). | — |
 | 7.2 | The judge in the mode `auto` decides a sensitive access. | `hub::tests::in_the_mode_auto_the_judge_decides_only_a_normal_access` (the first test chose place 1, which the menu of a sensitive access does not have, so it did not see the mutant; the judge of the case now chooses place 0) |
 | 7.2 | The judge in the mode `recommend` decides. | `hub::tests::in_the_mode_recommend_the_judge_only_advises` |
 | 7.2 | The answer of the judge keeps the source `human`. | `hub::tests::in_the_mode_auto_the_judge_decides_only_a_normal_access` |
@@ -283,7 +273,6 @@ makes one mutation by hand. The test must fail on the mutant. No
 | 7.3 | The decider does not record a used grant. | `decide::tests::a_grant_before_the_start_allows_after_the_rules_and_is_recorded` |
 | 7.3 | An acceptance with `remember` writes no rule. | `hub::tests::in_the_mode_recommend_the_prediction_waits_for_the_human` |
 | 7.3 | The run does not wait for the human in the mode `recommend`. | `hub::tests::in_the_mode_recommend_the_prediction_waits_for_the_human` |
-| 7.2 | The timer does not let the judge drop an idle model. | `hub::tests::the_timer_lets_the_judge_drop_an_idle_model` |
 | 7.2 | The judge does not see the questions of the load. | `hub::tests::a_question_during_the_load_gets_its_advice_later` |
 | 7.1 | The supervisor never finds a private socket (the old limit). | `containment_supervisor::a_socket_of_the_private_tmp_is_reachable_and_a_host_socket_is_not`, `security_linux_sandbox::test_python_multiprocessing_works` |
 | 5.4 | A traversal rule above an area gives a listing in it. | `linux_graft::tests::each_kind_asks_and_the_files_of_pent_are_hidden` |

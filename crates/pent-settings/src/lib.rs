@@ -391,75 +391,24 @@ pub struct ProxySettings {
     pub private_destinations: Option<PrivateDestinations>,
 }
 
-/// TOML `[judge]` section: the local model that pentd asks before the
-/// human (`docs/design/pent.md`, section 8). Without `model` there is no
-/// judge.
+/// TOML `[judge]` section: the model that pentd asks before the human
+/// (`docs/design/pent.md`, section 8). The backend, a llama.cpp server,
+/// comes in step 7.1b of `PLAN.md`; until then there is no judge.
 ///
 /// Only the global `pent.toml` can set it: pentd reads only that file.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct JudgeSettings {
-    /// The GGUF file of the model: an absolute path, or a path that starts
-    /// with `~/` (the home directory).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub model: Option<JudgeModelPath>,
     /// What the judge may do. The default is `recommend`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode: Option<JudgeMode>,
 }
 
-impl JudgeMode {
-    /// The name of the mode, as `pent.toml` writes it.
-    #[must_use]
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Recommend => "recommend",
-            Self::Auto => "auto",
-        }
-    }
-}
-
 impl JudgeSettings {
-    /// The path of the model, with `~` expanded, or `None` for no judge.
-    #[must_use]
-    pub fn model_path(&self) -> Option<PathBuf> {
-        self.model.as_ref().map(|m| expand_home(&m.0))
-    }
-
     /// The mode, with its default.
     #[must_use]
     pub fn mode(&self) -> JudgeMode {
         self.mode.unwrap_or_default()
-    }
-}
-
-/// The path of a judge model is relative. pentd and `pent check` have
-/// other working directories, so a relative path would name two files.
-#[derive(Debug, Clone, PartialEq, Eq, Error)]
-#[error("[judge] model must be an absolute path or start with ~/; it is {0}")]
-pub struct RelativeModelPath(String);
-
-/// The path of a judge model, as `pent.toml` gives it: absolute, or below
-/// the home directory (`~/`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(try_from = "PathBuf", into = "PathBuf")]
-pub struct JudgeModelPath(PathBuf);
-
-impl TryFrom<PathBuf> for JudgeModelPath {
-    type Error = RelativeModelPath;
-
-    fn try_from(path: PathBuf) -> Result<Self, Self::Error> {
-        if path.is_absolute() || path.starts_with("~") && path != Path::new("~") {
-            Ok(Self(path))
-        } else {
-            Err(RelativeModelPath(path.display().to_string()))
-        }
-    }
-}
-
-impl From<JudgeModelPath> for PathBuf {
-    fn from(path: JudgeModelPath) -> Self {
-        path.0
     }
 }
 
@@ -701,28 +650,14 @@ fn dedup_preserve_order(v: &mut Vec<String>) {
 mod tests {
 
     #[test]
-    fn the_judge_has_a_model_and_a_mode() {
+    fn the_judge_has_a_mode() {
         let none = PentConfig::parse("").unwrap();
-        assert!(none.judge.model_path().is_none());
         assert_eq!(none.judge.mode(), JudgeMode::Recommend);
-        let config =
-            PentConfig::parse("[judge]\nmodel = \"/m/judge.gguf\"\nmode = \"auto\"\n").unwrap();
-        assert_eq!(
-            config.judge.model_path(),
-            Some(PathBuf::from("/m/judge.gguf"))
-        );
+        let config = PentConfig::parse("[judge]\nmode = \"auto\"\n").unwrap();
         assert_eq!(config.judge.mode(), JudgeMode::Auto);
-        let home = PentConfig::parse("[judge]\nmodel = \"~/m/j.gguf\"\n").unwrap();
-        assert_eq!(
-            home.judge.model_path(),
-            Some(expand_home(Path::new("~/m/j.gguf")))
-        );
         for bad in [
-            "[judge]\nmodel = \"models/judge.gguf\"\n",
-            "[judge]\nmodel = \"~\"\n",
             "[judge]\nmode = \"allow\"\n",
-            "[judge]\nmodel = 3\n",
-            "[judge]\nmodels = \"/m\"\n",
+            "[judge]\nmodel = \"/m/judge.gguf\"\n",
         ] {
             assert!(PentConfig::parse(bad).is_err(), "{bad}");
         }

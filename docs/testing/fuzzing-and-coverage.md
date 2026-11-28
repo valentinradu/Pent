@@ -136,9 +136,8 @@ messages of the grants before the start and the cause `predicted`;
 the text of a target (`Target::from_str`), which reads the lines of the
 model; no fuzz target reads it yet.
 
-Step 7.1 adds the reader of the header of a GGUF file
-(`pent_profile::gguf::read_summary`). It reads a file that the user
-downloads, so it needs a fuzz target too. No target reads it yet.
+Step 7.1 added a reader of the header of a GGUF file; it went with the
+model in the process (2026-11-28), so no target needs it.
 
 ## The property tests
 

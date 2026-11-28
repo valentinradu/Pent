@@ -28,12 +28,6 @@ const STARTER: &str = "\
 # [notify]
 # command = [\"sh\", \"-c\", \"notify-send pent \\\"$PENT_PENDING questions wait\\\"\"]
 
-# The judge: a local GGUF model of at most 3B parameters, which pentd asks
-# before you. \"recommend\" shows its advice; \"auto\" lets it answer.
-# [judge]
-# model = \"~/.local/share/pent/models/MODEL.gguf\"
-# mode = \"recommend\"
-
 # Linux only: more mount points in the sandbox.
 # [[sandbox.mounts]]
 # path = \"/opt/tools\"

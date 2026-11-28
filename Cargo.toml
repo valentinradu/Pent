@@ -22,8 +22,3 @@ tempfile = "3"
 clap = { version = "4", features = ["derive"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
-# llama.cpp runs a model far too slowly without optimization, so it is
-# optimized also in a debug build (cmake gets the build type `Release`).
-[profile.dev.package.llama-cpp-sys-2]
-opt-level = 3
-debug = false
