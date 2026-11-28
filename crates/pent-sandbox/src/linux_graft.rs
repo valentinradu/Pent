@@ -1279,13 +1279,29 @@ ls /proc/self/fd | tr '\n' ' '
             let [(program, init)] = procs[..] else {
                 return Err(format!("not one program in /proc: {procs:?}").into());
             };
-            let (program_ns, init_ns) = (user_ns(program)?, user_ns(init)?);
+            let program_ns = user_ns(program)?;
             let own_ns = std::fs::read_link("/proc/self/ns/user")?;
-            assert_ne!(
-                program_ns, init_ns,
-                "the program is not in a nested namespace"
-            );
-            assert_ne!(init_ns, own_ns, "the session has no user namespace");
+            assert_ne!(program_ns, own_ns, "the program has no user namespace");
+            match user_ns(init) {
+                Ok(init_ns) => {
+                    assert_ne!(
+                        program_ns, init_ns,
+                        "the program is not in a nested namespace"
+                    );
+                    assert_ne!(init_ns, own_ns, "the session has no user namespace");
+                }
+                // Without a PID namespace (a container that keeps the masks
+                // of /proc), the helper is the parent of the program, and
+                // it is not dumpable.
+                Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+                    assert_eq!(
+                        init,
+                        child.id(),
+                        "the parent of the program is not the helper"
+                    );
+                }
+                Err(e) => return Err(e.into()),
+            }
             // The helper is the direct child, and it is not dumpable: a
             // process of the same user cannot look into it.
             match user_ns(child.id()) {
