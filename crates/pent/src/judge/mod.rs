@@ -165,16 +165,20 @@ pub(crate) fn settings() -> Result<pent_settings::JudgeSettings, String> {
         .map_err(|e| e.to_string())
 }
 
-/// Load the judge of the global settings in a thread of its own, for
-/// pentd, and give it to `hub` when it is loaded: pentd answers at once,
-/// and its exit does not wait for a long load. A panic in the load gives
+/// How long the model stays in memory with no question. Then pentd drops
+/// it, and the next question loads it again.
+pub(crate) const JUDGE_IDLE: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
+/// Check the judge of the global settings in a thread of its own, for
+/// pentd, and give it to `hub`. The check reads only the header of the
+/// model; the first question loads the model ([`LazyJudge`]). A panic gives
 /// an error in the log, and pentd runs without a judge.
 pub(crate) fn load_in_background(hub: Arc<crate::daemon::hub::Hub>) {
     // The hub asks the judge in tasks of the runtime of pentd.
     let runtime = tokio::runtime::Handle::current();
     let spawned = std::thread::Builder::new()
         .name("pentd-judge".to_string())
-        .spawn(move || match std::panic::catch_unwind(load_configured) {
+        .spawn(move || match std::panic::catch_unwind(configured) {
             Ok(Some((judge, mode))) => {
                 let _inside = runtime.enter();
                 hub.set_judge(crate::daemon::hub::JudgeHandle {
@@ -183,18 +187,20 @@ pub(crate) fn load_in_background(hub: Arc<crate::daemon::hub::Hub>) {
                 });
             }
             Ok(None) => {}
-            Err(_) => tracing::error!("the load of the judge panicked; pentd runs without a judge"),
+            Err(_) => {
+                tracing::error!("the check of the judge panicked; pentd runs without a judge")
+            }
         });
     if let Err(e) = spawned {
-        tracing::error!("pentd cannot start the load of the judge: {e}; it runs without a judge");
+        tracing::error!("pentd cannot start the check of the judge: {e}; it runs without a judge");
     }
 }
 
-/// Load the judge of the global settings, for pentd. Without a model there
-/// is no judge. A model that pent refuses, or that llama.cpp cannot load,
+/// The judge of the global settings, for pentd, checked from the header of
+/// its model. Without a model there is no judge. A model that pent refuses
 /// gives an error in the log, and pentd runs without a judge: the
 /// questions then go to the human.
-pub(crate) fn load_configured() -> Option<(Judge, pent_settings::JudgeMode)> {
+pub(crate) fn configured() -> Option<(LazyJudge, pent_settings::JudgeMode)> {
     let settings = match settings() {
         Ok(settings) => settings,
         Err(e) => {
@@ -203,19 +209,113 @@ pub(crate) fn load_configured() -> Option<(Judge, pent_settings::JudgeMode)> {
         }
     };
     let path = settings.model_path()?;
-    match Judge::load(&path) {
-        Ok(judge) => {
+    match check_model(&path) {
+        Ok(summary) => {
             tracing::info!(
-                "the judge is {} ({} parameters, mode {})",
-                judge.path().display(),
-                billions(judge.summary().parameters),
+                "the judge is {} ({} parameters, mode {}); it loads at the first question",
+                path.display(),
+                billions(summary.parameters),
                 settings.mode().name()
             );
-            Some((judge, settings.mode()))
+            Some((LazyJudge::new(path), settings.mode()))
         }
         Err(e) => {
             tracing::error!("{e}; pentd runs without a judge");
             None
+        }
+    }
+}
+
+/// A judge that loads its model at the first question and drops it after
+/// [`JUDGE_IDLE`] with no question, so the memory of the model is free
+/// while nothing asks.
+pub(crate) struct LazyJudge {
+    path: PathBuf,
+    loaded: std::sync::Mutex<Option<Loaded>>,
+}
+
+/// The model in memory, and the time of its last use.
+struct Loaded {
+    judge: Arc<Judge>,
+    last: std::time::Instant,
+}
+
+impl LazyJudge {
+    /// A judge of the model at `path`, not loaded yet.
+    pub(crate) fn new(path: PathBuf) -> Self {
+        Self {
+            path,
+            loaded: std::sync::Mutex::new(None),
+        }
+    }
+
+    /// The model, loaded now when it is not in memory.
+    fn judge(&self) -> Result<Arc<Judge>, JudgeError> {
+        let mut loaded = self
+            .loaded
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let now = std::time::Instant::now();
+        if let Some(loaded) = loaded.as_mut() {
+            loaded.last = now;
+            return Ok(Arc::clone(&loaded.judge));
+        }
+        let judge = Arc::new(Judge::load(&self.path)?);
+        tracing::info!("the judge {} is in memory", self.path.display());
+        *loaded = Some(Loaded {
+            judge: Arc::clone(&judge),
+            last: now,
+        });
+        Ok(judge)
+    }
+
+    /// Return true if the model is in memory.
+    #[cfg(test)]
+    pub(crate) fn is_loaded(&self) -> bool {
+        self.loaded
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_some()
+    }
+
+    /// Note a use of the model now.
+    fn touch(&self) {
+        if let Some(loaded) = self
+            .loaded
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_mut()
+        {
+            loaded.last = std::time::Instant::now();
+        }
+    }
+}
+
+impl Advisor for LazyJudge {
+    fn advise(
+        &self,
+        case: &advice::Case<'_>,
+        mode: pent_settings::JudgeMode,
+    ) -> Result<advice::Answer, JudgeError> {
+        let judge = self.judge()?;
+        let answer = judge.advise(case, mode);
+        self.touch();
+        answer
+    }
+
+    fn release_idle(&self, now: std::time::Instant, idle: std::time::Duration) {
+        let mut loaded = self
+            .loaded
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let old = loaded
+            .as_ref()
+            .is_some_and(|l| now.saturating_duration_since(l.last) >= idle);
+        if old {
+            // A running inference keeps its own reference to the model, so
+            // the memory goes free when it ends.
+            *loaded = None;
+            tracing::info!("the judge {} leaves the memory", self.path.display());
         }
     }
 }
@@ -232,6 +332,12 @@ pub(crate) trait Advisor: Send + Sync {
         case: &advice::Case<'_>,
         mode: pent_settings::JudgeMode,
     ) -> Result<advice::Answer, JudgeError>;
+
+    /// Drop the model when its last use is `idle` or more before `now`.
+    /// The default keeps nothing in memory, so it does nothing.
+    fn release_idle(&self, now: std::time::Instant, idle: std::time::Duration) {
+        let _ = (now, idle); // nothing to release
+    }
 }
 
 impl Advisor for Judge {
@@ -293,11 +399,13 @@ impl Judge {
     }
 
     /// The file of the model.
+    #[cfg(test)]
     pub(crate) fn path(&self) -> &Path {
         &self.path
     }
 
     /// The header of the model.
+    #[cfg(test)]
     pub(crate) const fn summary(&self) -> GgufSummary {
         self.summary
     }
@@ -419,6 +527,54 @@ mod tests {
         let empty = tmp.path().join("empty.gguf");
         std::fs::write(&empty, header(16)).unwrap();
         assert!(matches!(Judge::load(&empty), Err(JudgeError::Load { .. })));
+    }
+
+    /// The model loads at the first question, stays while it is used, and
+    /// leaves the memory after the idle time; the next question loads it
+    /// again. The test needs `PENT_TEST_JUDGE_MODEL`.
+    #[test]
+    fn the_lazy_judge_loads_at_the_first_question_and_leaves_when_idle() {
+        let Some(path) = std::env::var_os("PENT_TEST_JUDGE_MODEL").map(PathBuf::from) else {
+            let reason = "no GGUF model in PENT_TEST_JUDGE_MODEL";
+            assert!(
+                std::env::var_os("PENT_REQUIRE_ALL_TESTS").is_none(),
+                "the test does not run, and PENT_REQUIRE_ALL_TESTS is set: {reason}"
+            );
+            eprintln!("skip: {reason}");
+            return;
+        };
+        let lazy = LazyJudge::new(path);
+        assert!(!lazy.is_loaded());
+        let key: pent_profile::RuleKey = "cargo".parse().unwrap();
+        let request = pent_profile::Request::File {
+            kind: pent_profile::FileKind::Read,
+            path: pent_profile::RulePath::new("/home/u/a").unwrap(),
+        };
+        let menu = [pent_profile::Target::File {
+            kind: pent_profile::FileKind::Read,
+            width: pent_profile::PathWidth::Exact(
+                pent_profile::RulePath::new("/home/u/a").unwrap(),
+            ),
+        }];
+        let case = advice::Case {
+            key: &key,
+            command: &[],
+            program: "cat",
+            request: &request,
+            class: pent_profile::Class::Normal,
+            menu: &menu,
+            rules: &[],
+            reason: None,
+        };
+        lazy.advise(&case, pent_settings::JudgeMode::Auto).unwrap();
+        assert!(lazy.is_loaded());
+        let now = std::time::Instant::now();
+        lazy.release_idle(now, JUDGE_IDLE);
+        assert!(lazy.is_loaded(), "a model in use stays");
+        lazy.release_idle(now + JUDGE_IDLE, JUDGE_IDLE);
+        assert!(!lazy.is_loaded(), "an idle model leaves");
+        lazy.advise(&case, pent_settings::JudgeMode::Auto).unwrap();
+        assert!(lazy.is_loaded());
     }
 
     /// A real model loads. The test needs a GGUF file of at most 3B
