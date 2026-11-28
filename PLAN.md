@@ -641,6 +641,9 @@ section 14 of the design has their results.
       again with the reason of the agent.
     - A question that came during the load gets its advice at the end of
       the load.
+    - The model loads at the first question and leaves the memory after 10
+      minutes with no question (decision of the user; it also fixes F10 of
+      the review of step 7.1). pentd checks only the header at its start.
     - Open: the judgment of Qwen2.5-0.5B is weak (it chose a wide target
       for an injection); steps 7.4 and 7.5 decide the listed models, and
       maybe a limit of the width in the mode `auto`.
