@@ -220,7 +220,12 @@ pub(crate) struct Hub {
     /// The classes of the user. pentd computes the class and the menu of
     /// each question itself, so a faulty session cannot make a sensitive
     /// access look normal or offer a wide target for it.
-    classes: Option<Classes>,
+    classes: std::sync::RwLock<Option<Classes>>,
+    /// The source of the classes, which pentd reads again at the start of
+    /// each run: `pent run` reads the settings at its start too, so both
+    /// see the same `[judge] protect` and `[judge] ports`. `None` from the
+    /// source keeps the classes as they are.
+    class_source: std::sync::OnceLock<ClassSource>,
     /// One answer at a time from the queue to the rule file, so the file
     /// gets the answers in the order of the queue.
     writes: tokio::sync::Mutex<()>,
@@ -232,6 +237,10 @@ pub(crate) struct Hub {
     /// here, and does not open a connection to the server for each one.
     judge_slots: tokio::sync::Semaphore,
 }
+
+/// A function that gives the classes of the user again, or `None` to keep
+/// them.
+pub(crate) type ClassSource = Box<dyn Fn() -> Option<Classes> + Send + Sync>;
 
 /// The most calls to the judge at one time. A llama.cpp server answers few
 /// requests at one time; the others only wait at the server.
@@ -276,6 +285,24 @@ impl Drop for ConnectionGuard {
 }
 
 impl Hub {
+    /// Give the hub the source of its classes (see [`ClassSource`]). A
+    /// second source changes nothing.
+    pub(crate) fn set_class_source(&self, source: ClassSource) {
+        if self.class_source.set(source).is_err() {
+            tracing::debug!("pentd has a source of classes already");
+        }
+    }
+
+    /// Read the classes again from their source, if the hub has one.
+    fn reload_classes(&self) {
+        if let Some(classes) = self.class_source.get().and_then(|source| source()) {
+            *self
+                .classes
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(classes);
+        }
+    }
+
     /// Give the hub the judge, and ask it about each open question that
     /// came before. A second judge changes nothing. Call it inside the
     /// runtime of pentd.
@@ -332,7 +359,8 @@ impl Hub {
             }),
             activity: watch::Sender::new(Activity::default()),
             rules,
-            classes,
+            classes: std::sync::RwLock::new(classes),
+            class_source: std::sync::OnceLock::new(),
             writes: tokio::sync::Mutex::new(()),
             new_questions: watch::Sender::new(0),
             judge: std::sync::OnceLock::new(),
@@ -535,6 +563,8 @@ impl Hub {
         }
         *role = match hold {
             Hold::Run { key, command } => {
+                // The run read the settings at its start: so does pentd.
+                self.reload_classes();
                 let mut state = self.lock();
                 // A code that no live session and no list of refusals has.
                 let id = SessionId(random::fresh(|v| {
@@ -562,11 +592,17 @@ impl Hub {
         outbox: &Outbox,
         mut ask: pent_profile::Ask,
     ) {
-        let Some(classes) = &self.classes else {
+        let decided = self
+            .classes
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+            .map(|classes| classes.decide(&ask.request));
+        let Some(decided) = decided else {
             reject(outbox, None, RejectReason::NoAnswer);
             return;
         };
-        (ask.class, ask.menu) = classes.decide(&ask.request);
+        (ask.class, ask.menu) = decided;
         if ask.class == Class::Pent {
             reject(outbox, None, RejectReason::NoAnswer);
             return;
@@ -1433,6 +1469,53 @@ mod tests {
             })
             .unwrap();
         (role, session, rx, id)
+    }
+
+    /// pentd reads its classes again at the start of each run: a port that
+    /// the settings put into the pent class after the start of pentd gets
+    /// no question in a later run. A source that gives `None` (settings
+    /// that pentd cannot read) keeps the classes.
+    #[tokio::test]
+    async fn each_run_reads_the_classes_again() {
+        let hub = hub_with(None);
+        let port = NonZeroU16::new(8012).unwrap();
+        // Before the change, the port is a normal question.
+        let _first = ask_port(&hub, 8012).await;
+        let judged = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = Arc::clone(&judged);
+        hub.set_class_source(Box::new(move || {
+            flag.load(std::sync::atomic::Ordering::SeqCst).then(|| {
+                Classes::new(std::path::Path::new("/home/u"), &[]).with_pent_ports(&[port])
+            })
+        }));
+        // A source with no answer keeps the classes: still a question.
+        let _kept = ask_port(&hub, 8012).await;
+        judged.store(true, std::sync::atomic::Ordering::SeqCst);
+        let (session, mut rx, _c) = Outbox::new();
+        let mut role = Role::Client;
+        let hold = Hold::Run {
+            key: "cargo".parse().unwrap(),
+            command: vec![],
+        };
+        hub.handle(&mut role, &session, Message::Hold(hold)).await;
+        let request = pent_profile::Ask {
+            session: SessionId(0),
+            key: "cargo".parse().unwrap(),
+            program: "psql".into(),
+            request: Request::Localhost(port),
+            class: Class::Normal,
+            menu: vec![],
+            asked: Timestamp(0),
+            deadline: pent_profile::Deadline::new(pent_profile::FILE_DEADLINE).unwrap(),
+        };
+        hub.handle(&mut role, &session, Message::Ask(request)).await;
+        assert!(matches!(
+            &messages(&mut rx)[..],
+            [Message::Rejected(Rejected {
+                reason: RejectReason::NoAnswer,
+                ..
+            })]
+        ));
     }
 
     /// The judge only advises: each watcher gets the advice, the question

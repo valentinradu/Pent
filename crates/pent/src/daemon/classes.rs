@@ -44,15 +44,20 @@ impl Classes {
 
     /// The classes of the user for pentd and `pent run`: the directories
     /// of pent ([`super::server::pent_dirs`]), and from the settings of the
-    /// judge its port and the file of its API key. The key file is in the
-    /// class also before it exists, and with its links resolved (see
-    /// [`Classes::new`]), the paths of `[judge] protect` (a file or a
-    /// directory) and the ports of `[judge] ports`; a key path that is a
-    /// directory or relative adds
-    /// nothing, so a wrong setting cannot hide a whole tree, and pentd and
-    /// `pent run` (in other directories) see the same class. pentd refuses
-    /// a relative key path ([`crate::judge::server::ApiKey::read`]). The sandbox thus never
-    /// reaches the server of the judge or reads its key.
+    /// judge:
+    ///
+    /// - the port of the server and the ports of `[judge] ports`;
+    /// - the file of the API key, also before it exists. A key path that is
+    ///   a directory or relative adds nothing (pentd refuses a relative key
+    ///   path, [`crate::judge::server::ApiKey::read`]);
+    /// - the paths of `[judge] protect`, a file or a directory, with `~` as
+    ///   `home`. A relative path adds nothing, and neither does a path that
+    ///   [`hides_home`] names: `/`, the home directory or a parent of it.
+    ///
+    /// Each path is also in the class with its links resolved (see
+    /// [`Classes::new`]). No setting can hide a whole tree, and pentd and
+    /// `pent run` (in other directories) see the same class. The sandbox
+    /// thus never reaches the server of the judge or reads its key.
     pub(crate) fn of_user(home: &Path, judge: &pent_settings::JudgeSettings) -> Self {
         let mut dirs = super::server::pent_dirs();
         dirs.extend(
@@ -64,9 +69,9 @@ impl Classes {
         // the user named for this.
         dirs.extend(
             judge
-                .protect_paths()
+                .protect_paths(Some(home))
                 .into_iter()
-                .filter(|p| p.is_absolute()),
+                .filter(|p| p.is_absolute() && !hides_home(p, home)),
         );
         let mut ports: Vec<NonZeroU16> = judge
             .server
@@ -199,6 +204,16 @@ fn strictness(class: &Class) -> u8 {
 
 /// `path` with the links of its longest existing ancestor resolved, and the
 /// rest as it is. A path with no existing ancestor stays as it is.
+/// Return true if `path` is `/`, the home directory `home` or a parent of
+/// it, in the form as written or with the links resolved: a protected path
+/// there would hide the whole home directory from each sandbox.
+pub(crate) fn hides_home(path: &Path, home: &Path) -> bool {
+    let (path_real, home_real) = (resolve(path), resolve(home));
+    [path, path_real.as_path()]
+        .iter()
+        .any(|p| home.starts_with(p) || home_real.starts_with(p))
+}
+
 fn resolve(path: &Path) -> PathBuf {
     for ancestor in path.ancestors() {
         if let Ok(real) = std::fs::canonicalize(ancestor) {
@@ -338,6 +353,36 @@ mod tests {
         std::fs::create_dir_all(real.join(".config/foo")).unwrap();
         std::os::unix::fs::symlink(root.join("var/home"), root.join("home")).unwrap();
         (tmp, root.join("home/u"), real)
+    }
+
+    /// A protected path that is `/`, the home directory or a parent of it,
+    /// also by another name of the home, hides nothing: no setting hides
+    /// the whole home directory.
+    #[test]
+    fn a_protected_path_cannot_hide_the_home_directory() {
+        let (_tmp, link_home, real_home) = homes();
+        let link_parent = link_home.parent().unwrap().to_path_buf();
+        let real_parent = real_home.parent().unwrap().to_path_buf();
+        for wide in [
+            PathBuf::from("/"),
+            link_home.clone(),
+            real_home.clone(),
+            link_parent,
+            real_parent,
+        ] {
+            assert!(hides_home(&wide, &link_home), "{wide:?}");
+            let judge = pent_settings::PentConfig::parse(&format!(
+                "[judge]\nprotect = [{:?}]\n",
+                wide.display().to_string()
+            ))
+            .unwrap()
+            .judge;
+            let classes = Classes::of_user(&link_home, &judge);
+            for file in [link_home.join("notes"), real_home.join("notes")] {
+                assert_eq!(classes.decide(&read(&file)).0, Class::Normal, "{wide:?}");
+            }
+        }
+        assert!(!hides_home(&link_home.join("models"), &link_home));
     }
 
     #[test]

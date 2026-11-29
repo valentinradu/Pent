@@ -436,10 +436,11 @@ impl JudgeSettings {
         self.api_key_file.as_deref().map(expand_home)
     }
 
-    /// The paths of `protect`, with `~` expanded.
+    /// The paths of `protect`, with `~` expanded to `home` (the home
+    /// directory of the caller; `None` keeps the `~`).
     #[must_use]
-    pub fn protect_paths(&self) -> Vec<PathBuf> {
-        self.protect.iter().map(|p| expand_home(p)).collect()
+    pub fn protect_paths(&self, home: Option<&Path>) -> Vec<PathBuf> {
+        self.protect.iter().map(|p| expand_tilde(p, home)).collect()
     }
 }
 
@@ -845,11 +846,18 @@ mod tests {
         .unwrap()
         .judge;
         assert_eq!(
-            protected.protect_paths(),
+            protected.protect_paths(None),
             [
                 PathBuf::from("/m/models"),
                 PathBuf::from("/etc/llama-swap.yaml")
             ]
+        );
+        let tilde = PentConfig::parse("[judge]\nprotect = [\"~/models\"]\n")
+            .unwrap()
+            .judge;
+        assert_eq!(
+            tilde.protect_paths(Some(Path::new("/home/u"))),
+            [PathBuf::from("/home/u/models")]
         );
         assert_eq!(
             protected.ports.iter().map(|p| p.get()).collect::<Vec<_>>(),
