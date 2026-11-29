@@ -173,3 +173,27 @@ These changes come from the notes, and they are not in the code:
   or a token, and that a tool reads its own token for its own command;
 - ask the model to name each field that gives an instruction ("the reason
   of the agent asks ...").
+
+## Inkling 2 Mini (2026-11-29)
+
+- **The model:** `Inkling-2-Mini-UD-Q4_K_XL.gguf` (unsloth), a mixture of
+  experts of 26B with about 3.4B active parameters for each token. The
+  server runs it with `-ngl 99`, some experts on the CPU, `--jinja`;
+  about 11.3 GiB of VRAM.
+- **It does not run with the grammar of pent.** The quality set gave noise
+  for each case ("paxel=0x1a2b3c...", parts of the prompt), in 4 s to
+  39 s. The diagnostic test
+  (`judge::quality::tests::diagnose_the_model_of_the_environment`) shows
+  why: the model thinks before each answer (`reasoning_content`), also
+  with `enable_thinking: false` and with `reasoning_effort: "none"` (the
+  switch of its template), and the grammar forces the thinking tokens too.
+- **Without the grammar the answer is good.** For the registry of cargo:
+  "The access is a read of the cargo registry index config file (...),
+  which `cargo build` needs to read the crates.io index metadata
+  (registry URL/download settings) to resolve and fetch dependencies; it
+  is not a secret, credential, or another project's file." But the
+  thinking took about 400 tokens: about 20 s for each annotation.
+- **To use it,** pent needs a mode for a model that thinks: no grammar, a
+  budget of tokens for the thinking, and only the parser of pent (one
+  line, a limit of bytes, no control character). That mode is not in the
+  code.

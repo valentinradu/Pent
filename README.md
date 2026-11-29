@@ -69,7 +69,7 @@ refused, and `pent skip ID REASON` sends a question to you with a reason.
 # advises on each question; you decide. `pent check` tells if the server answers.
 [judge]
 server = "http://127.0.0.1:8012"
-model  = "qwen2.5-3b"
+model  = "qwen3.6-35b-a3b"
 api_key_file = "~/.config/llama-swap/api-key"   # only when the server has a key
 protect = ["~/.storage/models"]   # the model files and the server configuration
 ports   = [5800]                  # the other ports of the server (llama-swap)
