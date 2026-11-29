@@ -591,16 +591,14 @@ mod tests {
         let (a, _) = q.ask(S1, &key("cargo"), read("/home/u/a")).unwrap();
         let advice = |why: &str| Advice {
             id: a.id,
-            choice: pent_profile::Choice::Skip,
-            width: MenuIndex(0),
-            reason: AgentReason::try_from(why.to_string()).unwrap(),
+            note: AgentReason::try_from(why.to_string()).unwrap(),
         };
         let first = q.begin_consult(a.id).unwrap();
         let second = q.begin_consult(a.id).unwrap();
         assert!(!q.is_consult(a.id, first) && q.is_consult(a.id, second));
         assert!(q.set_advice(&advice("new"), second));
         assert!(!q.set_advice(&advice("old"), first));
-        let kept: Vec<&str> = q.advices().map(|a| a.reason.as_str()).collect();
+        let kept: Vec<&str> = q.advices().map(|a| a.note.as_str()).collect();
         assert_eq!(kept, ["new"]);
         // The old consult ends first: its advice shows, and the newer one
         // replaces it. When the newer one fails, the old advice stays.
@@ -617,7 +615,7 @@ mod tests {
         let kept: Vec<&str> = q
             .advices()
             .filter(|x| x.id == b.id)
-            .map(|x| x.reason.as_str())
+            .map(|x| x.note.as_str())
             .collect();
         assert_eq!(kept, ["new"]);
         assert!(q

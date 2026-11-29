@@ -1,6 +1,6 @@
 # Plan: the new pent
 
-**Cursor: step 7.7 (the annotation).** Steps with `[x]` are done. Work on the branch `next`,
+**Cursor: step 7.8 (the quality of the annotations).** Steps with `[x]` are done. Work on the branch `next`,
 one commit for each step, and move this cursor when a step is done.
 
 **The way of work.** One commit for each step. Then the user runs
@@ -775,7 +775,7 @@ a choice between keeping and dropping the judge) went with the decision.
     parent of it, also by another name; `~` is the home of the classes;
     pentd reads its classes again at the start of each run; the doc
     comment of `Classes::of_user`.
-- [ ] **7.7 The annotation.** The judge describes each question in one or
+- [x] **7.7 The annotation.** The judge describes each question in one or
   two short lines: what the access is (for example "the package cache of
   cargo") and why the program can need it. It gives no choice and no
   width. The output is forced by a grammar (plain characters, a limit of
@@ -787,6 +787,14 @@ a choice between keeping and dropping the judge) went with the decision.
   - Files: `judge/advice.rs` (the prompt, the grammar, the parser), the
     message `Advice` (an annotation, not a choice), `pent monitor`,
     `pent questions`, `docs/security/judge.md`.
+  - Done (2026-11-29): `Advice` holds one `note`; `Choice` and the menu
+    of the case went; the trait method is `annotate`; the grammar is one
+    sentence of at most 240 bytes that starts with a letter and ends with
+    a period; `ANSWER_TIMEOUT` is 120 s (the first load took 62 s). The
+    end-to-end test passed against `qwen3.6-35b-a3b` once the model was
+    loaded; a first try failed, because the test waits 120 s for the
+    advice and the load of the model took longer. Step 7.8 measures the
+    sense of the annotations.
 - [ ] **7.8 The quality of the annotations** (request of the user,
   2026-11-29). A set of cases with a reference description written by
   hand: builds (cargo, npm, pip, make), tools that read their settings,

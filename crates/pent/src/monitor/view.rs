@@ -95,8 +95,8 @@ fn draw_questions(frame: &mut Frame<'_>, area: Rect, model: &Model) {
             if model.reason(question.id).is_some() {
                 spans.push(Span::raw("  (the agent asks you)"));
             }
-            if let Some(advice) = model.advice(question.id) {
-                spans.push(Span::raw(format!("  (judge: {})", advice.choice.name())));
+            if model.advice(question.id).is_some() {
+                spans.push(Span::raw("  (a note of the model)"));
             }
             let line = Line::from(spans);
             lines.push(if Some(question.id) == selected {
@@ -164,10 +164,8 @@ fn detail_lines(model: &Model) -> Vec<Line<'static>> {
     }
     if let Some(advice) = model.advice(question.id) {
         lines.push(Line::raw(format!(
-            "the judge advises {} --width {}: {} (untrusted)",
-            advice.choice.name(),
-            advice.width.0,
-            safe(advice.reason.as_str())
+            "the model notes (untrusted): {}",
+            safe(advice.note.as_str())
         )));
     }
     if let Some(reason) = model.reason(question.id) {
@@ -402,20 +400,20 @@ mod tests {
     }
 
     #[test]
-    fn the_advice_of_the_judge_shows_with_its_choice_and_its_width() {
+    fn the_note_of_the_model_shows_as_untrusted_text() {
         let mut model = Model::default();
         model.apply(Message::Question(read(4, "claude", "/h/r/a", "/h/r")));
         model.apply(Message::Advice(pent_profile::Advice {
             id: pent_profile::QuestionId(4),
-            choice: pent_profile::Choice::Deny,
-            width: pent_profile::MenuIndex(0),
-            reason: pent_profile::AgentReason::try_from("not for a build \u{1b}[2J".to_string())
-                .unwrap(),
+            note: pent_profile::AgentReason::try_from(
+                "A file of another project \u{1b}[2J".to_string(),
+            )
+            .unwrap(),
         }));
         let text = screen(&model, 100, 24);
-        assert!(text.contains("(judge: deny)"), "{text}");
+        assert!(text.contains("(a note of the model)"), "{text}");
         assert!(
-            text.contains("the judge advises deny --width 0: not for a build"),
+            text.contains("the model notes (untrusted): A file of another project"),
             "{text}"
         );
         assert!(!text.contains('\u{1b}'), "{text}");

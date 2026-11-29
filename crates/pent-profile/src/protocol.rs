@@ -45,8 +45,8 @@
 //!   `agent.sock` and `pent run`.
 //! - [`Skip`]: the agent of a session sends one question of that session
 //!   up to the human, with a reason. pentd sends it to each watcher too.
-//! - [`Advice`]: the judge chose for an open question; pentd sends it to
-//!   each watcher.
+//! - [`Advice`]: the annotation of the judge for an open question; pentd
+//!   sends it to each watcher.
 //!
 //! The agent in the sandbox has its own protocol on `agent.sock` (see
 //! [`crate::agent`]); `pent run` relays two of its requests with the
@@ -635,45 +635,18 @@ pub struct Skip {
     pub reason: AgentReason,
 }
 
-/// What the judge chose for a question.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Choice {
-    /// Allow the access.
-    Allow,
-    /// Deny the access.
-    Deny,
-    /// The judge cannot decide: the human answers.
-    Skip,
-}
-
-impl Choice {
-    /// The name of the choice, as the judge writes it.
-    #[must_use]
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Allow => "allow",
-            Self::Deny => "deny",
-            Self::Skip => "skip",
-        }
-    }
-}
-
-/// The advice of the judge for an open question, from pentd to each
-/// watcher. In the mode `recommend` the human decides; in the mode `auto`
-/// pentd sends it with the verdict of the judge.
+/// The annotation of the judge for an open question, from pentd to each
+/// watcher: what the access is, and why the program can need it. It
+/// decides nothing: the human answers.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Advice {
     /// The question.
     pub id: QuestionId,
-    /// What the judge chose.
-    pub choice: Choice,
-    /// The target that the judge chose, as a place in the menu.
-    pub width: MenuIndex,
-    /// The reason of the judge, in one line. The model read text that the
-    /// program chose, so the reason is untrusted.
-    pub reason: AgentReason,
+    /// The annotation, in one line. The model read text that the program
+    /// chose, so the annotation is untrusted: a screen shows it through
+    /// [`safe`], marked as the text of a model.
+    pub note: AgentReason,
 }
 
 /// Why pentd refused a message.

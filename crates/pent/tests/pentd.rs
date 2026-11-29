@@ -3068,8 +3068,8 @@ mod judge {
     use super::*;
     use std::net::TcpListener;
 
-    /// The answer of the fake server for an advice.
-    const FAKE_ADVICE: &str = "allow 0 the command names the file";
+    /// The annotation of the fake server.
+    const FAKE_ADVICE: &str = "A file of the home directory; the command names it.";
 
     /// The `[judge]` section of a test, with the server of the environment
     /// or a fake one, and `true` for a fake server.
@@ -3212,11 +3212,9 @@ mod judge {
             Err(e) => return Err(format!("{e}; the run gave {out:?}").into()),
         };
         if fake {
-            assert_eq!(advice.choice, pent_profile::Choice::Allow);
-            assert_eq!(advice.width, pent_profile::MenuIndex(0));
-            assert_eq!(advice.reason.as_str(), "the command names the file");
+            assert_eq!(advice.note.as_str(), FAKE_ADVICE);
         }
-        assert!(!advice.reason.as_str().is_empty());
+        assert!(!advice.note.as_str().is_empty());
         assert_eq!(stdout(&out), "NOTES\n", "{out:?}");
         Ok(())
     }
