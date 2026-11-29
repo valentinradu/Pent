@@ -237,17 +237,18 @@ checksum = "04744f49eae99ab78e0d5c0b603ab218f515ea8cfe5a456d7629ad883a3b6e7d"
 
 [[package]]
 name = "pent-profile"
-version = "0.0.5"
+version = "0.2.1"
 dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
  "toml",
+ "toml_edit",
 ]
 
 [[package]]
 name = "pent-proxy"
-version = "0.0.5"
+version = "0.2.1"
 dependencies = [
  "pent-profile",
  "pent-settings",
@@ -267,7 +268,7 @@ dependencies = [
 
 [[package]]
 name = "pent-settings"
-version = "0.0.5"
+version = "0.2.1"
 dependencies = [
  "dirs",
  "libc",

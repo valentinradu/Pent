@@ -10,6 +10,7 @@
 //! and a normal access gets the shortest menu of the forms of the home
 //! directory, so no form offers a subtree that another form refuses.
 
+use std::num::NonZeroU16;
 use std::path::{Path, PathBuf};
 
 use pent_profile::{
@@ -43,6 +44,35 @@ impl Classes {
             homes.push(real_home);
         }
         Self { views, homes }
+    }
+
+    /// The classes of the user for pentd and `pent run`: the directories
+    /// of pent ([`super::server::pent_dirs`]), and from the settings of the
+    /// judge its port and the file of its API key, when it is a file. The
+    /// sandbox thus never reaches the server of the judge or reads its key.
+    pub(crate) fn of_user(home: &Path, judge: &pent_settings::JudgeSettings) -> Self {
+        let mut dirs = super::server::pent_dirs();
+        dirs.extend(
+            judge
+                .api_key_path()
+                .filter(|p| std::fs::metadata(p).is_ok_and(|m| m.is_file())),
+        );
+        let ports: Vec<NonZeroU16> = judge
+            .server
+            .iter()
+            .filter_map(|s| NonZeroU16::new(s.addr().port()))
+            .collect();
+        Self::new(home, &dirs).with_pent_ports(&ports)
+    }
+
+    /// The same classes, with `ports` on localhost in the pent class.
+    pub(crate) fn with_pent_ports(mut self, ports: &[NonZeroU16]) -> Self {
+        self.views = self
+            .views
+            .into_iter()
+            .map(|view| view.with_pent_ports(ports))
+            .collect();
+        self
     }
 
     /// Return true if `path` is the home directory, in one of its forms.
@@ -203,6 +233,37 @@ mod tests {
             kind: FileKind::Read,
             path: RulePath::new(p).unwrap(),
         }
+    }
+
+    /// The settings of the judge put its port and its key file in the pent
+    /// class; a key path that is not a file adds nothing.
+    #[test]
+    fn the_port_and_the_key_of_the_judge_are_in_the_pent_class() {
+        let tmp = tempfile::tempdir().unwrap();
+        let key = tmp.path().join("api-key");
+        std::fs::write(&key, "k\n").unwrap();
+        let judge = pent_settings::PentConfig::parse(&format!(
+            "[judge]\nserver = \"http://127.0.0.1:8012\"\napi_key_file = {:?}\n",
+            key.display().to_string()
+        ))
+        .unwrap()
+        .judge;
+        let classes = Classes::of_user(Path::new("/home/u"), &judge);
+        let port = |n| Request::Localhost(NonZeroU16::new(n).unwrap());
+        assert_eq!(classes.decide(&port(8012)), (Class::Pent, Vec::new()));
+        assert_eq!(classes.decide(&port(8013)).0, Class::Normal);
+        assert_eq!(classes.decide(&read(&key)).0, Class::Pent);
+        assert_eq!(classes.decide(&read(&tmp.path().join("other"))).0, Class::Normal);
+        let none = Classes::of_user(Path::new("/home/u"), &Default::default());
+        assert_eq!(none.decide(&port(8012)).0, Class::Normal);
+        let dir = pent_settings::PentConfig::parse(&format!(
+            "[judge]\napi_key_file = {:?}\n",
+            tmp.path().display().to_string()
+        ))
+        .unwrap()
+        .judge;
+        let dir = Classes::of_user(Path::new("/home/u"), &dir);
+        assert_eq!(dir.decide(&read(&key)).0, Class::Normal);
     }
 
     /// A real home below a temporary directory, and a link to it.

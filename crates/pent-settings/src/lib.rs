@@ -392,13 +392,25 @@ pub struct ProxySettings {
 }
 
 /// TOML `[judge]` section: the model that pentd asks before the human
-/// (`docs/design/pent.md`, section 8). The backend, a llama.cpp server,
-/// comes in step 7.1b of `PLAN.md`; until then there is no judge.
+/// (`docs/design/pent.md`, section 8). The model runs behind a local
+/// llama.cpp server; without `server` there is no judge.
 ///
 /// Only the global `pent.toml` can set it: pentd reads only that file.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct JudgeSettings {
+    /// The llama.cpp server, on loopback.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<JudgeServer>,
+    /// The name of the model on the server. `llama-swap` routes by it; a
+    /// plain `llama-server` does not need it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<JudgeModel>,
+    /// The file that holds the API key of the server, when the server has
+    /// one (`llama-server --api-key-file`). A `~` at the start is the home
+    /// directory.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api_key_file: Option<PathBuf>,
     /// What the judge may do. The default is `recommend`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode: Option<JudgeMode>,
@@ -409,6 +421,128 @@ impl JudgeSettings {
     #[must_use]
     pub fn mode(&self) -> JudgeMode {
         self.mode.unwrap_or_default()
+    }
+
+    /// The file of the API key, with `~` expanded.
+    #[must_use]
+    pub fn api_key_path(&self) -> Option<PathBuf> {
+        self.api_key_file.as_deref().map(expand_home)
+    }
+}
+
+/// The server of the judge is not a URL that pent takes.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[error(
+    "the judge server `{0}` is not `http://HOST:PORT` with the host 127.0.0.1, [::1] or localhost"
+)]
+pub struct BadJudgeServer(String);
+
+/// The address of a llama.cpp server on loopback, from a URL
+/// `http://HOST:PORT` (the port 80 when the URL has none). The host is
+/// `127.0.0.1`, `[::1]` or `localhost` (that is, `127.0.0.1`, with no
+/// lookup): the cases hold paths and command lines, and they stay on the
+/// machine. pent talks plain HTTP: there is no TLS on loopback.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct JudgeServer {
+    url: String,
+    addr: std::net::SocketAddr,
+}
+
+impl JudgeServer {
+    /// The address of the server.
+    #[must_use]
+    pub const fn addr(&self) -> std::net::SocketAddr {
+        self.addr
+    }
+
+    /// The URL as the settings file gives it.
+    #[must_use]
+    pub fn url(&self) -> &str {
+        &self.url
+    }
+}
+
+impl std::fmt::Display for JudgeServer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.url)
+    }
+}
+
+impl TryFrom<String> for JudgeServer {
+    type Error = BadJudgeServer;
+
+    fn try_from(url: String) -> Result<Self, Self::Error> {
+        let bad = || BadJudgeServer(url.clone());
+        let rest = url.strip_prefix("http://").ok_or_else(bad)?;
+        let rest = rest.strip_suffix('/').unwrap_or(rest);
+        let (host, port) = match rest.rsplit_once(':') {
+            Some((host, port)) if !host.is_empty() && !port.contains(']') => {
+                (host, port.parse::<u16>().map_err(|_| bad())?)
+            }
+            _ => (rest, 80),
+        };
+        let ip = match host {
+            "127.0.0.1" | "localhost" => std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+            "[::1]" => std::net::IpAddr::V6(std::net::Ipv6Addr::LOCALHOST),
+            _ => return Err(bad()),
+        };
+        if port == 0 {
+            return Err(bad());
+        }
+        Ok(Self {
+            addr: std::net::SocketAddr::new(ip, port),
+            url,
+        })
+    }
+}
+
+impl From<JudgeServer> for String {
+    fn from(server: JudgeServer) -> Self {
+        server.url
+    }
+}
+
+/// The name of the judge model is empty, too long, or has a character
+/// that is not printable.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[error("the judge model must be a name of 1 to 256 printable characters")]
+pub struct BadJudgeModel;
+
+/// The name of a model on the server of the judge: 1 to 256 bytes with no
+/// control character.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct JudgeModel(String);
+
+impl JudgeModel {
+    /// The name.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Display for JudgeModel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl TryFrom<String> for JudgeModel {
+    type Error = BadJudgeModel;
+
+    fn try_from(name: String) -> Result<Self, Self::Error> {
+        if name.is_empty() || name.len() > 256 || name.chars().any(char::is_control) {
+            return Err(BadJudgeModel);
+        }
+        Ok(Self(name))
+    }
+}
+
+impl From<JudgeModel> for String {
+    fn from(model: JudgeModel) -> Self {
+        model.0
     }
 }
 
@@ -422,6 +556,17 @@ pub enum JudgeMode {
     /// The judge answers `allow` or `deny` itself, except for a sensitive
     /// access, where it only recommends.
     Auto,
+}
+
+impl JudgeMode {
+    /// The name of the mode in `pent.toml`.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Recommend => "recommend",
+            Self::Auto => "auto",
+        }
+    }
 }
 
 /// TOML `[notify]` section: the hook that pentd runs when new questions
@@ -657,10 +802,54 @@ mod tests {
         assert_eq!(config.judge.mode(), JudgeMode::Auto);
         for bad in [
             "[judge]\nmode = \"allow\"\n",
-            "[judge]\nmodel = \"/m/judge.gguf\"\n",
+            "[judge]\nmodel = \"\"\n",
+            "[judge]\npath = \"/m/judge.gguf\"\n",
         ] {
             assert!(PentConfig::parse(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn the_judge_server_is_on_loopback_only() {
+        let config = PentConfig::parse(
+            "[judge]\nserver = \"http://127.0.0.1:8012\"\nmodel = \"qwen\"\n\
+             api_key_file = \"/k/api-key\"\n",
+        )
+        .unwrap();
+        let server = config.judge.server.unwrap();
+        assert_eq!(server.addr(), "127.0.0.1:8012".parse().unwrap());
+        assert_eq!(server.url(), "http://127.0.0.1:8012");
+        assert_eq!(config.judge.model.unwrap().as_str(), "qwen");
+        assert_eq!(
+            config.judge.api_key_file.as_deref(),
+            Some(Path::new("/k/api-key"))
+        );
+        for (url, addr) in [
+            ("http://localhost:8012/", "127.0.0.1:8012"),
+            ("http://[::1]:9000", "[::1]:9000"),
+            ("http://[::1]", "[::1]:80"),
+            ("http://127.0.0.1", "127.0.0.1:80"),
+        ] {
+            let server = JudgeServer::try_from(url.to_string()).unwrap();
+            assert_eq!(server.addr(), addr.parse().unwrap(), "{url}");
+        }
+        for url in [
+            "https://127.0.0.1:8012",
+            "http://10.0.0.2:8012",
+            "http://example.com:8012",
+            "http://127.0.0.1.example.com:80",
+            "http://127.0.0.2:8012",
+            "http://127.0.0.1:8012/v1",
+            "http://127.0.0.1:8012@example.com",
+            "http://127.0.0.1:0",
+            "http://127.0.0.1:99999",
+            "http://:8012",
+            "127.0.0.1:8012",
+        ] {
+            assert!(JudgeServer::try_from(url.to_string()).is_err(), "{url}");
+        }
+        assert!(JudgeModel::try_from("a\nb".to_string()).is_err());
+        assert!(JudgeModel::try_from("m".repeat(257)).is_err());
     }
 
     #[test]

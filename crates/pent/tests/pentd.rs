@@ -3057,3 +3057,275 @@ fn the_agent_can_deny_and_skip_but_never_allow() -> TestResult {
     assert!(left.is_empty(), "{left:?}");
     Ok(())
 }
+
+/// The judge through a llama.cpp server (step 7.1b). With
+/// `PENT_TEST_JUDGE_SERVER` (and `PENT_TEST_JUDGE_MODEL`, and
+/// `PENT_TEST_JUDGE_KEY_FILE` when the server has a key) the tests ask that
+/// server. Else they ask a fake server in the test, which gives fixed
+/// answers: the tests then check the path from pentd to the server and
+/// back, not the sense of a model.
+mod judge {
+    use super::*;
+    use std::net::TcpListener;
+
+    /// The answer of the fake server for an advice.
+    const FAKE_ADVICE: &str = "allow 0 the command names the file";
+
+    /// The answer of the fake server for a prediction.
+    const FAKE_PREDICTION: &str = "read /usr/share/doc/** the command reads the docs\n";
+
+    /// The `[judge]` section of a test, with the server of the environment
+    /// or a fake one, and `true` for a fake server.
+    fn judge_section(mode: &str) -> Result<(String, bool), common::e2e::BoxError> {
+        if let Ok(server) = std::env::var("PENT_TEST_JUDGE_SERVER") {
+            let mut section = format!("[judge]\nserver = {server:?}\nmode = \"{mode}\"\n");
+            if let Ok(model) = std::env::var("PENT_TEST_JUDGE_MODEL") {
+                section.push_str(&format!("model = {model:?}\n"));
+            }
+            if let Ok(key) = std::env::var("PENT_TEST_JUDGE_KEY_FILE") {
+                section.push_str(&format!("api_key_file = {key:?}\n"));
+            }
+            return Ok((section, false));
+        }
+        let url = fake_server()?;
+        Ok((
+            format!("[judge]\nserver = {url:?}\nmodel = \"fake\"\nmode = \"{mode}\"\n"),
+            true,
+        ))
+    }
+
+    /// Start a fake llama.cpp server on loopback, and return its URL. It
+    /// answers each request of `/v1/chat/completions` with
+    /// [`FAKE_PREDICTION`] when the grammar is the one of a prediction, and
+    /// with [`FAKE_ADVICE`] else. The thread lives until the end of the
+    /// test process.
+    fn fake_server() -> Result<String, common::e2e::BoxError> {
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        let url = format!("http://{}", listener.local_addr()?);
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { continue };
+                let request = read_request(&mut stream);
+                let body = request
+                    .split_once("\r\n\r\n")
+                    .and_then(|(_, b)| serde_json::from_str::<serde_json::Value>(b).ok());
+                let grammar = body
+                    .as_ref()
+                    .and_then(|b| b.get("grammar")?.as_str().map(str::to_string))
+                    .unwrap_or_default();
+                let content = if grammar.starts_with("root ::= item") {
+                    FAKE_PREDICTION
+                } else {
+                    FAKE_ADVICE
+                };
+                let reply = serde_json::json!({
+                    "choices": [{ "message": { "role": "assistant", "content": content } }]
+                })
+                .to_string();
+                // A client that left early is not an error of the fake.
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{reply}",
+                    reply.len()
+                );
+            }
+        });
+        Ok(url)
+    }
+
+    /// One request: the headers, and a body of `Content-Length` bytes.
+    fn read_request(stream: &mut std::net::TcpStream) -> String {
+        let mut raw = Vec::new();
+        let mut chunk = [0_u8; 4096];
+        loop {
+            let text = String::from_utf8_lossy(&raw).into_owned();
+            if let Some((head, body)) = text.split_once("\r\n\r\n") {
+                let length = head
+                    .lines()
+                    .find_map(|l| {
+                        l.to_ascii_lowercase()
+                            .strip_prefix("content-length: ")
+                            .and_then(|n| n.trim().parse::<usize>().ok())
+                    })
+                    .unwrap_or(0);
+                if body.len() >= length {
+                    return text;
+                }
+            }
+            match stream.read(&mut chunk) {
+                Ok(0) | Err(_) => return String::from_utf8_lossy(&raw).into_owned(),
+                Ok(n) => raw.extend_from_slice(chunk.get(..n).unwrap_or_default()),
+            }
+        }
+    }
+
+    /// With `[judge] server` in the global `pent.toml`, pentd asks the
+    /// server about a question of a real run, and `pent questions --json`
+    /// shows its advice next to the open question. The mode `recommend`
+    /// decides nothing: the human answers. The run has no grants before
+    /// the start (`--no-proposals`), so it does not wait for a proposal.
+    #[test]
+    fn the_judge_advises_on_a_question_of_a_real_run() -> TestResult {
+        let test = "the_judge_advises_on_a_question_of_a_real_run";
+        if !have_tools(test, &["sh", "cat"]) || !sandbox_ready(test) {
+            return Ok(());
+        }
+        let rt = Runtime::new()?;
+        let env = TestEnv::new()?;
+        let config = env.config_dir().join("pent");
+        std::fs::create_dir_all(&config)?;
+        let (section, fake) = judge_section("recommend")?;
+        std::fs::write(config.join("pent.toml"), section)?;
+        let mut daemon = rt.pent(&["daemon"]);
+        daemon
+            .env("HOME", &env.home)
+            .env("XDG_CONFIG_HOME", env.config_dir());
+        if let Some(log) = std::env::var_os("PENT_TEST_PENTD_LOG") {
+            daemon
+                .env("RUST_LOG", "debug")
+                .stderr(std::fs::File::create(log)?);
+        }
+        let _pentd = Reap(daemon.spawn()?);
+        assert!(rt.wait_for_socket());
+        let notes = env.write_home("notes.txt", "NOTES\n")?;
+        let notes = notes.to_str().ok_or("the path is not UTF-8")?.to_string();
+        let run = env
+            .command(&[
+                "run",
+                "-w",
+                "--key",
+                "judged",
+                "--no-proposals",
+                "--",
+                "cat",
+                &notes,
+            ])
+            .env("XDG_RUNTIME_DIR", rt.xdg())
+            .env("PENT_FILE_DEADLINE_MS", "120000")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        let advised = (|| -> Result<pent_profile::Advice, common::e2e::BoxError> {
+            let code = question_for(&rt, &format!("read {notes}"))?;
+            let deadline = Instant::now() + Duration::from_secs(120);
+            loop {
+                let out = rt
+                    .pent(&["questions", "--json"])
+                    .stdout(Stdio::piped())
+                    .output()?;
+                let advice = stdout(&out)
+                    .lines()
+                    .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+                    .filter_map(|v| {
+                        serde_json::from_value::<pent_profile::Advice>(v.get("advice")?.clone())
+                            .ok()
+                    })
+                    .find(|a| a.id.to_string() == code);
+                if let Some(advice) = advice {
+                    // The mode `recommend` decides nothing: the question waits.
+                    let answer = rt.pent(&["allow", &code]).output()?;
+                    assert!(answer.status.success(), "{answer:?}");
+                    return Ok(advice);
+                }
+                if Instant::now() > deadline {
+                    return Err("no advice of the judge in 120 s".into());
+                }
+                std::thread::sleep(Duration::from_millis(200));
+            }
+        })();
+        let out = run.wait_with_output()?;
+        let advice = match advised {
+            Ok(advice) => advice,
+            Err(e) => return Err(format!("{e}; the run gave {out:?}").into()),
+        };
+        if fake {
+            assert_eq!(advice.choice, pent_profile::Choice::Allow);
+            assert_eq!(advice.width, pent_profile::MenuIndex(0));
+            assert_eq!(advice.reason.as_str(), "the command names the file");
+        }
+        assert!(!advice.reason.as_str().is_empty());
+        assert_eq!(stdout(&out), "NOTES\n", "{out:?}");
+        Ok(())
+    }
+
+    /// The grants before the start (step 7.3), through the server: a run of
+    /// a key with no rules asks the judge first. In the mode `auto` it
+    /// starts after the prediction. In the mode `recommend` it waits for
+    /// the human: the test rejects the proposal, and the run starts. With
+    /// a real model the proposal can be empty, and the run starts at once.
+    #[test]
+    fn a_run_asks_the_judge_before_it_starts() -> TestResult {
+        let test = "a_run_asks_the_judge_before_it_starts";
+        if !have_tools(test, &["sh"]) || !sandbox_ready(test) {
+            return Ok(());
+        }
+        for mode in ["auto", "recommend"] {
+            let rt = Runtime::new()?;
+            let env = TestEnv::new()?;
+            let config = env.config_dir().join("pent");
+            std::fs::create_dir_all(&config)?;
+            let (section, fake) = judge_section(mode)?;
+            std::fs::write(config.join("pent.toml"), section)?;
+            std::fs::write(env.ws.join("Cargo.toml"), "[package]\nname = \"x\"\n")?;
+            let _pentd = Reap(
+                rt.pent(&["daemon"])
+                    .env("HOME", &env.home)
+                    .env("XDG_CONFIG_HOME", env.config_dir())
+                    .spawn()?,
+            );
+            assert!(rt.wait_for_socket());
+            let mut run = env
+                .command(&["run", "-w", "--key", "fresh", "--", "sh", "-c", "echo ran"])
+                .env("XDG_RUNTIME_DIR", rt.xdg())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()?;
+            let rejected = (|| -> Result<bool, common::e2e::BoxError> {
+                if mode != "recommend" {
+                    return Ok(false);
+                }
+                let deadline = Instant::now() + Duration::from_secs(120);
+                while Instant::now() < deadline && run.try_wait()?.is_none() {
+                    let out = rt
+                        .pent(&["questions", "--json"])
+                        .stdout(Stdio::piped())
+                        .output()?;
+                    let proposal = stdout(&out)
+                        .lines()
+                        .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+                        .find_map(|v| {
+                            serde_json::from_value::<pent_profile::Proposal>(
+                                v.get("proposal")?.clone(),
+                            )
+                            .ok()
+                        });
+                    if let Some(proposal) = proposal {
+                        if fake {
+                            let targets: Vec<String> = proposal
+                                .targets
+                                .iter()
+                                .map(|g| g.target.to_string())
+                                .collect();
+                            assert_eq!(targets, ["read /usr/share/doc/**"]);
+                        }
+                        let answer = rt.pent(&["reject", &proposal.id.to_string()]).output()?;
+                        assert!(answer.status.success(), "{answer:?}");
+                        return Ok(true);
+                    }
+                    std::thread::sleep(Duration::from_millis(300));
+                }
+                Ok(false)
+            })();
+            let out = run.wait_with_output()?;
+            match rejected {
+                Ok(rejected) => assert!(
+                    rejected || !fake || mode == "auto",
+                    "{mode}: the fake judge proposes, and no proposal came: {out:?}"
+                ),
+                Err(e) => return Err(format!("{mode}: {e}; the run gave {out:?}").into()),
+            }
+            assert_eq!(stdout(&out), "ran\n", "{mode}: {out:?}");
+        }
+        Ok(())
+    }
+}

@@ -128,6 +128,8 @@ pub struct Classifier {
     home: PathBuf,
     guard: Vec<GuardRule>,
     pent: Vec<PathBuf>,
+    /// The ports on localhost in the pent class: the port of the judge.
+    pent_ports: Vec<std::num::NonZeroU16>,
 }
 
 impl Classifier {
@@ -149,7 +151,17 @@ impl Classifier {
             home: home.to_path_buf(),
             guard: guard_rules_with(home, pent_dirs),
             pent,
+            pent_ports: Vec::new(),
         }
+    }
+
+    /// The same classes, with `ports` on localhost in the pent class: the
+    /// server of the judge (`docs/design/pent.md`, section 8.1). No answer
+    /// and no rule opens such a port to the sandbox.
+    #[must_use]
+    pub fn with_pent_ports(mut self, ports: &[std::num::NonZeroU16]) -> Self {
+        self.pent_ports.extend_from_slice(ports);
+        self
     }
 
     /// The class of `access`.
@@ -160,7 +172,9 @@ impl Classifier {
             Access::Domain(_) => Class::Normal,
             Access::UnixSocket(path) => self.unix_socket(path.as_path()),
             Access::Localhost(port) => {
-                if CONTROL_PORTS.iter().any(|(p, _)| *p == port.get()) {
+                if self.pent_ports.contains(port) {
+                    Class::Pent
+                } else if CONTROL_PORTS.iter().any(|(p, _)| *p == port.get()) {
                     Class::Sensitive(Sensitive::ControlPort)
                 } else {
                     Class::Normal
@@ -797,6 +811,17 @@ mod tests {
             path: &rules
         })
         .is_empty());
+    }
+
+    #[test]
+    fn the_port_of_the_judge_is_in_the_pent_class_and_gets_no_menu() {
+        let judge = port(8012);
+        let c = Classifier::new(Path::new("/home/u"), &[]);
+        assert_eq!(c.classify(&Access::Localhost(judge)), Class::Normal);
+        let c = c.with_pent_ports(&[judge]);
+        assert_eq!(c.classify(&Access::Localhost(judge)), Class::Pent);
+        assert!(c.widths(&Access::Localhost(judge)).is_empty());
+        assert_eq!(c.classify(&Access::Localhost(port(8013))), Class::Normal);
     }
 
     #[test]

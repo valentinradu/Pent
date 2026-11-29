@@ -27,6 +27,13 @@ test = false
 doc = false
 bench = false
 
+[[bin]]
+name = "http_reply"
+path = "fuzz_targets/http_reply.rs"
+test = false
+doc = false
+bench = false
+
 # The fuzz crate is its own workspace: the root workspace of pent must not
 # build it with `cargo build --workspace`.
 [workspace]

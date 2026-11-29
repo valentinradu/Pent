@@ -329,7 +329,7 @@ async fn accept_loop(
     let hub = Hub::new(rules, classifier());
     // The judge before the first connection: a run that asks at once must
     // find it. Only the header is read here; the model loads later.
-    crate::judge::configure(&hub).await;
+    crate::judge::configure(&hub);
     let _notifier = NotifyTask(tokio::spawn(super::notify::run(Arc::clone(&hub))));
     let mut changes = hub.subscribe();
     let own_uid = pent_settings::current_uid();
@@ -387,7 +387,11 @@ fn classifier() -> Option<super::classes::Classes> {
         tracing::warn!("pentd does not know the home directory; it refuses each question");
         return None;
     };
-    Some(super::classes::Classes::new(&home, &pent_dirs()))
+    let judge = crate::judge::settings().unwrap_or_else(|e| {
+        tracing::warn!("pentd cannot read the judge settings: {e}");
+        pent_settings::JudgeSettings::default()
+    });
+    Some(super::classes::Classes::of_user(&home, &judge))
 }
 
 /// The directories of pent that the XDG variables can move: the runtime

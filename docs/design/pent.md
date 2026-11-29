@@ -299,12 +299,19 @@ human.
 [judge]
 server = "http://127.0.0.1:8012"   # a llama.cpp server, on loopback only
 model  = "qwen2.5-3b"              # the name of the model on that server
+api_key_file = "~/.config/llama-swap/api-key"   # when the server has a key
 mode   = "recommend"               # or "auto"
 ```
 
 - **The interface** is the OpenAI-compatible `/v1/chat/completions` of
-  `llama-server`, with its `grammar` field (GBNF); `llama-swap` routes by
-  the field `model`. Step 7.1b checks this against a real server.
+  `llama-server`, with its `grammar` field (GBNF), greedy sampling and a
+  limit of tokens; `llama-swap` routes by the field `model`. pentd talks
+  plain HTTP/1.1 with one connection for each request, and each reply has
+  a limit of 1 MiB and of 60 s. `pent check` asks `/v1/models` and says
+  whether the server lists the model.
+- **The API key** comes from a file (`api_key_file`), as
+  `llama-server --api-key-file` reads it, so that `pent.toml` holds no
+  secret. The file is in the pent class too: the sandbox never reads it.
 - **Loopback only.** pent refuses a server that is not on `127.0.0.1`,
   `::1` or `localhost`: the cases hold paths and command lines.
 - **The sandbox never reaches the server.** The port of the judge is in the

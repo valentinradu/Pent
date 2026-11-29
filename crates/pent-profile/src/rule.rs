@@ -462,15 +462,24 @@ impl FromStr for Target {
     /// `domain *.example.com`, `unix-socket /run/x.sock`,
     /// `localhost 5432`. The checks are those of a rule file: an absolute
     /// normal path, a valid domain, no wildcard over a public suffix.
+    ///
+    /// The value is not trimmed: a name in a path can start or end with a
+    /// space. An exact path whose last name is `**` (from `/a/**/`) is
+    /// refused, because its text reads back as a subtree.
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         let invalid = || RuleError::InvalidTarget(s.to_string());
-        let (kind, value) = s.trim().split_once(' ').ok_or_else(invalid)?;
-        let value = value.trim();
+        let (kind, value) = s.split_once(' ').ok_or_else(invalid)?;
         let file = |kind: FileKind| -> Result<Self, RuleError> {
             let width = match value.strip_suffix("/**") {
                 Some("") => PathWidth::Subtree(RulePath::new("/")?),
                 Some(base) => PathWidth::Subtree(RulePath::new(base)?),
-                None => PathWidth::Exact(RulePath::new(value)?),
+                None => {
+                    let path = RulePath::new(value)?;
+                    if path.as_path().file_name() == Some(std::ffi::OsStr::new("**")) {
+                        return Err(invalid());
+                    }
+                    PathWidth::Exact(path)
+                }
             };
             Ok(Self::File { kind, width })
         };
@@ -774,6 +783,8 @@ mod tests {
             "domain *.crates.io",
             "unix-socket /run/user/1000/bus",
             "localhost 5432",
+            "write / / ",
+            "read /a/ b",
         ] {
             let target = text.parse::<Target>().map(|t| t.to_string());
             assert_eq!(target.as_deref(), Ok(text), "{text}");
@@ -787,6 +798,7 @@ mod tests {
             "localhost 0",
             "localhost x",
             "delete /home/u",
+            "read /a/**/",
             "",
         ] {
             assert!(bad.parse::<Target>().is_err(), "{bad}");

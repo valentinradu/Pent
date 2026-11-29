@@ -114,10 +114,10 @@ pub(crate) async fn run(args: RunArgs, cwd: PathBuf) -> Result<(), CliError> {
     let settings = ConfigLoader::load(&cwd, pent_settings::PentDirs::from_env().as_ref())?;
     // After the settings and the rules: a run that fails on them starts no
     // pentd.
-    let classes = dirs::home_dir().map(|home| {
-        crate::daemon::classes::Classes::new(&home, &crate::daemon::server::pent_dirs())
-    });
+    let classes = dirs::home_dir()
+        .map(|home| crate::daemon::classes::Classes::of_user(&home, &settings.judge));
     let grants = Grants::of(&rules, classes.as_ref(), Path::is_dir);
+    let flag_ports = open_flag_ports(&args.localhost, classes.as_ref());
     // The flag layer takes the workspace as the user wrote it, and the
     // canonical form too (see `FlagLists::rules`).
     let written_workspace = args
@@ -195,14 +195,14 @@ pub(crate) async fn run(args: RunArgs, cwd: PathBuf) -> Result<(), CliError> {
     let decision = resolve_network(args.network, &args.allow, &grants.domains);
     let domains = merge_domains(&grants.domains, &args.allow);
     let localhost_ports = if blocks_localhost(decision) {
-        if let Some(source) = closed_ports_source(&grants.ports, &args.localhost) {
+        if let Some(source) = closed_ports_source(&grants.ports, &flag_ports) {
             ui::warn(format!(
                 "{source} have no effect: --network blocked closes the ports on localhost too"
             ));
         }
         Vec::new()
     } else {
-        merge_ports(&grants.ports, &args.localhost)
+        merge_ports(&grants.ports, &flag_ports)
     };
     let trace_log_path = open_trace_log(args.trace, &key);
 
@@ -574,6 +574,29 @@ fn closed_ports_source(rules: &[NonZeroU16], flags: &[NonZeroU16]) -> Option<&'s
         (true, false) => Some("the --localhost flags"),
         (false, false) => Some("the localhost rules and the --localhost flags"),
     }
+}
+
+/// The ports of `--localhost` that the sandbox can open: a port in the pent
+/// class (the port of the judge) stays closed, with a warning.
+fn open_flag_ports(
+    flags: &[NonZeroU16],
+    classes: Option<&crate::daemon::classes::Classes>,
+) -> Vec<NonZeroU16> {
+    flags
+        .iter()
+        .copied()
+        .filter(|port| {
+            let pent = classes.is_some_and(|c| {
+                c.decide(&pent_profile::Request::Localhost(*port)).0 == pent_profile::Class::Pent
+            });
+            if pent {
+                ui::warn(format!(
+                    "--localhost {port} has no effect: it is the port of the judge"
+                ));
+            }
+            !pent
+        })
+        .collect()
 }
 
 /// The ports of the rules and of `--localhost`, without duplicates.
@@ -1265,6 +1288,13 @@ mod tests {
         assert_eq!(
             merge_ports(&[port(1), port(2)], &[port(2), port(3)]),
             vec![port(1), port(2), port(3)]
+        );
+        // `--localhost` does not open the port of the judge.
+        let classes = crate::daemon::classes::Classes::new(Path::new("/home/u"), &[])
+            .with_pent_ports(&[port(8012)]);
+        assert_eq!(
+            open_flag_ports(&[port(8012), port(3000)], Some(&classes)),
+            vec![port(3000)]
         );
         let flag = resolve_network(Some(NetworkModeArg::Blocked), &[], &[]);
         assert!(blocks_localhost(flag));

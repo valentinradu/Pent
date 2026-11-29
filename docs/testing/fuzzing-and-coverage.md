@@ -109,6 +109,8 @@ commit.
 |------|-------|--------|---------------|-------:|
 | 1.2 | `pent-profile` | `rule_file` | The text of a rule file. A file that `RuleSet::from_toml` accepts must give the same rules after `to_toml` and after `update_toml` with no change. With the first rule removed or with a rule added, the file must hold the same rules with the same count of each rule, in any order. | 2,014,385 |
 | 1.4, 2.2, 2.4, 2.5 | `pent-profile` | `protocol_line` | One line of the protocol of `pentd.sock`, with the messages, the reasons and the codes of step 2.5. A line that `Message::decode_line` accepts must encode to one line that decodes to the same message. | 10,132,170 |
+| 7.1b | `pent-proxy` | `http_reply` | The reply of the server of the judge. `parse_reply` must not panic, and its body is never longer than the reply. A reply that the target builds, with `Content-Length` or with chunks of any size and bytes after the body, must read back to its status and its body. | 1,413,932 |
+| 7.3, 7.1b | `pent-profile` | `target_text` | The text of a target, as the judge writes it before a run. A text that `Target::from_str` accepts must write back to a text that reads to the same target. | 6,108,438 |
 
 Each run took 151 seconds (`protocol_line` on 2026-11-23, the others on 2026-11-22) on a NixOS machine with Linux
 7.3.3, with no finding. An earlier run of `rule_file` found that an update
@@ -134,7 +136,14 @@ Step 7.2 adds the message `Advice` to `pentd.sock`, and step 7.3 the
 messages of the grants before the start and the cause `predicted`;
 `protocol_line` did not run with them. Step 7.3 also adds the parser of
 the text of a target (`Target::from_str`), which reads the lines of the
-model; no fuzz target reads it yet.
+model.
+
+`http_reply` and `target_text` ran for 151 seconds each on 2026-11-29, on
+a NixOS machine with Linux 7.3.3 and a load average of about 40. The first
+run of `target_text` found FUZZ-4 (`docs/security/fuzzing.md`): a target
+that did not read back from its text. After the fix, the crash input
+passes, and a second run of 151 seconds found nothing. `http_reply` found
+nothing.
 
 Step 7.1 added a reader of the header of a GGUF file; it went with the
 model in the process (2026-11-28), so no target needs it.
