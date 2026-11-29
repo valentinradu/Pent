@@ -302,7 +302,7 @@ human.
 ```toml
 [judge]
 server = "http://127.0.0.1:8012"   # a llama.cpp server, on loopback only
-model  = "qwen2.5-3b"              # the name of the model on that server
+model  = "qwen3.6-35b-a3b"         # the name of the model on that server
 api_key_file = "~/.config/llama-swap/api-key"   # when the server has a key
 ```
 

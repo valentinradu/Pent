@@ -559,6 +559,103 @@ mod tests {
         assert!(check(&agent, "x.").cell().starts_with("fail: "));
     }
 
+    /// A diagnostic of the model of the environment: the first case with
+    /// and without the grammar, and with and without the repeat penalty, as
+    /// raw text. It shows if a model needs other settings than the ones of
+    /// pentd. Run it with
+    /// `cargo test -p pent --bin pent -- --ignored --nocapture diagnose_the_model`.
+    #[test]
+    #[ignore = "a diagnostic against a real server; see the doc comment"]
+    fn diagnose_the_model_of_the_environment() {
+        use crate::judge::server::{ApiKey, ServerJudge};
+        let Ok(url) = std::env::var("PENT_TEST_JUDGE_SERVER") else {
+            eprintln!("skip: no server in PENT_TEST_JUDGE_SERVER");
+            return;
+        };
+        let server = pent_settings::JudgeServer::try_from(url);
+        assert!(server.is_ok(), "PENT_TEST_JUDGE_SERVER: {server:?}");
+        let Ok(server) = server else { return };
+        let model = std::env::var("PENT_TEST_JUDGE_MODEL")
+            .ok()
+            .map(pent_settings::JudgeModel::try_from)
+            .transpose();
+        assert!(model.is_ok(), "PENT_TEST_JUDGE_MODEL: {model:?}");
+        let Ok(model) = model else { return };
+        let key = std::env::var_os("PENT_TEST_JUDGE_KEY_FILE")
+            .map(|f| ApiKey::read(Path::new(&f)))
+            .transpose();
+        assert!(key.is_ok(), "PENT_TEST_JUDGE_KEY_FILE: {key:?}");
+        let Ok(key) = key else { return };
+        let judge = ServerJudge::new(server, model, key).with_timeout(Duration::from_secs(300));
+        let all = cases();
+        let first = &all[0];
+        let rule_key: pent_profile::RuleKey = "cargo".parse().unwrap();
+        let command: Vec<String> = first.command.iter().map(|c| (*c).to_string()).collect();
+        let user = crate::judge::advice::case_json(&crate::judge::advice::Case {
+            key: &rule_key,
+            command: &command,
+            program: first.program,
+            request: &first.request,
+            class: first.class,
+            rules: &[],
+            reason: None,
+        });
+        let grammar = crate::judge::advice::grammar();
+        for (with_grammar, penalty) in [(true, true), (true, false), (false, true), (false, false)]
+        {
+            let started = Instant::now();
+            let got = judge.complete_with(
+                crate::judge::advice::INSTRUCTIONS,
+                &user,
+                with_grammar.then_some(grammar.as_str()),
+                penalty,
+                200,
+            );
+            eprintln!(
+                "DIAG grammar={with_grammar} penalty={penalty} {:.1} s: {:?}",
+                started.elapsed().as_secs_f64(),
+                got.map(|t| pent_profile::safe(&t).into_owned())
+            );
+        }
+        // The chat template of the model (llama-swap routes `/upstream/`),
+        // only the lines that name a switch of the thinking.
+        if let Ok(m) = std::env::var("PENT_TEST_JUDGE_MODEL") {
+            let props = judge.call("GET", &format!("/upstream/{m}/props"), None);
+            let template = props
+                .ok()
+                .and_then(|p| p["chat_template"].as_str().map(str::to_string))
+                .unwrap_or_default();
+            for line in template.lines().filter(|l| {
+                let l = l.to_lowercase();
+                l.contains("think") || l.contains("reason") || l.contains("effort")
+            }) {
+                eprintln!("DIAG template: {}", pent_profile::safe(line.trim()));
+            }
+        }
+        // The whole message with no grammar: a model can put its text in
+        // another field (for example `reasoning_content`).
+        let mut body = serde_json::json!({
+            "messages": [
+                { "role": "system", "content": crate::judge::advice::INSTRUCTIONS },
+                { "role": "user", "content": user },
+            ],
+            "temperature": 0,
+            "max_tokens": 800,
+            "chat_template_kwargs": { "enable_thinking": false },
+        });
+        if let (Ok(m), Some(object)) =
+            (std::env::var("PENT_TEST_JUDGE_MODEL"), body.as_object_mut())
+        {
+            object.insert("model".to_string(), m.into());
+        }
+        let reply = judge.call("POST", "/v1/chat/completions", Some(&body.to_string()));
+        let message = reply.map(|r| r["choices"][0]["message"].to_string());
+        eprintln!(
+            "DIAG message: {:?}",
+            message.map(|m| pent_profile::safe(&m).into_owned())
+        );
+    }
+
     /// Escape a cell of a Markdown table.
     fn cell(text: &str) -> String {
         pent_profile::safe(text).replace('|', "\\|")

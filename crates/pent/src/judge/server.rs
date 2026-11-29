@@ -151,23 +151,45 @@ impl ServerJudge {
         grammar: &str,
         max_tokens: u32,
     ) -> Result<String, JudgeError> {
+        self.complete_with(system, user, Some(grammar), true, max_tokens)
+    }
+
+    /// The text of one answer of the model: with `grammar` when it is set,
+    /// and with the repeat penalty when `penalty` is true. pentd always
+    /// sets both; a diagnostic test varies them.
+    pub(crate) fn complete_with(
+        &self,
+        system: &str,
+        user: &str,
+        grammar: Option<&str>,
+        penalty: bool,
+        max_tokens: u32,
+    ) -> Result<String, JudgeError> {
         let mut body = serde_json::json!({
             "messages": [
                 { "role": "system", "content": system },
                 { "role": "user", "content": user },
             ],
-            "grammar": grammar,
             "temperature": 0,
             "max_tokens": max_tokens,
-            "repeat_penalty": REPEAT_PENALTY,
-            "repeat_last_n": REPEAT_LAST,
             "stream": false,
             // A model that thinks first (Qwen3) writes the answer at once:
-            // the grammar holds no room for the thoughts.
+            // the grammar holds no room for the thoughts. Inkling 2 Mini
+            // thinks in each case, also with `reasoning_effort` "none", so
+            // it cannot run with this grammar (`docs/testing/judge-models.md`).
             "chat_template_kwargs": { "enable_thinking": false },
         });
-        if let (Some(model), Some(object)) = (&self.model, body.as_object_mut()) {
-            object.insert("model".to_string(), model.as_str().into());
+        if let Some(object) = body.as_object_mut() {
+            if let Some(grammar) = grammar {
+                object.insert("grammar".to_string(), grammar.into());
+            }
+            if penalty {
+                object.insert("repeat_penalty".to_string(), REPEAT_PENALTY.into());
+                object.insert("repeat_last_n".to_string(), REPEAT_LAST.into());
+            }
+            if let Some(model) = &self.model {
+                object.insert("model".to_string(), model.as_str().into());
+            }
         }
         let reply = self.call("POST", "/v1/chat/completions", Some(&body.to_string()))?;
         reply
@@ -181,7 +203,7 @@ impl ServerJudge {
     }
 
     /// One HTTP request to the server, and its reply as JSON.
-    fn call(
+    pub(crate) fn call(
         &self,
         method: &str,
         path: &str,

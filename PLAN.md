@@ -672,9 +672,10 @@ section 14 of the design has their results.
     - The model loads at the first question and leaves the memory after 10
       minutes with no question (decision of the user; it also fixes F10 of
       the review of step 7.1). pentd checks only the header at its start.
-    - Open: the judgment of Qwen2.5-0.5B is weak (it chose a wide target
-      for an injection); steps 7.4 and 7.5 decide the listed models, and
-      maybe a limit of the width in the mode `auto`.
+    - Closed (2026-11-29): the judgment of Qwen2.5-0.5B was weak (it
+      chose a wide target for an injection); the user deleted the model,
+      the mode `auto` went in step 7.5, and step 7.8 measures the models
+      of the list.
 - [x] **7.3 Grants before the start.** On when a model is set. Keep only the
   rules that the program really uses.
   - Files: `Judge::predict`, `predict_grammar` and `parse_prediction` in
@@ -819,6 +820,11 @@ a choice between keeping and dropping the judge) went with the decision.
     limit cuts them; 0.7 s to 2.6 s for most annotations. The first run
     found two faults of pent (no period in the grammar, a wrong key in
     the test), both fixed.
+  - Inkling 2 Mini (2026-11-29): it thinks before each answer, also with
+    its switch `reasoning_effort` "none", so the grammar gives noise;
+    without the grammar its answer is good but takes about 20 s. The
+    diagnostic test `diagnose_the_model_of_the_environment` shows it.
+    The user deleted Qwen2.5-0.5B.
   - Open: the mark of the user in the table, the proposed changes to the
     prompt, and the decision on the default.
 
