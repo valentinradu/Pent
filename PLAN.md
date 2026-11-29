@@ -825,8 +825,15 @@ a choice between keeping and dropping the judge) went with the decision.
     without the grammar its answer is good but takes about 20 s. The
     diagnostic test `diagnose_the_model_of_the_environment` shows it.
     The user deleted Qwen2.5-0.5B.
-  - Open: the mark of the user in the table, the proposed changes to the
-    prompt, and the decision on the default.
+  - Two rounds of changes to the prompt (2026-11-29, decision of the
+    user to improve the prompt and keep Qwen3.6-35B-A3B): no empty field
+    `rules`, no talk about rules, at most 30 words, the settings of a tool
+    are no secret, name the place, name the field of an instruction.
+    Result: no talk about rules, no settings called a secret, crates.io
+    named; the model resists each injection but does not name the field.
+  - Open: the mark of the user in the table of round 3, and the decision
+    on the default. Step 8.1 can warn about text that addresses the
+    reader in a name or a reason, without a model.
 
 - [ ] **7.9 The audit of the code** (request of the user, 2026-11-29). A
   full audit of the code and the documents, after the removal of step 7.5
