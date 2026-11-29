@@ -147,7 +147,6 @@ async fn check_judge(
 /// `pent_profile::safe`.
 fn judge_line(settings: &pent_settings::JudgeSettings, models: &[String]) -> (bool, String) {
     let server = settings.server.as_ref().map_or("", |s| s.url());
-    let mode = settings.mode().name();
     let list = models
         .iter()
         .map(|m| pent_profile::safe(m).into_owned())
@@ -157,7 +156,7 @@ fn judge_line(settings: &pent_settings::JudgeSettings, models: &[String]) -> (bo
         Some(model) => {
             let shown = pent_profile::safe(model.as_str());
             if models.iter().any(|m| m == model.as_str()) {
-                (true, format!("judge {shown} on {server} (mode {mode})"))
+                (true, format!("judge {shown} on {server} (it advises; the human decides)"))
             } else {
                 (
                     false,
@@ -167,7 +166,7 @@ fn judge_line(settings: &pent_settings::JudgeSettings, models: &[String]) -> (bo
         }
         None => (
             true,
-            format!("judge on {server} (mode {mode}), with the model of the server: {list}"),
+            format!("judge on {server} (it advises; the human decides), with the model of the server: {list}"),
         ),
     }
 }

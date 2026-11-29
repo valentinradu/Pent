@@ -377,31 +377,6 @@ impl Queue {
         Ok(())
     }
 
-    /// Check an answer of the judge in the mode `auto` for the question
-    /// `id`, without a change to the queue: the decision `decision` and the
-    /// place `width` of the menu, with the scope `remember` and the source
-    /// [`Source::Model`]. The caller lets the judge decide only a normal
-    /// access.
-    ///
-    /// # Errors
-    /// Returns the reasons of [`Queue::check`].
-    pub(crate) fn check_model(
-        &self,
-        id: QuestionId,
-        decision: Decision,
-        width: MenuIndex,
-    ) -> Result<Plan, RejectReason> {
-        let mut plan = self.check(&Answer {
-            id,
-            decision,
-            width,
-            scope: Scope::Remember,
-            source: Source::Human,
-        })?;
-        plan.source = Source::Model;
-        Ok(plan)
-    }
-
     /// Start a new consult of the judge for the open question `id`, and
     /// return its number. Returns `None` when the question is not open.
     pub(crate) fn begin_consult(&mut self, id: QuestionId) -> Option<u32> {
@@ -619,7 +594,10 @@ mod tests {
         let (b, _) = q.ask(S1, &key("cargo"), read("/home/u/b")).unwrap();
         let first = q.begin_consult(b.id).unwrap();
         let second = q.begin_consult(b.id).unwrap();
-        let of_b = |why: &str| Advice { id: b.id, ..advice(why) };
+        let of_b = |why: &str| Advice {
+            id: b.id,
+            ..advice(why)
+        };
         assert!(q.set_advice(&of_b("old"), first));
         assert!(q.set_advice(&of_b("new"), second));
         assert!(!q.set_advice(&of_b("older"), first));
@@ -629,7 +607,9 @@ mod tests {
             .map(|x| x.reason.as_str())
             .collect();
         assert_eq!(kept, ["new"]);
-        assert!(q.begin_consult(QuestionId(a.id.0.wrapping_add(1))).is_none());
+        assert!(q
+            .begin_consult(QuestionId(a.id.0.wrapping_add(1)))
+            .is_none());
     }
 
     #[test]

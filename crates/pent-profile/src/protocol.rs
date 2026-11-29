@@ -47,9 +47,6 @@
 //!   up to the human, with a reason. pentd sends it to each watcher too.
 //! - [`Advice`]: the judge chose for an open question; pentd sends it to
 //!   each watcher.
-//! - [`Predict`], [`Proposal`], [`Accept`], [`Granted`], [`Used`] and
-//!   [`Message::ProposalDone`]: the grants before the start of a run
-//!   (`docs/design/pent.md`, section 8.4).
 //!
 //! The agent in the sandbox has its own protocol on `agent.sock` (see
 //! [`crate::agent`]); `pent run` relays two of its requests with the
@@ -212,11 +209,6 @@ macro_rules! code_id {
 code_id!(
     /// The number of a session: one run of `pent run`. pentd gives it.
     SessionId
-);
-
-code_id!(
-    /// The number of a proposal of the judge before a run. pentd gives it.
-    ProposalId
 );
 
 code_id!(
@@ -472,10 +464,6 @@ pub enum DecidedBy {
     },
     /// The access was in the pent class: the program got `ENOENT`.
     Hidden,
-    /// A grant before the start of the run, from the judge or from a
-    /// proposal that the human accepted (`docs/design/pent.md`, section
-    /// 8.4).
-    Predicted(Decision),
     /// The fixed rules decided with no question: the base, the guard, or
     /// the refusal of a destination that is not public. A refusal of an
     /// access that no question covers yet is here too. This is layer 1 of
@@ -491,7 +479,6 @@ impl DecidedBy {
             Self::Flag(decision)
             | Self::Rule(decision)
             | Self::Base(decision)
-            | Self::Predicted(decision)
             | Self::Answer { decision, .. } => matches!(decision, Decision::Deny),
             Self::Deadline { .. } | Self::Hidden => true,
         }
@@ -689,90 +676,6 @@ pub struct Advice {
     pub reason: AgentReason,
 }
 
-/// The most names of a [`Predict`].
-pub const MAX_PREDICT_NAMES: usize = 64;
-
-/// The most bytes of one name of a [`Predict`].
-pub const MAX_PREDICT_NAME: usize = 255;
-
-/// The most targets of a [`Proposal`] or of a [`Granted`].
-pub const MAX_PROPOSED: usize = 16;
-
-/// Before the program starts, `pent run` asks the judge what the command
-/// needs (`docs/design/pent.md`, section 8.4). pentd knows the command
-/// line from the hold.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Predict {
-    /// The names at the top of the workspace. The program can make them,
-    /// so they are untrusted.
-    pub names: Vec<String>,
-}
-
-/// One target that the judge proposes, with its reason.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ProposedTarget {
-    /// The target, in the form of a rule.
-    pub target: Target,
-    /// Why the command needs it. Untrusted.
-    pub reason: AgentReason,
-}
-
-/// The grants that the judge proposes before a run, in the mode
-/// `recommend`. The human accepts all of them, some or none.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Proposal {
-    /// The number of the proposal.
-    pub id: ProposalId,
-    /// The session that waits for the answer.
-    pub session: SessionId,
-    /// The key of the session.
-    pub key: RuleKey,
-    /// The command line of the run. Untrusted.
-    pub command: Vec<String>,
-    /// The targets.
-    pub targets: Vec<ProposedTarget>,
-}
-
-/// The answer of the human to a [`Proposal`]: the places of the accepted
-/// targets, and their scope. An empty list rejects the proposal.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Accept {
-    /// The proposal.
-    pub id: ProposalId,
-    /// The places of the accepted targets in the proposal.
-    pub accepted: Vec<MenuIndex>,
-    /// How long the accepted targets last.
-    pub scope: Scope,
-}
-
-/// The grants of a run before its start, from pentd to the session: the
-/// targets that the judge chose in the mode `auto`, or that the human
-/// accepted. An empty list: no grant, the program starts as before.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Granted {
-    /// The targets.
-    pub targets: Vec<Target>,
-    /// Who chose them, or `None` when nobody chose: no judge, no
-    /// prediction, or no answer to the proposal before its deadline. A
-    /// grant with no source gives nothing.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub source: Option<Source>,
-}
-
-/// At its end, a run of the mode `auto` names the grants of the judge that
-/// an access really used. pentd keeps them as rules.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Used {
-    /// The used targets.
-    pub targets: Vec<Target>,
-}
-
 /// Why pentd refused a message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -880,18 +783,6 @@ pub enum Message {
     Skip(Skip),
     /// See [`Advice`].
     Advice(Advice),
-    /// See [`Predict`].
-    Predict(Predict),
-    /// See [`Proposal`].
-    Proposal(Proposal),
-    /// See [`Accept`].
-    Accept(Accept),
-    /// See [`Granted`].
-    Granted(Granted),
-    /// See [`Used`].
-    Used(Used),
-    /// pentd closed this proposal: an answer came, or its session ended.
-    ProposalDone(ProposalId),
     /// The end of the reply to [`Message::Questions`] or
     /// [`Message::Denials`].
     End,

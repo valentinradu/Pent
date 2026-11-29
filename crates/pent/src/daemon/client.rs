@@ -18,10 +18,7 @@ use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use pent_profile::{
-    AgentFailure, Ask, Event, Granted, Hold, Message, Predict, Proposal, QuestionId, Skip, Source,
-    Used, Verdict,
-};
+use pent_profile::{AgentFailure, Ask, Event, Hold, Message, QuestionId, Skip, Source, Verdict};
 use pent_settings::RuntimeDir;
 use tokio::io::{AsyncWriteExt as _, BufReader};
 use tokio::net::UnixStream;
@@ -110,23 +107,6 @@ enum Command {
     AgentDeny(QuestionId, AgentReply),
     /// A skip of the agent for a question of this session.
     Skip(Skip, AgentReply),
-    /// The prediction before the start: the grants come on the first
-    /// channel, a proposal for the human on the second.
-    Predict(
-        Predict,
-        tokio::sync::oneshot::Sender<Granted>,
-        mpsc::UnboundedSender<Proposal>,
-    ),
-    /// The grants of the judge that the run used.
-    Used(Used),
-}
-
-/// The grants of no prediction: the program starts as before.
-fn no_grants() -> Granted {
-    Granted {
-        targets: Vec::new(),
-        source: None,
-    }
 }
 
 /// The place of one event in the count of the queue. The drop leaves the
@@ -294,34 +274,6 @@ impl Session {
         }
     }
 
-    /// Ask for the grants before the start (`Message::Predict`), and wait
-    /// for them with no deadline: no clock of the program runs yet. Each
-    /// proposal of the judge for the human goes to `proposals` while the
-    /// run waits. Without pentd, or when the connection ends, the run gets
-    /// no grant.
-    pub(crate) async fn predict(
-        &self,
-        predict: Predict,
-        proposals: mpsc::UnboundedSender<Proposal>,
-    ) -> Granted {
-        let (reply, granted) = tokio::sync::oneshot::channel();
-        if self
-            .commands
-            .send(Command::Predict(predict, reply, proposals))
-            .is_err()
-        {
-            return no_grants();
-        }
-        granted.await.unwrap_or_else(|_| no_grants())
-    }
-
-    /// Send the grants of the judge that the run used (`Message::Used`).
-    pub(crate) fn send_used(&self, used: Used) {
-        if self.commands.send(Command::Used(used)).is_err() {
-            tracing::debug!("the session ended; the used grants go nowhere");
-        }
-    }
-
     /// Ask `ask` and wait for the verdict, at most until its deadline.
     pub(crate) async fn ask(&self, ask: Ask) -> Outcome {
         let deadline = tokio::time::Instant::now() + ask.deadline.duration();
@@ -359,11 +311,6 @@ struct Waiting {
     /// of the requests. pentd handles the messages of one connection in
     /// order, so the next reply for a question is for the first request.
     agent: HashMap<QuestionId, VecDeque<(AgentKind, AgentReply)>>,
-    /// The prediction that waits for its grants.
-    predict: Option<(
-        tokio::sync::oneshot::Sender<Granted>,
-        mpsc::UnboundedSender<Proposal>,
-    )>,
 }
 
 impl Waiting {
@@ -380,10 +327,6 @@ impl Waiting {
         for (_, reply) in self.agent.drain().flat_map(|(_, r)| r) {
             // The agent can be gone after its wait.
             let _ = reply.send(Err(AgentFailure::NoPentd));
-        }
-        if let Some((reply, _)) = self.predict.take() {
-            // The run can be gone.
-            let _ = reply.send(no_grants());
         }
     }
 
@@ -459,18 +402,6 @@ impl Waiting {
                 }
             },
             Message::Skip(skip) => self.end_agent(skip.id, Some(AgentKind::Skip), Ok(())),
-            Message::Proposal(proposal) => {
-                if let Some((_, proposals)) = &self.predict {
-                    // The run can stop to listen.
-                    let _ = proposals.send(proposal);
-                }
-            }
-            Message::Granted(granted) => {
-                if let Some((reply, _)) = self.predict.take() {
-                    // The run can be gone.
-                    let _ = reply.send(granted);
-                }
-            }
             other => tracing::debug!("the session does not take {other:?}"),
         }
     }
@@ -533,11 +464,6 @@ async fn run(
                 // The agent can be gone after its wait.
                 let _ = reply.send(Err(AgentFailure::NoPentd));
             }
-            Command::Predict(_, reply, _) => {
-                // The run can be gone.
-                let _ = reply.send(no_grants());
-            }
-            Command::Used(_) => {}
         }
     }
 }
@@ -643,30 +569,6 @@ async fn serve(
                 Some(Command::AgentDeny(id, reply)) => {
                     let message = Message::AgentDeny(id);
                     if !send_agent(&mut write, &mut waiting, id, AgentKind::Deny, reply, &message).await {
-                        break Served::Lost;
-                    }
-                }
-                Some(Command::Predict(predict, reply, proposals)) => {
-                    let line = match Message::Predict(predict).encode_line() {
-                        Ok(line) => line,
-                        Err(e) => {
-                            tracing::debug!("the session cannot send the prediction: {e}");
-                            // The run can be gone.
-                            let _ = reply.send(no_grants());
-                            continue;
-                        }
-                    };
-                    waiting.predict = Some((reply, proposals));
-                    if write.write_all(line.as_bytes()).await.is_err() {
-                        break Served::Lost;
-                    }
-                }
-                Some(Command::Used(used)) => {
-                    let Ok(line) = Message::Used(used).encode_line() else {
-                        tracing::debug!("the used grants do not fit on one line");
-                        continue;
-                    };
-                    if write.write_all(line.as_bytes()).await.is_err() {
                         break Served::Lost;
                     }
                 }
@@ -820,73 +722,6 @@ mod tests {
                 }
             }
         }
-    }
-
-    /// While a run waits for its grants, a proposal for the human reaches
-    /// it, and the grants end the wait. A lost connection ends the wait
-    /// with no grant, so the run starts.
-    #[tokio::test]
-    async fn a_run_waits_for_its_grants_and_hears_of_a_proposal() {
-        let (ours, theirs) = UnixStream::pair().unwrap();
-        let session = Session::over_stream(ours);
-        tokio::spawn(async move {
-            let (read, mut write) = theirs.into_split();
-            let mut lines = BufReader::new(read).lines();
-            while let Ok(Some(line)) = lines.next_line().await {
-                let Ok(Message::Predict(predict)) = Message::decode_line(&line) else {
-                    continue;
-                };
-                assert_eq!(predict.names, ["Cargo.toml"]);
-                let proposal = Message::Proposal(pent_profile::Proposal {
-                    id: pent_profile::ProposalId(4),
-                    session: SessionId(0),
-                    key: "cargo".parse().unwrap(),
-                    command: vec!["cargo".into()],
-                    targets: vec![],
-                });
-                let granted = Message::Granted(Granted {
-                    targets: vec!["domain crates.io".parse().unwrap()],
-                    source: Some(Source::Human),
-                });
-                for m in [proposal, granted] {
-                    write
-                        .write_all(m.encode_line().unwrap().as_bytes())
-                        .await
-                        .unwrap();
-                }
-            }
-        });
-        let (tx, mut proposals) = mpsc::unbounded_channel();
-        let granted = session
-            .predict(
-                Predict {
-                    names: vec!["Cargo.toml".into()],
-                },
-                tx,
-            )
-            .await;
-        assert_eq!(granted.targets.len(), 1);
-        assert_eq!(
-            proposals.recv().await.map(|p| p.id),
-            Some(pent_profile::ProposalId(4))
-        );
-
-        // pentd goes away while the run waits.
-        let (ours, theirs) = UnixStream::pair().unwrap();
-        let lost = Session::over_stream(ours);
-        let reader = tokio::spawn(async move {
-            let mut lines = BufReader::new(theirs).lines();
-            let _ = lines.next_line().await;
-        });
-        let (tx, _proposals) = mpsc::unbounded_channel();
-        let waiting = lost.predict(Predict { names: vec![] }, tx);
-        let ended = tokio::time::timeout(Duration::from_secs(5), async {
-            let (granted, _) = tokio::join!(waiting, reader);
-            granted
-        })
-        .await
-        .unwrap();
-        assert!(ended.targets.is_empty());
     }
 
     // The paused clock moves to the next timer when the runtime is idle,

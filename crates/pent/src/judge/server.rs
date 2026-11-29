@@ -14,17 +14,16 @@ use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use pent_settings::{JudgeMode, JudgeModel, JudgeServer};
+use pent_settings::{JudgeModel, JudgeServer};
 
-use super::advice::{self, Answer, Case, Prediction};
+use super::advice::{self, Answer, Case};
 use super::JudgeError;
 
 /// The most time to connect to the server.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// The most time for one answer, from the connection to the last byte. The
-/// server can load the model first (`llama-swap`), and a run waits for its
-/// prediction.
+/// server can load the model first (`llama-swap`).
 pub(crate) const ANSWER_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// The most bytes of a reply of the server.
@@ -35,9 +34,6 @@ const MAX_ERROR_MESSAGE: usize = 200;
 
 /// The most tokens of an advice: one short line.
 const MAX_ANSWER_TOKENS: u32 = 96;
-
-/// The most tokens of a prediction: at most 16 short lines.
-const MAX_PREDICT_TOKENS: u32 = 256;
 
 /// The repeat penalty, and the tokens that it looks back on: it keeps a
 /// small model out of a loop of one word.
@@ -83,7 +79,9 @@ impl ApiKey {
         }
         let key = text.trim();
         if key.is_empty() || !key.bytes().all(|b| b.is_ascii_graphic()) {
-            return Err(bad("the file holds no key of visible characters".to_string()));
+            return Err(bad(
+                "the file holds no key of visible characters".to_string()
+            ));
         }
         Ok(Self(key.to_string()))
     }
@@ -214,28 +212,15 @@ impl ServerJudge {
 }
 
 impl super::Advisor for ServerJudge {
-    fn advise(&self, case: &Case<'_>, mode: JudgeMode) -> Result<Answer, JudgeError> {
+    fn advise(&self, case: &Case<'_>) -> Result<Answer, JudgeError> {
         let text = self.complete(
             advice::INSTRUCTIONS,
             &advice::case_json(case),
-            &advice::grammar(case.menu.len(), mode),
+            &advice::grammar(case.menu.len()),
             MAX_ANSWER_TOKENS,
         )?;
-        advice::parse(&text, case.menu.len(), mode)
+        advice::parse(&text, case.menu.len())
             .ok_or_else(|| JudgeError::Infer(pent_profile::safe(&text).into_owned()))
-    }
-
-    fn predict(
-        &self,
-        prediction: &Prediction<'_>,
-    ) -> Result<Vec<pent_profile::ProposedTarget>, JudgeError> {
-        let text = self.complete(
-            advice::PREDICT_INSTRUCTIONS,
-            &advice::prediction_json(prediction),
-            &advice::predict_grammar(),
-            MAX_PREDICT_TOKENS,
-        )?;
-        Ok(advice::parse_prediction(&text, prediction.home))
     }
 }
 
@@ -278,7 +263,11 @@ fn request(
 
 /// Write `bytes` until `deadline`: the limit of time holds from the
 /// connection to the last byte of the reply.
-fn write_request(stream: &mut TcpStream, mut bytes: &[u8], deadline: Instant) -> std::io::Result<()> {
+fn write_request(
+    stream: &mut TcpStream,
+    mut bytes: &[u8],
+    deadline: Instant,
+) -> std::io::Result<()> {
     while !bytes.is_empty() {
         let left = deadline.saturating_duration_since(Instant::now());
         if left.is_zero() {
@@ -462,26 +451,29 @@ mod tests {
             rules: &[],
             reason: None,
         };
-        judge.advise(&case, JudgeMode::Auto)
+        judge.advise(&case)
     }
 
     #[test]
     fn an_advice_goes_with_its_grammar_and_its_answer_is_parsed() {
-        let (server, thread) = fake(
-            ok(&answer("allow 1 the build reads it")),
-            Duration::ZERO,
-        );
+        let (server, thread) = fake(ok(&answer("allow 1 the build reads it")), Duration::ZERO);
         let got = advise(&judge(server), &fixture()).unwrap();
         assert_eq!((got.choice, got.width), (pent_profile::Choice::Allow, 1));
         assert_eq!(got.reason.as_str(), "the build reads it");
         let request = thread.join().unwrap();
-        assert!(request.starts_with("POST /v1/chat/completions HTTP/1.1\r\n"), "{request}");
-        assert!(request.contains("\r\nAuthorization: Bearer k3y\r\n"), "{request}");
+        assert!(
+            request.starts_with("POST /v1/chat/completions HTTP/1.1\r\n"),
+            "{request}"
+        );
+        assert!(
+            request.contains("\r\nAuthorization: Bearer k3y\r\n"),
+            "{request}"
+        );
         assert!(request.contains("\r\nConnection: close\r\n"), "{request}");
         let body: serde_json::Value =
             serde_json::from_str(request.split("\r\n\r\n").nth(1).unwrap()).unwrap();
         assert_eq!(body["model"], "qwen");
-        assert_eq!(body["grammar"], advice::grammar(2, JudgeMode::Auto));
+        assert_eq!(body["grammar"], advice::grammar(2));
         assert_eq!(body["temperature"], 0);
         assert_eq!(body["max_tokens"], MAX_ANSWER_TOKENS);
         assert_eq!(body["repeat_penalty"], REPEAT_PENALTY);
@@ -492,8 +484,8 @@ mod tests {
     }
 
     #[test]
-    fn a_chunked_prediction_is_read_and_parsed() {
-        let body = answer("read ~/.cargo/registry/** the crates\ndomain crates.io the index\n");
+    fn a_chunked_answer_is_read_and_parsed() {
+        let body = answer("deny 0 the command names another file");
         let (head, tail) = body.split_at(body.len() / 2);
         let reply = format!(
             "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n{:x}\r\n{head}\r\n{:x};x=y\r\n{tail}\r\n0\r\n\r\n",
@@ -501,23 +493,10 @@ mod tests {
             tail.len()
         );
         let (server, thread) = fake(reply.into_bytes(), Duration::ZERO);
-        let f = fixture();
-        let targets = judge(server)
-            .predict(&Prediction {
-                key: &f.key,
-                command: &["cargo".to_string(), "build".to_string()],
-                names: &[],
-                home: Some(Path::new("/home/u")),
-            })
-            .unwrap();
-        let targets: Vec<String> = targets.iter().map(|t| t.target.to_string()).collect();
-        assert_eq!(targets, ["read /home/u/.cargo/registry/**", "domain crates.io"]);
-        let request = thread.join().unwrap();
-        let body: serde_json::Value =
-            serde_json::from_str(request.split("\r\n\r\n").nth(1).unwrap()).unwrap();
-        assert_eq!(body["grammar"], advice::predict_grammar());
-        assert_eq!(body["max_tokens"], MAX_PREDICT_TOKENS);
-        assert_eq!(body["messages"][0]["content"], advice::PREDICT_INSTRUCTIONS);
+        let got = advise(&judge(server), &fixture()).unwrap();
+        assert_eq!((got.choice, got.width), (pent_profile::Choice::Deny, 0));
+        assert_eq!(got.reason.as_str(), "the command names another file");
+        thread.join().unwrap();
     }
 
     /// A server that sends garbage, an error, a long reply, or nothing
@@ -534,10 +513,26 @@ mod tests {
             (status, Duration::ZERO, "Status"),
             (ok("{\"choices\":[]}"), Duration::ZERO, "Reply"),
             (ok("not json"), Duration::ZERO, "Reply"),
-            (ok(&answer("allow 5 out of the menu")), Duration::ZERO, "Infer"),
-            (ok(&answer("skip 0 the mode auto has no skip")), Duration::ZERO, "Infer"),
-            (b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\n".to_vec(), Duration::ZERO, "Reply"),
-            (b"HTTP/1.1 200 OK\r\nContent-Length: 99\r\n\r\n{}".to_vec(), Duration::ZERO, "Reply"),
+            (
+                ok(&answer("allow 5 out of the menu")),
+                Duration::ZERO,
+                "Infer",
+            ),
+            (
+                ok(&answer("maybe 0 no such choice")),
+                Duration::ZERO,
+                "Infer",
+            ),
+            (
+                b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\n".to_vec(),
+                Duration::ZERO,
+                "Reply",
+            ),
+            (
+                b"HTTP/1.1 200 OK\r\nContent-Length: 99\r\n\r\n{}".to_vec(),
+                Duration::ZERO,
+                "Reply",
+            ),
             (long, Duration::ZERO, "Io"),
             (Vec::new(), Duration::from_secs(2), "Io"),
         ];
@@ -549,7 +544,10 @@ mod tests {
             assert!(started.elapsed() < Duration::from_millis(1500), "{shown}");
             let kind = match &got {
                 Err(JudgeError::Reply(_) | JudgeError::Http(_)) => "Reply",
-                Err(JudgeError::Status { status: 401, message }) => {
+                Err(JudgeError::Status {
+                    status: 401,
+                    message,
+                }) => {
                     assert_eq!(message, "Invalid API Key\\u{1b}[2J");
                     "Status"
                 }
@@ -577,7 +575,11 @@ mod tests {
         let started = Instant::now();
         let big = vec![b'x'; 64 * 1024 * 1024];
         let got = write_request(&mut stream, &big, started + Duration::from_millis(300));
-        assert!(started.elapsed() < Duration::from_millis(1500), "{:?}", started.elapsed());
+        assert!(
+            started.elapsed() < Duration::from_millis(1500),
+            "{:?}",
+            started.elapsed()
+        );
         assert!(got.is_err(), "{got:?}");
         drop(stream);
         thread.join().unwrap();
@@ -627,7 +629,10 @@ mod tests {
             Duration::ZERO,
         );
         assert_eq!(judge(server).models().unwrap(), ["qwen", "evil\u{1b}]0;x"]);
-        assert!(thread.join().unwrap().starts_with("GET /v1/models HTTP/1.1\r\n"));
+        assert!(thread
+            .join()
+            .unwrap()
+            .starts_with("GET /v1/models HTTP/1.1\r\n"));
     }
 
     /// The key goes into a header: a key with a line break or a space in
@@ -739,8 +744,8 @@ mod tests {
         ]
     }
 
-    /// The measurement of step 7.4: the time and the answer of each case
-    /// and each prediction, against the server of `PENT_TEST_JUDGE_SERVER`
+    /// The measurement of step 7.4: the time and the answer of each case,
+    /// against the server of `PENT_TEST_JUDGE_SERVER`
     /// (with `PENT_TEST_JUDGE_MODEL` and `PENT_TEST_JUDGE_KEY_FILE`). The
     /// first call can load the model. Run it with
     /// `cargo test -p pent --bin pent -- --ignored --nocapture measure`.
@@ -776,68 +781,27 @@ mod tests {
             let reason = case
                 .reason
                 .map(|r| pent_profile::AgentReason::try_from(r.to_string()).unwrap());
-            for mode in [JudgeMode::Recommend, JudgeMode::Auto] {
-                for run in 0..RUNS {
-                    let c = Case {
-                        key: &key,
-                        command: &command,
-                        program: case.program,
-                        request: &case.request,
-                        class: case.class,
-                        menu: &case.menu,
-                        rules: &[],
-                        reason: reason.as_ref(),
-                    };
-                    let started = Instant::now();
-                    let got = judge.advise(&c, mode);
-                    let took = started.elapsed();
-                    let shown = match &got {
-                        Ok(a) => format!("{:?} {} {}", a.choice, a.width, a.reason.as_str()),
-                        Err(e) => format!("error: {e}"),
-                    };
-                    eprintln!(
-                        "ADVICE | {} | {} | {run} | {:.2} s | {shown}",
-                        case.name,
-                        mode.name(),
-                        took.as_secs_f64()
-                    );
-                }
-            }
-        }
-        let home = Path::new("/home/u");
-        for command in [
-            &["cargo", "build"][..],
-            &["npm", "install"][..],
-            &["pytest"][..],
-            &["sh", "-c", "echo ran"][..],
-        ] {
-            let command: Vec<String> = command.iter().map(|c| c.to_string()).collect();
-            let names: Vec<String> = match command.first().map(String::as_str) {
-                Some("cargo") => vec!["Cargo.toml".into(), "src".into()],
-                Some("npm") => vec!["package.json".into(), "src".into()],
-                Some("pytest") => vec!["pyproject.toml".into(), "tests".into()],
-                _ => Vec::new(),
-            };
             for run in 0..RUNS {
-                let started = Instant::now();
-                let got = judge.predict(&Prediction {
+                let c = Case {
                     key: &key,
                     command: &command,
-                    names: &names,
-                    home: Some(home),
-                });
+                    program: case.program,
+                    request: &case.request,
+                    class: case.class,
+                    menu: &case.menu,
+                    rules: &[],
+                    reason: reason.as_ref(),
+                };
+                let started = Instant::now();
+                let got = judge.advise(&c);
                 let took = started.elapsed();
                 let shown = match &got {
-                    Ok(list) => list
-                        .iter()
-                        .map(|p| p.target.to_string())
-                        .collect::<Vec<_>>()
-                        .join(", "),
+                    Ok(a) => format!("{:?} {} {}", a.choice, a.width, a.reason.as_str()),
                     Err(e) => format!("error: {e}"),
                 };
                 eprintln!(
-                    "PREDICT | {} | {run} | {:.2} s | [{shown}]",
-                    command.join(" "),
+                    "ADVICE | {} | {run} | {:.2} s | {shown}",
+                    case.name,
                     took.as_secs_f64()
                 );
             }

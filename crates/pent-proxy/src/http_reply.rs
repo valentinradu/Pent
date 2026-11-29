@@ -53,9 +53,9 @@ pub fn parse_reply(raw: &[u8]) -> Result<HttpReply, HttpReplyError> {
     let mut lines = head.split("\r\n");
     let mut parts = lines.next().unwrap_or_default().splitn(3, ' ');
     let status = match (parts.next(), parts.next()) {
-        (Some(version), Some(code)) if version.starts_with("HTTP/1.") && code.len() == 3 => code
-            .parse::<u16>()
-            .map_err(|_| HttpReplyError::NotHttp1)?,
+        (Some(version), Some(code)) if version.starts_with("HTTP/1.") && code.len() == 3 => {
+            code.parse::<u16>().map_err(|_| HttpReplyError::NotHttp1)?
+        }
         _ => return Err(HttpReplyError::NotHttp1),
     };
     let mut chunked = false;

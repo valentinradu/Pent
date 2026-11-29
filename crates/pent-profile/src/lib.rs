@@ -49,13 +49,11 @@ pub use guard::{
 pub use localhost::{control_port, is_localhost_name, is_loopback, CONTROL_PORTS};
 pub use name::{ProfileName, ProfileNameError};
 pub use protocol::{
-    Accept, Advice, AgentReason, Answer, Ask, BadCode, BadReason, Choice, Deadline,
-    DeadlineTooLong, DecidedBy, Denial, Event, EventsDropped, Forget, Forgotten, Granted, Hold,
-    MenuIndex, Message, Predict, Proposal, ProposalId, ProposedTarget, ProtocolError, Question,
-    QuestionId, RejectReason, Rejected, Request, Scope, SessionId, SessionInfo, Skip, Timestamp,
-    Used, Verdict, CODE_ALPHABET, CODE_LEN, CODE_SPACE, DNS_DEADLINE, FILE_DEADLINE, MAX_DEADLINE,
-    MAX_LINE_LEN, MAX_PREDICT_NAME, MAX_PREDICT_NAMES, MAX_PROPOSED, MAX_REASON_LEN,
-    PROTOCOL_VERSION, PROXY_DEADLINE,
+    Advice, AgentReason, Answer, Ask, BadCode, BadReason, Choice, Deadline, DeadlineTooLong,
+    DecidedBy, Denial, Event, EventsDropped, Forget, Forgotten, Hold, MenuIndex, Message,
+    ProtocolError, Question, QuestionId, RejectReason, Rejected, Request, Scope, SessionId,
+    SessionInfo, Skip, Timestamp, Verdict, CODE_ALPHABET, CODE_LEN, CODE_SPACE, DNS_DEADLINE,
+    FILE_DEADLINE, MAX_DEADLINE, MAX_LINE_LEN, MAX_REASON_LEN, PROTOCOL_VERSION, PROXY_DEADLINE,
 };
 pub use render::{
     render_draft, render_draft_with, render_header, render_profile, render_terminal, safe,
