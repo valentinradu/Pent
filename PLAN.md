@@ -1,6 +1,6 @@
 # Plan: the new pent
 
-**Cursor: step 7.6 (the judge out of reach of the sandbox).** Steps with `[x]` are done. Work on the branch `next`,
+**Cursor: step 7.7 (the annotation).** Steps with `[x]` are done. Work on the branch `next`,
 one commit for each step, and move this cursor when a step is done.
 
 **The way of work.** One commit for each step. Then the user runs
@@ -750,7 +750,7 @@ a choice between keeping and dropping the judge) went with the decision.
     at a whole reply (JU-8); two documents named old tests; the reader of
     the reply moved from `pent-proxy` into `pent`; two simplifications of
     the hub.
-- [ ] **7.6 The judge out of reach of the sandbox** (request of the user,
+- [x] **7.6 The judge out of reach of the sandbox** (request of the user,
   2026-11-29). By default no sandboxed process can change the model, the
   server or the settings of the judge, so that no program can get a
   softer model or a softer prompt, which writes annotations that mislead
@@ -764,6 +764,11 @@ a choice between keeping and dropping the judge) went with the decision.
     model file or the configuration is not in that list.
   - A claim in `docs/security/judge.md` for each path, with its test: no
     rule, no flag, no answer and no agent changes them.
+  - Done (2026-11-29): `[judge] protect` (files or directories, `~`
+    allowed, a relative path has no effect) and `[judge] ports`, in
+    `Classes::of_user`; `pent check` warns for an empty list and for a
+    path that is relative, missing, `/` or the home directory (JU-9).
+    Pent cannot find the model files by itself: the user names them.
 - [ ] **7.7 The annotation.** The judge describes each question in one or
   two short lines: what the access is (for example "the package cache of
   cargo") and why the program can need it. It gives no choice and no

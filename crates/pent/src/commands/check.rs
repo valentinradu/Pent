@@ -111,6 +111,9 @@ pub(crate) async fn check(cwd: PathBuf) -> Result<(), CliError> {
                         "judge: `mode` has no effect now; remove it from [judge] in pent.toml",
                     );
                 }
+                for line in protect_warnings(&settings, dirs::home_dir().as_deref()) {
+                    ui::warn(line);
+                }
                 check_judge(&settings, judge).await;
             }
             Err(e) => {
@@ -129,6 +132,39 @@ pub(crate) async fn check(cwd: PathBuf) -> Result<(), CliError> {
     }
 
     Ok(())
+}
+
+/// The warnings for `[judge] protect`: no path at all (pent cannot find
+/// the model files by itself), a relative path or a path that does not
+/// exist (no effect), and `/` or the home directory (the sandbox then
+/// cannot see the whole tree).
+fn protect_warnings(
+    settings: &pent_settings::JudgeSettings,
+    home: Option<&std::path::Path>,
+) -> Vec<String> {
+    if settings.protect.is_empty() {
+        return vec![
+            "judge: no path in [judge] protect; name the model files and the configuration \
+             of the server, so that no sandboxed program can change them"
+                .to_string(),
+        ];
+    }
+    let mut lines = Vec::new();
+    for path in settings.protect_paths() {
+        let shown = pent_profile::safe(&path.to_string_lossy()).into_owned();
+        if !path.is_absolute() {
+            lines.push(format!(
+                "judge: the protected path {shown} is not absolute and has no effect"
+            ));
+        } else if path == std::path::Path::new("/") || home == Some(path.as_path()) {
+            lines.push(format!(
+                "judge: the protected path {shown} hides the whole tree from each sandbox"
+            ));
+        } else if !path.exists() {
+            lines.push(format!("judge: the protected path {shown} does not exist"));
+        }
+    }
+    lines
 }
 
 /// Ask the server of the judge for its models, and say if the model of the
@@ -182,6 +218,33 @@ fn judge_line(settings: &pent_settings::JudgeSettings, models: &[String]) -> (bo
 #[allow(clippy::unwrap_used)] // a test fails on a value that it must not get
 mod tests {
     use super::*;
+
+    /// `pent check` warns about an empty list of protected paths, and about
+    /// a path with no effect or too wide.
+    #[test]
+    fn the_protected_paths_of_the_judge_get_warnings() {
+        let tmp = tempfile::tempdir().unwrap();
+        let judge = |toml: &str| pent_settings::PentConfig::parse(toml).unwrap().judge;
+        let none = protect_warnings(&judge("[judge]\n"), None);
+        assert!(
+            matches!(&none[..], [w] if w.contains("no path in [judge] protect")),
+            "{none:?}"
+        );
+        let home = tmp.path().join("home");
+        std::fs::create_dir(&home).unwrap();
+        let toml = format!(
+            "[judge]\nprotect = [{:?}, \"rel\", \"/\", {:?}, {:?}]\n",
+            tmp.path().display().to_string(),
+            home.display().to_string(),
+            tmp.path().join("none").display().to_string()
+        );
+        let lines = protect_warnings(&judge(&toml), Some(&home));
+        assert_eq!(lines.len(), 4, "{lines:?}");
+        assert!(lines[0].contains("is not absolute"), "{lines:?}");
+        assert!(lines[1].contains("hides the whole tree"), "{lines:?}");
+        assert!(lines[2].contains("hides the whole tree"), "{lines:?}");
+        assert!(lines[3].contains("does not exist"), "{lines:?}");
+    }
 
     /// The model of the settings matches the name that the server sends,
     /// also with a format character in it, and the line shows each name

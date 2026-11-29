@@ -71,6 +71,8 @@ refused, and `pent skip ID REASON` sends a question to you with a reason.
 server = "http://127.0.0.1:8012"
 model  = "qwen2.5-3b"
 api_key_file = "~/.config/llama-swap/api-key"   # only when the server has a key
+protect = ["~/.storage/models"]   # the model files and the server configuration
+ports   = [5800]                  # the other ports of the server (llama-swap)
 
 # Optional: a command that pent runs when questions wait.
 [notify]

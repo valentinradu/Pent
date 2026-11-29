@@ -1,6 +1,6 @@
 # The judge
 
-Status: the branch `next`, steps 7.1b, 7.2 and 7.5 of `PLAN.md`
+Status: the branch `next`, steps 7.1b, 7.2, 7.5 and 7.6 of `PLAN.md`
 (2026-11-29). This report lists the security properties of the judge of
 pentd (`docs/design/pent.md`, section 8) and the test of each property.
 
@@ -58,6 +58,7 @@ user. The program wants to:
 | JU-6 | A server that does not answer, or answers with an error, gives no advice: the question waits for the human, as with no judge. | `server::tests::no_server_on_the_port_gives_an_error_of_the_connection`; the path through pentd: `pentd::judge::the_judge_advises_on_a_question_of_a_real_run` (against a fake server, or a real one with `PENT_TEST_JUDGE_SERVER`) |
 | JU-7 | pentd sends the API key and the case only to a server of its own user or of root: before the request, it finds the owner of the server end of its connection (else of the listening socket) in `/proc/net/tcp` or `/proc/net/tcp6`, and it sends nothing to a port of another user, or when it finds no owner. | `peer::tests::the_owner_is_the_server_side_of_the_connection_or_the_listener`, `peer::tests::the_address_has_the_form_of_the_kernel`, `peer::tests::a_server_of_the_same_user_passes_and_another_user_does_not` |
 | JU-8 | The read of a reply stops when the body is whole (`Content-Length` or the last chunk), so a server that keeps the connection open does not hold a place of the judge until the deadline. | `http::tests::a_reply_is_complete_at_its_length_or_its_last_chunk`, `server::tests::a_whole_reply_ends_the_read_on_an_open_connection` |
+| JU-9 | The files and directories of `[judge] protect` (the model files, the configuration of the server) and the ports of `[judge] ports` (the other ports of the server, for example each `llama-server` of `llama-swap`) are in the pent class for each kind: the sandbox cannot see, read or change them, and no rule, flag or answer opens them. A relative path has no effect. `pent check` warns when the list is empty, and for a path that is relative, missing, `/` or the home directory. | `classes::tests::the_protected_files_and_ports_of_the_judge_are_in_the_pent_class`, `check::tests::the_protected_paths_of_the_judge_get_warnings`, `pent_settings::tests::the_judge_has_no_mode_any_more` |
 
 ## The input and the output
 
@@ -72,10 +73,9 @@ user. The program wants to:
 
 ## Limits
 
-- **The other ports of `llama-swap`.** `llama-swap` starts each
-  `llama-server` on a port of its own (for example `5800`). Only the port
-  of `[judge] server` is in the pent class; a question about another port
-  of a model goes to the human as a normal access.
+- **The list of protected paths and ports is the work of the user.** Pent
+  cannot find the model files or the ports of `llama-swap` by itself; with
+  an empty `[judge] protect`, `pent check` warns.
 - **`--network unrestricted`** gives the program the network of the host,
   so it reaches each port on loopback, the port of the judge too.
 - **The advice can mislead.** The grammar bounds the form, not the sense
