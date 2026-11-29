@@ -46,7 +46,9 @@ impl Classes {
     /// of pent ([`super::server::pent_dirs`]), and from the settings of the
     /// judge its port and the file of its API key. The key file is in the
     /// class also before it exists, and with its links resolved (see
-    /// [`Classes::new`]); a key path that is a directory or relative adds
+    /// [`Classes::new`]), the paths of `[judge] protect` (a file or a
+    /// directory) and the ports of `[judge] ports`; a key path that is a
+    /// directory or relative adds
     /// nothing, so a wrong setting cannot hide a whole tree, and pentd and
     /// `pent run` (in other directories) see the same class. pentd refuses
     /// a relative key path ([`crate::judge::server::ApiKey::read`]). The sandbox thus never
@@ -58,11 +60,20 @@ impl Classes {
                 .api_key_path()
                 .filter(|p| p.is_absolute() && !p.is_dir()),
         );
-        let ports: Vec<NonZeroU16> = judge
+        // The files of the server and of its models: also a directory, which
+        // the user named for this.
+        dirs.extend(
+            judge
+                .protect_paths()
+                .into_iter()
+                .filter(|p| p.is_absolute()),
+        );
+        let mut ports: Vec<NonZeroU16> = judge
             .server
             .iter()
             .filter_map(|s| NonZeroU16::new(s.port()))
             .collect();
+        ports.extend(judge.ports.iter().copied());
         Self::new(home, &dirs).with_pent_ports(&ports)
     }
 
@@ -288,6 +299,34 @@ mod tests {
         let linked = with_key(&link);
         assert_eq!(linked.decide(&read(&link)).0, Class::Pent);
         assert_eq!(linked.decide(&read(&key)).0, Class::Pent);
+    }
+
+    /// The paths of `[judge] protect` and the ports of `[judge] ports` are in
+    /// the pent class; a relative path adds nothing.
+    #[test]
+    fn the_protected_files_and_ports_of_the_judge_are_in_the_pent_class() {
+        let tmp = tempfile::tempdir().unwrap();
+        let models = tmp.path().join("models");
+        std::fs::create_dir(&models).unwrap();
+        let judge = pent_settings::PentConfig::parse(&format!(
+            "[judge]\nprotect = [{:?}, \"models\"]\nports = [5800]\n",
+            models.display().to_string()
+        ))
+        .unwrap()
+        .judge;
+        let classes = Classes::of_user(Path::new("/home/u"), &judge);
+        let model = models.join("qwen.gguf");
+        assert_eq!(classes.decide(&read(&model)).0, Class::Pent);
+        let write = Request::File {
+            kind: FileKind::Write,
+            path: RulePath::new(&model).unwrap(),
+        };
+        assert_eq!(classes.decide(&write), (Class::Pent, Vec::new()));
+        let port = |n| Request::Localhost(NonZeroU16::new(n).unwrap());
+        assert_eq!(classes.decide(&port(5800)).0, Class::Pent);
+        assert_eq!(classes.decide(&port(5801)).0, Class::Normal);
+        let here = std::env::current_dir().unwrap().join("models");
+        assert_eq!(classes.decide(&read(&here.join("x"))).0, Class::Normal);
     }
 
     /// A real home below a temporary directory, and a link to it.

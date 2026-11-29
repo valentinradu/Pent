@@ -411,6 +411,18 @@ pub struct JudgeSettings {
     /// directory.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api_key_file: Option<PathBuf>,
+    /// The files and directories of the server and of its models (the model
+    /// files, the configuration of `llama-swap`). They are in the pent
+    /// class: the sandbox cannot see them, so no program can give the judge
+    /// a softer model or a softer prompt. A `~` at the start is the home
+    /// directory; a relative path has no effect, and `pent check` says so.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub protect: Vec<PathBuf>,
+    /// The other ports of the server, for example the port of each
+    /// `llama-server` that `llama-swap` starts. They are in the pent class,
+    /// as the port of `server`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ports: Vec<std::num::NonZeroU16>,
     /// The mode of older versions. Only `recommend`, the behavior of today,
     /// is valid; it has no effect, and `pent check` says so.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -422,6 +434,12 @@ impl JudgeSettings {
     #[must_use]
     pub fn api_key_path(&self) -> Option<PathBuf> {
         self.api_key_file.as_deref().map(expand_home)
+    }
+
+    /// The paths of `protect`, with `~` expanded.
+    #[must_use]
+    pub fn protect_paths(&self) -> Vec<PathBuf> {
+        self.protect.iter().map(|p| expand_home(p)).collect()
     }
 }
 
@@ -821,6 +839,23 @@ mod tests {
             JudgeSettings::default()
         );
         // `recommend` asks for the behavior of today: it loads.
+        let protected = PentConfig::parse(
+            "[judge]\nprotect = [\"/m/models\", \"/etc/llama-swap.yaml\"]\nports = [5800, 5801]\n",
+        )
+        .unwrap()
+        .judge;
+        assert_eq!(
+            protected.protect_paths(),
+            [
+                PathBuf::from("/m/models"),
+                PathBuf::from("/etc/llama-swap.yaml")
+            ]
+        );
+        assert_eq!(
+            protected.ports.iter().map(|p| p.get()).collect::<Vec<_>>(),
+            [5800, 5801]
+        );
+        assert!(PentConfig::parse("[judge]\nports = [0]\n").is_err());
         let old = PentConfig::parse("[judge]\nmode = \"recommend\"\n").unwrap();
         assert_eq!(old.judge.mode, Some(OldJudgeMode));
         // `auto` asks for a behavior that is gone: an error that says why.
