@@ -48,14 +48,17 @@ impl Classes {
 
     /// The classes of the user for pentd and `pent run`: the directories
     /// of pent ([`super::server::pent_dirs`]), and from the settings of the
-    /// judge its port and the file of its API key, when it is a file. The
-    /// sandbox thus never reaches the server of the judge or reads its key.
+    /// judge its port and the file of its API key. The key file is in the
+    /// class also before it exists, and with its links resolved (see
+    /// [`Classes::new`]); a key path that is a directory adds nothing, so a
+    /// wrong setting cannot hide a whole tree. The sandbox thus never
+    /// reaches the server of the judge or reads its key.
     pub(crate) fn of_user(home: &Path, judge: &pent_settings::JudgeSettings) -> Self {
         let mut dirs = super::server::pent_dirs();
         dirs.extend(
             judge
                 .api_key_path()
-                .filter(|p| std::fs::metadata(p).is_ok_and(|m| m.is_file())),
+                .filter(|p| !p.is_dir()),
         );
         let ports: Vec<NonZeroU16> = judge
             .server
@@ -236,7 +239,8 @@ mod tests {
     }
 
     /// The settings of the judge put its port and its key file in the pent
-    /// class; a key path that is not a file adds nothing.
+    /// class: also a key file that does not exist yet, and the target of a
+    /// link. A key path that is a directory adds nothing.
     #[test]
     fn the_port_and_the_key_of_the_judge_are_in_the_pent_class() {
         let tmp = tempfile::tempdir().unwrap();
@@ -264,6 +268,23 @@ mod tests {
         .judge;
         let dir = Classes::of_user(Path::new("/home/u"), &dir);
         assert_eq!(dir.decide(&read(&key)).0, Class::Normal);
+
+        let with_key = |path: &Path| {
+            let judge = pent_settings::PentConfig::parse(&format!(
+                "[judge]\napi_key_file = {:?}\n",
+                path.display().to_string()
+            ))
+            .unwrap()
+            .judge;
+            Classes::of_user(Path::new("/home/u"), &judge)
+        };
+        let later = tmp.path().join("later-key");
+        assert_eq!(with_key(&later).decide(&read(&later)).0, Class::Pent);
+        let link = tmp.path().join("link-key");
+        std::os::unix::fs::symlink(&key, &link).unwrap();
+        let linked = with_key(&link);
+        assert_eq!(linked.decide(&read(&link)).0, Class::Pent);
+        assert_eq!(linked.decide(&read(&key)).0, Class::Pent);
     }
 
     /// A real home below a temporary directory, and a link to it.

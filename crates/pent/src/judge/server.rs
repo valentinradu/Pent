@@ -120,9 +120,10 @@ impl ServerJudge {
         self
     }
 
-    /// The names of the models on the server (`GET /v1/models`). With
-    /// `llama-swap` the list holds each model that it can load, and the
-    /// call loads none.
+    /// The names of the models on the server (`GET /v1/models`), as the
+    /// server sends them: untrusted text, which a screen shows only through
+    /// `pent_profile::safe`. With `llama-swap` the list holds each model
+    /// that it can load, and the call loads none.
     ///
     /// # Errors
     /// Returns the error of the connection or of the reply.
@@ -135,7 +136,7 @@ impl ServerJudge {
         Ok(models
             .iter()
             .filter_map(|m| m.get("id").and_then(serde_json::Value::as_str))
-            .map(|id| pent_profile::safe(id).into_owned())
+            .map(str::to_string)
             .collect())
     }
 
@@ -192,10 +193,8 @@ impl ServerJudge {
             .checked_add(self.timeout)
             .ok_or(JudgeError::Reply("the limit of time is too large"))?;
         let mut stream = TcpStream::connect_timeout(&addr, CONNECT_TIMEOUT).map_err(io)?;
-        stream.set_write_timeout(Some(self.timeout)).map_err(io)?;
-        stream
-            .write_all(request(method, path, addr, self.key.as_ref(), body).as_bytes())
-            .map_err(io)?;
+        let text = request(method, path, addr, self.key.as_ref(), body);
+        write_request(&mut stream, text.as_bytes(), deadline).map_err(io)?;
         let raw = read_reply(&mut stream, deadline).map_err(io)?;
         let pent_proxy::HttpReply { status, body } = pent_proxy::parse_reply(&raw)?;
         let json: Option<serde_json::Value> = serde_json::from_slice(&body).ok();
@@ -263,6 +262,33 @@ fn request(
         text.push_str("\r\n");
     }
     text
+}
+
+/// Write `bytes` until `deadline`: the limit of time holds from the
+/// connection to the last byte of the reply.
+fn write_request(stream: &mut TcpStream, mut bytes: &[u8], deadline: Instant) -> std::io::Result<()> {
+    while !bytes.is_empty() {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                "the server does not take the request in time",
+            ));
+        }
+        stream.set_write_timeout(Some(left))?;
+        match stream.write(bytes) {
+            Ok(0) => {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::WriteZero,
+                    "the server closed the connection",
+                ))
+            }
+            Ok(n) => bytes = bytes.get(n..).unwrap_or_default(),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
 }
 
 /// Read the reply until the end of the stream, at most [`MAX_REPLY`] bytes,
@@ -524,6 +550,27 @@ mod tests {
         }
     }
 
+    /// A server that takes the connection and reads nothing cannot hold
+    /// the write past the deadline.
+    #[test]
+    fn a_server_that_reads_nothing_cannot_hold_the_write() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let thread = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            std::thread::sleep(Duration::from_secs(3));
+            drop(stream);
+        });
+        let mut stream = TcpStream::connect(addr).unwrap();
+        let started = Instant::now();
+        let big = vec![b'x'; 64 * 1024 * 1024];
+        let got = write_request(&mut stream, &big, started + Duration::from_millis(300));
+        assert!(started.elapsed() < Duration::from_millis(1500), "{:?}", started.elapsed());
+        assert!(got.is_err(), "{got:?}");
+        drop(stream);
+        thread.join().unwrap();
+    }
+
     #[test]
     fn no_server_on_the_port_gives_an_error_of_the_connection() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -540,7 +587,7 @@ mod tests {
             ok(r#"{"object":"list","data":[{"id":"qwen"},{"id":"evil\u001b]0;x"},{"x":1}]}"#),
             Duration::ZERO,
         );
-        assert_eq!(judge(server).models().unwrap(), ["qwen", "evil\\u{1b}]0;x"]);
+        assert_eq!(judge(server).models().unwrap(), ["qwen", "evil\u{1b}]0;x"]);
         assert!(thread.join().unwrap().starts_with("GET /v1/models HTTP/1.1\r\n"));
     }
 

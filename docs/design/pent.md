@@ -358,7 +358,8 @@ slow first questions.
   proposal, grouped for an easy review, and the run waits for the human.
   The human accepts each grant (`pent monitor`, `pent accept ID [N...]`)
   or rejects the proposal (`pent reject ID`). An accepted grant is a rule
-  by default (`--run` for this run only).
+  by default (`--run` for this run only). With no answer in 600 s, the
+  proposal closes, and the run starts with no grant.
 
 ## 9. Agents
 

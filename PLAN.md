@@ -630,6 +630,14 @@ section 14 of the design has their results.
       trimmed the value, and an exact path `/a/**` wrote back as a
       subtree. The parser now reads the value as it is and refuses that
       path.
+    - The review (2026-11-29) gave 10 findings, each with a fix: the
+      screen and the parser of a prediction take no Unix socket and no
+      port; only the newest consult keeps its advice; at most two calls
+      to the judge at one time; a proposal closes after 600 s; the key
+      file is in the pent class also before it exists; one deadline for
+      the write and the read; one read of the settings in pentd; the
+      names of the models compared as the server sends them; two doc
+      comments.
     - Open: the other ports of `llama-swap` (one for each model) are not
       in the pent class. The mutation checks of the grammar, the chunked
       body and the message of the server wait (decision of the user).

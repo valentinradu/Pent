@@ -51,6 +51,9 @@ struct Entry {
     reason: Option<AgentReason>,
     /// The advice of the judge.
     advice: Option<Advice>,
+    /// The number of the newest consult of the judge. Only its advice
+    /// stays, so a slow old consult cannot replace a newer advice.
+    consult: u32,
 }
 
 /// The most open questions of one session. A run waits on far fewer; the
@@ -215,6 +218,7 @@ impl Queue {
                 orphaned: None,
                 reason: None,
                 advice: None,
+                consult: 0,
             },
         );
         Ok((question, true))
@@ -394,18 +398,37 @@ impl Queue {
         Ok(plan)
     }
 
-    /// Keep the advice of the judge on its open question. Returns false
-    /// when the question is not open any more.
-    pub(crate) fn set_advice(&mut self, advice: &Advice) -> bool {
-        let Some(entry) = self
-            .seq_of
-            .get(&advice.id)
-            .and_then(|seq| self.open.get_mut(seq))
-        else {
+    /// Start a new consult of the judge for the open question `id`, and
+    /// return its number. Returns `None` when the question is not open.
+    pub(crate) fn begin_consult(&mut self, id: QuestionId) -> Option<u32> {
+        let entry = self.entry_mut(id)?;
+        entry.consult = entry.consult.wrapping_add(1);
+        Some(entry.consult)
+    }
+
+    /// Return true if `ticket` is the newest consult of the open question
+    /// `id`.
+    pub(crate) fn is_consult(&self, id: QuestionId, ticket: u32) -> bool {
+        self.entry(id).is_some_and(|e| e.consult == ticket)
+    }
+
+    /// Keep the advice of the consult `ticket` on its open question.
+    /// Returns false when the question is not open any more, or when a
+    /// newer consult started.
+    pub(crate) fn set_advice(&mut self, advice: &Advice, ticket: u32) -> bool {
+        let Some(entry) = self.entry_mut(advice.id) else {
             return false;
         };
+        if entry.consult != ticket {
+            return false;
+        }
         entry.advice = Some(advice.clone());
         true
+    }
+
+    /// The entry of the open question `id`, to change.
+    fn entry_mut(&mut self, id: QuestionId) -> Option<&mut Entry> {
+        self.seq_of.get(&id).and_then(|seq| self.open.get_mut(seq))
     }
 
     /// The open question `id`.
@@ -562,6 +585,28 @@ mod tests {
 
     const S1: SessionId = SessionId(1);
     const S2: SessionId = SessionId(2);
+
+    /// Only the advice of the newest consult stays: a slow old consult
+    /// cannot replace the advice that read the reason of the agent.
+    #[test]
+    fn only_the_newest_consult_keeps_its_advice() {
+        let mut q = Queue::default();
+        let (a, _) = q.ask(S1, &key("cargo"), read("/home/u/a")).unwrap();
+        let advice = |why: &str| Advice {
+            id: a.id,
+            choice: pent_profile::Choice::Skip,
+            width: MenuIndex(0),
+            reason: AgentReason::try_from(why.to_string()).unwrap(),
+        };
+        let first = q.begin_consult(a.id).unwrap();
+        let second = q.begin_consult(a.id).unwrap();
+        assert!(!q.is_consult(a.id, first) && q.is_consult(a.id, second));
+        assert!(q.set_advice(&advice("new"), second));
+        assert!(!q.set_advice(&advice("old"), first));
+        let kept: Vec<&str> = q.advices().map(|a| a.reason.as_str()).collect();
+        assert_eq!(kept, ["new"]);
+        assert!(q.begin_consult(QuestionId(a.id.0.wrapping_add(1))).is_none());
+    }
 
     #[test]
     fn pentd_gives_the_number_the_session_and_the_key() {

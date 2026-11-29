@@ -130,23 +130,68 @@ async fn check_judge(
     settings: &pent_settings::JudgeSettings,
     judge: crate::judge::server::ServerJudge,
 ) {
+    let models = tokio::task::spawn_blocking(move || judge.models()).await;
+    match models {
+        Ok(Ok(models)) => match judge_line(settings, &models) {
+            (true, line) => ui::ok(line),
+            (false, line) => ui::warn(line),
+        },
+        Ok(Err(e)) => ui::warn(format!("judge: {e}; the human answers each question")),
+        Err(e) => ui::warn(format!("judge: the check failed: {e}")),
+    }
+}
+
+/// The line of `pent check` for the list `models` of the server, and true
+/// when the model of the settings is on it (or the settings name none).
+/// The names are compared as the server sends them, and shown only through
+/// `pent_profile::safe`.
+fn judge_line(settings: &pent_settings::JudgeSettings, models: &[String]) -> (bool, String) {
     let server = settings.server.as_ref().map_or("", |s| s.url());
     let mode = settings.mode().name();
-    let models = tokio::task::spawn_blocking(move || judge.models()).await;
-    match (models, &settings.model) {
-        (Ok(Ok(models)), Some(model)) if models.iter().any(|m| m == model.as_str()) => {
-            ui::ok(format!("judge {model} on {server} (mode {mode})"));
+    let list = models
+        .iter()
+        .map(|m| pent_profile::safe(m).into_owned())
+        .collect::<Vec<_>>()
+        .join(", ");
+    match &settings.model {
+        Some(model) => {
+            let shown = pent_profile::safe(model.as_str());
+            if models.iter().any(|m| m == model.as_str()) {
+                (true, format!("judge {shown} on {server} (mode {mode})"))
+            } else {
+                (
+                    false,
+                    format!("judge: the server {server} does not list the model {shown}; it lists: {list}"),
+                )
+            }
         }
-        (Ok(Ok(models)), Some(model)) => ui::warn(format!(
-            "judge: the server {server} does not list the model {}; it lists: {}",
-            pent_profile::safe(model.as_str()),
-            models.join(", ")
-        )),
-        (Ok(Ok(models)), None) => ui::ok(format!(
-            "judge on {server} (mode {mode}), with the model of the server: {}",
-            models.join(", ")
-        )),
-        (Ok(Err(e)), _) => ui::warn(format!("judge: {e}; the human answers each question")),
-        (Err(e), _) => ui::warn(format!("judge: the check failed: {e}")),
+        None => (
+            true,
+            format!("judge on {server} (mode {mode}), with the model of the server: {list}"),
+        ),
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)] // a test fails on a value that it must not get
+mod tests {
+    use super::*;
+
+    /// The model of the settings matches the name that the server sends,
+    /// also with a format character in it, and the line shows each name
+    /// only through `safe`.
+    #[test]
+    fn the_judge_line_compares_the_names_as_the_server_sends_them() {
+        let settings = pent_settings::PentConfig::parse(
+            "[judge]\nserver = \"http://127.0.0.1:8012\"\nmodel = \"qw\\u200ben\"\n",
+        )
+        .unwrap()
+        .judge;
+        let (ok, line) = judge_line(&settings, &["qw\u{200b}en".to_string()]);
+        assert!(ok, "{line}");
+        assert!(!line.contains('\u{200b}'), "{line}");
+        let (ok, line) = judge_line(&settings, &["other\u{1b}[2J".to_string()]);
+        assert!(!ok);
+        assert!(!line.contains('\u{1b}'), "{line}");
     }
 }

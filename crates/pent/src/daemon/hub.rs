@@ -232,9 +232,20 @@ pub(crate) struct Hub {
     writes: tokio::sync::Mutex<()>,
     /// The count of new questions, for the notification hook.
     new_questions: watch::Sender<u64>,
-    /// The judge, when its model is loaded.
+    /// The judge, when the settings name one.
     judge: std::sync::OnceLock<JudgeHandle>,
+    /// The places for a call to the judge: a burst of questions waits
+    /// here, and does not open a connection to the server for each one.
+    judge_slots: tokio::sync::Semaphore,
 }
+
+/// The longest wait of a run for the answer to its proposal: the longest
+/// deadline of a question. Then the run starts with no grant.
+pub(crate) const PROPOSAL_DEADLINE: std::time::Duration = pent_profile::MAX_DEADLINE;
+
+/// The most calls to the judge at one time. A llama.cpp server answers few
+/// requests at one time; the others only wait at the server.
+pub(crate) const JUDGE_CALLS: usize = 2;
 
 /// The judge of pentd and its mode.
 pub(crate) struct JudgeHandle {
@@ -283,13 +294,9 @@ impl Drop for ConnectionGuard {
 }
 
 impl Hub {
-    /// A new hub. `rules` is `None` when pent cannot find the rule files;
-    /// then an answer with the scope `remember` holds only for this run.
-    /// `classes` is `None` when pent does not know the home directory; then
-    /// pentd refuses each question with `NoAnswer`.
-    /// Give the hub the judge, when its model is loaded, and ask it about
-    /// each open question that came during the load. A second judge
-    /// changes nothing. Call it inside the runtime of pentd.
+    /// Give the hub the judge, and ask it about each open question that
+    /// came before. A second judge changes nothing. Call it inside the
+    /// runtime of pentd.
     pub(crate) fn set_judge(self: &Arc<Self>, judge: JudgeHandle) {
         if self.judge.set(judge).is_err() {
             tracing::debug!("pentd has a judge already");
@@ -316,6 +323,10 @@ impl Hub {
         }
     }
 
+    /// A new hub. `rules` is `None` when pent cannot find the rule files;
+    /// then an answer with the scope `remember` holds only for this run.
+    /// `classes` is `None` when pent does not know the home directory; then
+    /// pentd refuses each question with `NoAnswer`.
     pub(crate) fn new(rules: Option<RuleStore>, classes: Option<Classes>) -> Arc<Self> {
         Arc::new(Self {
             state: Mutex::new(State {
@@ -334,6 +345,7 @@ impl Hub {
             writes: tokio::sync::Mutex::new(()),
             new_questions: watch::Sender::new(0),
             judge: std::sync::OnceLock::new(),
+            judge_slots: tokio::sync::Semaphore::new(JUDGE_CALLS),
         })
     }
 
@@ -646,11 +658,22 @@ impl Hub {
         let Some(judge) = self.judge.get() else {
             return;
         };
+        let Some(ticket) = self.lock().queue.begin_consult(question.id) else {
+            return;
+        };
         let advisor = Arc::clone(&judge.advisor);
         let mode = judge.mode;
         let store = self.rules.clone();
         let hub = Arc::clone(self);
         tokio::spawn(async move {
+            let Ok(_slot) = hub.judge_slots.acquire().await else {
+                return;
+            };
+            // The question can close, or get a newer consult, while this one
+            // waits for a place: then the judge has nothing to do.
+            if !hub.lock().queue.is_consult(question.id, ticket) {
+                return;
+            }
             let asked = question.clone();
             let answer = tokio::task::spawn_blocking(move || {
                 let ask = &asked.ask;
@@ -672,7 +695,7 @@ impl Hub {
             })
             .await;
             match answer {
-                Ok(Ok(answer)) => hub.advised(&question, answer, mode).await,
+                Ok(Ok(answer)) => hub.advised(&question, answer, mode, ticket).await,
                 Ok(Err(e)) => tracing::warn!("question {}: {e}", question.id),
                 Err(e) => tracing::error!("question {}: the judge failed: {e}", question.id),
             }
@@ -689,6 +712,7 @@ impl Hub {
         question: &pent_profile::Question,
         answer: crate::judge::advice::Answer,
         mode: pent_settings::JudgeMode,
+        ticket: u32,
     ) {
         let advice = pent_profile::Advice {
             id: question.id,
@@ -698,8 +722,8 @@ impl Hub {
         };
         {
             let mut state = self.lock();
-            if !state.queue.set_advice(&advice) {
-                // A human answered first.
+            if !state.queue.set_advice(&advice, ticket) {
+                // A human answered first, or a newer consult runs.
                 return;
             }
             broadcast(
@@ -1028,6 +1052,12 @@ impl Hub {
                     broadcast(&mut state.watchers, &batch);
                     state.proposals.insert(id, (proposal, session_box));
                     hub.new_questions.send_modify(|n| *n = n.wrapping_add(1));
+                    // With no answer in time, the run starts with no grant.
+                    let expiring = Arc::clone(&hub);
+                    tokio::spawn(async move {
+                        tokio::time::sleep(PROPOSAL_DEADLINE).await;
+                        expiring.expire_proposal(id);
+                    });
                 }
             }
         });
@@ -1038,7 +1068,9 @@ impl Hub {
     /// directly below `/` or of the home directory: no command needs such a
     /// grant, and a small model writes them. In the mode `auto` it also
     /// drops a sensitive target and a subtree that holds a sensitive place:
-    /// only the human answers for them, during the run.
+    /// only the human answers for them, during the run. A prediction names
+    /// only files and domains, so a Unix socket or a port goes in each
+    /// mode.
     fn screen(
         &self,
         targets: Vec<pent_profile::ProposedTarget>,
@@ -1050,8 +1082,12 @@ impl Hub {
         targets
             .into_iter()
             .filter(|p| {
-                let pent_profile::Target::File { kind, width } = &p.target else {
-                    return true;
+                let (kind, width) = match &p.target {
+                    pent_profile::Target::File { kind, width } => (kind, width),
+                    pent_profile::Target::Domain(_) => return true,
+                    pent_profile::Target::UnixSocket(_) | pent_profile::Target::Localhost(_) => {
+                        return false
+                    }
                 };
                 let (pent_profile::PathWidth::Exact(base) | pent_profile::PathWidth::Subtree(base)) =
                     width;
@@ -1127,6 +1163,22 @@ impl Hub {
             source: Source::Human,
         })));
         self.close_proposal(outbox, accept.id);
+    }
+
+    /// Close the proposal `id` when nobody answered it in
+    /// [`PROPOSAL_DEADLINE`]: the session gets no grant and starts, and
+    /// each watcher learns that the proposal is closed.
+    fn expire_proposal(&self, id: pent_profile::ProposalId) {
+        let mut state = self.lock();
+        let Some((_, session_box)) = state.proposals.remove(&id) else {
+            return;
+        };
+        tracing::info!("proposal {id}: no answer in time; the run starts with no grant");
+        session_box.send(Batch::of(&Message::Granted(pent_profile::Granted {
+            targets: Vec::new(),
+            source: Source::Human,
+        })));
+        broadcast(&mut state.watchers, &Batch::of(&Message::ProposalDone(id)));
     }
 
     /// Tell each watcher and `outbox` that the proposal `id` is closed.
@@ -1648,6 +1700,38 @@ mod tests {
         }
     }
 
+    /// A judge that takes 50 ms for each advice, and counts the calls that
+    /// run at one time.
+    #[derive(Default)]
+    struct SlowJudge {
+        now: std::sync::atomic::AtomicUsize,
+        most: std::sync::atomic::AtomicUsize,
+        done: std::sync::atomic::AtomicUsize,
+    }
+
+    impl crate::judge::Advisor for SlowJudge {
+        fn advise(
+            &self,
+            _case: &crate::judge::advice::Case<'_>,
+            _mode: pent_settings::JudgeMode,
+        ) -> Result<crate::judge::advice::Answer, crate::judge::JudgeError> {
+            use std::sync::atomic::Ordering::SeqCst;
+            let now = self.now.fetch_add(1, SeqCst) + 1;
+            self.most.fetch_max(now, SeqCst);
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            self.now.fetch_sub(1, SeqCst);
+            self.done.fetch_add(1, SeqCst);
+            Err(crate::judge::JudgeError::Infer("slow".into()))
+        }
+
+        fn predict(
+            &self,
+            _prediction: &crate::judge::advice::Prediction<'_>,
+        ) -> Result<Vec<pent_profile::ProposedTarget>, crate::judge::JudgeError> {
+            Ok(Vec::new())
+        }
+    }
+
     fn fake(choice: pent_profile::Choice, width: u16) -> Arc<FakeJudge> {
         Arc::new(FakeJudge {
             answer: crate::judge::advice::Answer {
@@ -1683,6 +1767,8 @@ mod tests {
         "read /home/u/.config/pent/pent.toml",
         "read /home/u/.ssh/id_ed25519",
         "domain crates.io",
+        "unix-socket /run/docker.sock",
+        "localhost 2375",
     ];
 
     /// Hold a session of `cargo` and send `Predict`.
@@ -2071,6 +2157,66 @@ mod tests {
                 .any(|m| matches!(m, Message::Advice(a) if a.id == id)),
             "{got:?}"
         );
+    }
+
+    /// A proposal with no answer closes at its deadline: the session gets
+    /// no grant and starts, and each watcher learns that it closed.
+    #[tokio::test(start_paused = true)]
+    async fn a_proposal_with_no_answer_closes_at_its_deadline() {
+        let state = tempfile::tempdir().unwrap();
+        let hub = judged_hub(
+            state.path(),
+            predicting(PREDICTED),
+            pent_settings::JudgeMode::Recommend,
+        );
+        let (watcher, mut watched, _c) = Outbox::new();
+        hub.handle(&mut Role::Client, &watcher, Message::Watch)
+            .await;
+        let (_role, _session, mut rx) = predict_in(&hub).await;
+        let got = wait_for(&mut rx, |m| {
+            m.iter().any(|m| matches!(m, Message::Proposal(_)))
+        })
+        .await;
+        assert!(granted(&got).is_none(), "the session must wait");
+        let id = got
+            .iter()
+            .find_map(|m| match m {
+                Message::Proposal(p) => Some(p.id),
+                _ => None,
+            })
+            .unwrap();
+        drain(&mut watched);
+        tokio::time::sleep(PROPOSAL_DEADLINE - std::time::Duration::from_secs(1)).await;
+        assert!(granted(&messages(&mut rx)).is_none(), "too early");
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        let g = granted(&messages(&mut rx)).unwrap();
+        assert!(g.targets.is_empty());
+        assert_eq!(messages(&mut watched), [Message::ProposalDone(id)]);
+        assert!(hub.lock().proposals.is_empty());
+    }
+
+    /// A burst of questions calls the judge at most [`JUDGE_CALLS`] at one
+    /// time; each question still gets its call.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_burst_of_questions_calls_the_judge_a_few_at_a_time() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let hub = hub_with(None);
+        let mut held = Vec::new();
+        for i in 0..6 {
+            held.push(ask_file(&hub, &format!("/home/u/proj/{i}.rs")).await);
+        }
+        let judge = Arc::new(SlowJudge::default());
+        hub.set_judge(JudgeHandle {
+            advisor: judge.clone(),
+            mode: pent_settings::JudgeMode::Recommend,
+        });
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+        while judge.done.load(SeqCst) < 6 && tokio::time::Instant::now() < deadline {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert_eq!(judge.done.load(SeqCst), 6);
+        assert!(judge.most.load(SeqCst) <= JUDGE_CALLS, "{}", judge.most.load(SeqCst));
+        drop(held);
     }
 
     /// In the mode `auto` the judge decides a normal access: the session

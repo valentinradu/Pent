@@ -215,7 +215,8 @@ pub(crate) fn predict_grammar() -> String {
 }
 
 /// Read the lines of a prediction. A line that is not `KIND TARGET REASON`
-/// with a target of a rule (an absolute normal path after `~/`, a valid
+/// with a kind of the grammar (`read`, `write`, `exec`, `list`, `domain`)
+/// and a target of a rule (an absolute normal path after `~/`, a valid
 /// domain, no wildcard over a public suffix) is dropped, so are the
 /// repeats, and the list keeps at most [`pent_profile::MAX_PROPOSED`].
 pub(crate) fn parse_prediction(text: &str, home: Option<&std::path::Path>) -> Vec<ProposedTarget> {
@@ -226,6 +227,11 @@ pub(crate) fn parse_prediction(text: &str, home: Option<&std::path::Path>) -> Ve
         else {
             continue;
         };
+        // The kinds of the grammar only: a server that ignores the grammar
+        // cannot propose a Unix socket or a port.
+        if !matches!(kind, "read" | "write" | "exec" | "list" | "domain") {
+            continue;
+        }
         let value = match (value.strip_prefix("~/"), home) {
             (Some(rest), Some(home)) => home.join(rest).display().to_string(),
             (Some(_), None) => continue,
@@ -362,6 +368,8 @@ mod tests {
                     read relative/x no root\n\
                     read /home/u/../etc/passwd not normal\n\
                     delete /home/u no such kind\n\
+                    unix-socket /run/docker.sock not in the grammar\n\
+                    localhost 2375 not in the grammar\n\
                     read ~/.cargo/registry/** a repeat\n\
                     read /usr/share/doc\n";
         let got = parse_prediction(text, Some(home));

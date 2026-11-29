@@ -67,21 +67,17 @@ pub(crate) fn settings() -> Result<pent_settings::JudgeSettings, String> {
         .map_err(|e| e.to_string())
 }
 
-/// Give `hub` the judge of the global settings, before pentd accepts a
-/// connection: a run that asks at once must find its judge. pentd does not
-/// wait for the server: the server can start later, and each question that
-/// finds no server goes to the human. A settings file or a key file that
-/// pentd cannot read gives an error in the log, and pentd runs without a
-/// judge.
-pub(crate) fn configure(hub: &Arc<crate::daemon::hub::Hub>) {
-    let settings = match settings() {
-        Ok(settings) => settings,
-        Err(e) => {
-            tracing::error!("pentd cannot read the judge settings: {e}; it runs without a judge");
-            return;
-        }
-    };
-    match server::from_settings(&settings) {
+/// Give `hub` the judge of `settings`, the global settings that pentd read
+/// at its start, before pentd accepts a connection: a run that asks at once
+/// must find its judge. pentd does not wait for the server: the server can
+/// start later, and each question that finds no server goes to the human.
+/// A key file that pentd cannot read gives an error in the log, and pentd
+/// runs without a judge.
+pub(crate) fn configure(
+    hub: &Arc<crate::daemon::hub::Hub>,
+    settings: &pent_settings::JudgeSettings,
+) {
+    match server::from_settings(settings) {
         Ok(Some(judge)) => {
             tracing::info!(
                 "the judge is {} on {} (mode {})",

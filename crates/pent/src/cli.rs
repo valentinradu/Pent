@@ -236,7 +236,8 @@ pub(crate) struct RunArgs {
 
     /// Start at once, with no grants of the judge before the start. Without
     /// this flag, a run of a key with no rules asks the judge first; in the
-    /// mode "recommend" the run waits for your answer to its proposal
+    /// mode "recommend" the run waits for your answer to its proposal (at
+    /// most 600 s; then it starts with no grant)
     #[arg(long)]
     pub no_proposals: bool,
 
