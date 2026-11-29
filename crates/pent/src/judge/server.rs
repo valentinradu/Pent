@@ -4,10 +4,12 @@
 //!
 //! pentd sends the messages and the grammar of [`super::advice`] to the
 //! OpenAI-compatible `/v1/chat/completions`, with greedy sampling, and
-//! reads the text of the answer with the parsers of [`super::advice`]. The
-//! server is untrusted: another process of the user can serve the port. So
-//! the reply has a limit of bytes and of time, `pent_proxy::parse_reply`
-//! reads it, and the parsers check the answer again.
+//! reads the text of the answer with the parsers of [`super::advice`].
+//! pentd talks only to a server of its own user or of root
+//! ([`super::peer`]). The server is still untrusted: another process of
+//! the user can serve the port. So the reply has a limit of bytes and of
+//! time, `super::http::parse_reply` reads it, and the parsers check the
+//! answer again.
 
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
@@ -190,10 +192,12 @@ impl ServerJudge {
             .checked_add(self.timeout)
             .ok_or(JudgeError::Reply("the limit of time is too large"))?;
         let (mut stream, addr) = connect(self.server.addrs()).map_err(io)?;
+        // The key and the case go only to a server of this user or of root.
+        super::peer::check(&stream, pent_settings::current_uid())?;
         let text = request(method, path, addr, self.key.as_ref(), body);
         write_request(&mut stream, text.as_bytes(), deadline).map_err(io)?;
         let raw = read_reply(&mut stream, deadline).map_err(io)?;
-        let pent_proxy::HttpReply { status, body } = pent_proxy::parse_reply(&raw)?;
+        let super::http::HttpReply { status, body } = super::http::parse_reply(&raw)?;
         let json: Option<serde_json::Value> = serde_json::from_slice(&body).ok();
         if status != 200 {
             let message = json
@@ -292,8 +296,8 @@ fn write_request(
     Ok(())
 }
 
-/// Read the reply until the end of the stream, at most [`MAX_REPLY`] bytes,
-/// until `deadline`.
+/// Read the reply until it is whole ([`super::http::is_complete`]) or the
+/// stream ends, at most [`MAX_REPLY`] bytes, until `deadline`.
 fn read_reply(stream: &mut TcpStream, deadline: Instant) -> std::io::Result<Vec<u8>> {
     let mut raw = Vec::new();
     let mut chunk = [0_u8; 8192];
@@ -319,6 +323,11 @@ fn read_reply(stream: &mut TcpStream, deadline: Instant) -> std::io::Result<Vec<
             ));
         }
         raw.extend_from_slice(chunk.get(..n).unwrap_or_default());
+        // A server that keeps the connection open after a whole reply
+        // does not hold the read until the deadline.
+        if super::http::is_complete(&raw) {
+            return Ok(raw);
+        }
     }
 }
 
@@ -558,6 +567,22 @@ mod tests {
             assert_eq!(kind, want, "{shown}: {got:?}");
             thread.join().unwrap();
         }
+    }
+
+    /// A server that sends a whole reply and keeps the connection open
+    /// does not hold the read until the deadline.
+    #[test]
+    fn a_whole_reply_ends_the_read_on_an_open_connection() {
+        let (server, thread) = fake(ok(&answer("allow 0 it fits")), Duration::from_secs(2));
+        let started = Instant::now();
+        let got = advise(&judge(server), &fixture());
+        assert!(got.is_ok(), "{got:?}");
+        assert!(
+            started.elapsed() < Duration::from_millis(400),
+            "{:?}",
+            started.elapsed()
+        );
+        thread.join().unwrap();
     }
 
     /// A server that takes the connection and reads nothing cannot hold

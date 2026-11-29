@@ -600,8 +600,8 @@ section 14 of the design has their results.
   trait `Advisor` that calls a local `llama-server` (for example under
   `llama-swap`, as on the machine of the user: `localhost:8012`).
   - Files: `pent/src/judge/server.rs` (`ServerJudge`, `ApiKey`, the HTTP
-    client, `from_settings`); `pent_proxy::parse_reply`, with the fuzz
-    target `http_reply`; the fuzz target `target_text` of step 7.3; `judge::configure`; `JudgeSettings`,
+    client, `from_settings`); `judge/http.rs` (`parse_reply`), with the fuzz
+    target `judge_reply` (`crates/pent/fuzz`); the fuzz target `target_text` of step 7.3; `judge::configure`; `JudgeSettings`,
     `JudgeServer`, `JudgeModel` and `JudgeMode::name` in `pent-settings`;
     `Classifier::with_pent_ports`, `Classes::of_user`, `HeldBack::PentPort`,
     `open_flag_ports`; the judge in `pent check`; the tests
@@ -741,6 +741,15 @@ a choice between keeping and dropping the judge) went with the decision.
     `the_judge_only_advises` and `the_judge_never_decides` hold the new
     claim (JU-12). Kept for step 7.9: `Target::from_str` and the fuzz
     target `target_text`, which only the tests read now.
+  - The review of step 7.5 (2026-11-29) gave 10 findings, each with a
+    fix: pentd sends the key and the case only to a server of its own
+    user or of root (JU-7); at most four consults for one question, and a
+    repeated reason of the agent changes nothing; an old
+    `mode = "recommend"` loads (only `auto` is an error); a rule on a
+    socket of pent stays out of the sandbox at the start; the read stops
+    at a whole reply (JU-8); two documents named old tests; the reader of
+    the reply moved from `pent-proxy` into `pent`; two simplifications of
+    the hub.
 - [ ] **7.6 The judge out of reach of the sandbox** (request of the user,
   2026-11-29). By default no sandboxed process can change the model, the
   server or the settings of the judge, so that no program can get a

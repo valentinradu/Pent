@@ -105,7 +105,14 @@ pub(crate) async fn check(cwd: PathBuf) -> Result<(), CliError> {
     match crate::judge::settings() {
         Ok(settings) => match crate::judge::server::from_settings(&settings) {
             Ok(None) => ui::status("judge", "none (no [judge] server in pent.toml)"),
-            Ok(Some(judge)) => check_judge(&settings, judge).await,
+            Ok(Some(judge)) => {
+                if settings.mode.is_some() {
+                    ui::warn(
+                        "judge: `mode` has no effect now; remove it from [judge] in pent.toml",
+                    );
+                }
+                check_judge(&settings, judge).await;
+            }
             Err(e) => {
                 ui::error(e.to_string());
                 all_ok = false;

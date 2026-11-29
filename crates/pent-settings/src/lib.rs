@@ -411,6 +411,10 @@ pub struct JudgeSettings {
     /// directory.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api_key_file: Option<PathBuf>,
+    /// The mode of older versions. Only `recommend`, the behavior of today,
+    /// is valid; it has no effect, and `pent check` says so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<OldJudgeMode>,
 }
 
 impl JudgeSettings {
@@ -418,6 +422,38 @@ impl JudgeSettings {
     #[must_use]
     pub fn api_key_path(&self) -> Option<PathBuf> {
         self.api_key_file.as_deref().map(expand_home)
+    }
+}
+
+/// The mode of the judge asks for a behavior that pent does not have.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[error(
+    "pent has no judge mode `{0}` now: the judge only advises, and the human decides each \
+     question; remove `mode` from [judge]"
+)]
+pub struct BadJudgeMode(String);
+
+/// The value `recommend` of the old `[judge] mode`: the judge advises and
+/// the human decides, as the judge does now in each case.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct OldJudgeMode;
+
+impl TryFrom<String> for OldJudgeMode {
+    type Error = BadJudgeMode;
+
+    fn try_from(mode: String) -> Result<Self, Self::Error> {
+        if mode == "recommend" {
+            Ok(Self)
+        } else {
+            Err(BadJudgeMode(mode))
+        }
+    }
+}
+
+impl From<OldJudgeMode> for String {
+    fn from(_: OldJudgeMode) -> Self {
+        "recommend".to_string()
     }
 }
 
@@ -629,11 +665,6 @@ const MOVED_KEYS: &[(&str, &str, &str)] = &[
         "`domain_allowlist` moved to profiles; record one with `pent watch`",
     ),
     (
-        "judge",
-        "mode",
-        "`[judge] mode` was removed: the judge only advises, and the human decides each question",
-    ),
-    (
         "sandbox",
         "network",
         "`sandbox.network` was removed; the profile sets the network mode, \
@@ -789,11 +820,14 @@ mod tests {
             PentConfig::parse("").unwrap().judge,
             JudgeSettings::default()
         );
-        // The human decides each question: an old `mode` gets a message.
-        let old = PentConfig::parse("[judge]\nmode = \"auto\"\n");
+        // `recommend` asks for the behavior of today: it loads.
+        let old = PentConfig::parse("[judge]\nmode = \"recommend\"\n").unwrap();
+        assert_eq!(old.judge.mode, Some(OldJudgeMode));
+        // `auto` asks for a behavior that is gone: an error that says why.
+        let auto = PentConfig::parse("[judge]\nmode = \"auto\"\n");
         assert!(
-            matches!(&old, Err(SettingsError::MovedKey { message, .. }) if message.contains("the human decides")),
-            "{old:?}"
+            matches!(&auto, Err(e) if e.to_string().contains("pent has no judge mode `auto` now")),
+            "{auto:?}"
         );
         for bad in [
             "[judge]\nmodel = \"\"\n",

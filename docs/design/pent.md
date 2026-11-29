@@ -320,6 +320,9 @@ api_key_file = "~/.config/llama-swap/api-key"   # when the server has a key
 - **The sandbox never reaches the server.** The port of the judge is in the
   pent class for the sandboxed program, so no answer opens it: else the
   program could talk to the model, or make `llama-swap` load other models.
+- **The owner of the server.** pentd sends the key and the case only to a
+  server of its own user or of root (the owner of the socket in
+  `/proc/net/tcp`): another user can listen on a free port above 1024.
 - **Each answer is untrusted.** Another process of the user can serve the
   port. pent checks each answer with its own parser, as for a model in the
   process.

@@ -16,7 +16,7 @@ The scope is every parser that reads bytes which an attacker chooses:
 | The profile document and the draft | `crates/pent-profile/src/{doc.rs,render.rs}` | The recorder, thus the watched program |
 | The event line of the watch log | `crates/pent-profile/src/event.rs` | A program with write access to the state directory |
 | The text of a target (`Target::from_str`) | `crates/pent-profile/src/rule.rs` | The judge model, which reads text of the program |
-| The HTTP reply of the judge server (`parse_reply`) | `crates/pent-proxy/src/http_reply.rs` | The process that serves the port of the judge |
+| The HTTP reply of the judge server (`parse_reply`) | `crates/pent/src/judge/http.rs` | The process that serves the port of the judge |
 
 A finding has a test. A test that passes proves the behaviour of today. A
 test that fails holds the secure assertion and has the mark

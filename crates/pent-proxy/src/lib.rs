@@ -71,7 +71,6 @@
 
 mod dns;
 mod filter;
-mod http_reply;
 mod inspect;
 mod netaddr;
 mod proxy;
@@ -81,7 +80,6 @@ mod test_support;
 
 pub use dns::{DnsServer, DnsServerConfig};
 pub use filter::{normalize_hostname, DomainFilter, DomainMatch, DomainNameError};
-pub use http_reply::{parse_reply, HttpReply, HttpReplyError};
 pub use netaddr::PrivateDestinations;
 pub use proxy::{TcpProxy, TcpProxyConfig};
 pub use server::{
