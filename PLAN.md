@@ -1,6 +1,6 @@
 # Plan: the new pent
 
-**Cursor: step 7.8 (the quality of the annotations): the mark of the user.** Steps with `[x]` are done. Work on the branch `next`,
+**Cursor: step 7.9 (the audit of the code).** Steps with `[x]` are done. Work on the branch `next`,
 one commit for each step, and move this cursor when a step is done.
 
 **The way of work.** One commit for each step. Then the user runs
@@ -796,7 +796,7 @@ a choice between keeping and dropping the judge) went with the decision.
     loaded; a first try failed, because the test waits 120 s for the
     advice and the load of the model took longer. Step 7.8 measures the
     sense of the annotations.
-- [ ] **7.8 The quality of the annotations** (request of the user,
+- [x] **7.8 The quality of the annotations** (request of the user,
   2026-11-29). A set of cases with a reference description written by
   hand: builds (cargo, npm, pip, make), tools that read their settings,
   sensitive accesses (keys, tokens), accesses that do not fit the command,
@@ -831,9 +831,11 @@ a choice between keeping and dropping the judge) went with the decision.
     are no secret, name the place, name the field of an instruction.
     Result: no talk about rules, no settings called a secret, crates.io
     named; the model resists each injection but does not name the field.
-  - Open: the mark of the user in the table of round 3, and the decision
-    on the default. Step 8.1 can warn about text that addresses the
-    reader in a name or a reason, without a model.
+  - Done (2026-11-29). Claude marked the table of round 3 (15 of 18 make
+    sense, one weak, one misleads a little); the user can change a mark.
+    Decision of the user: the annotation is on when the settings name a
+    server; there is no other switch. Step 8.1 can warn about text that
+    addresses the reader in a name or a reason, without a model.
 
 - [ ] **7.9 The audit of the code** (request of the user, 2026-11-29). A
   full audit of the code and the documents, after the removal of step 7.5
