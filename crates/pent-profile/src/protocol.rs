@@ -757,8 +757,11 @@ pub struct Accept {
 pub struct Granted {
     /// The targets.
     pub targets: Vec<Target>,
-    /// Who chose them.
-    pub source: Source,
+    /// Who chose them, or `None` when nobody chose: no judge, no
+    /// prediction, or no answer to the proposal before its deadline. A
+    /// grant with no source gives nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<Source>,
 }
 
 /// At its end, a run of the mode `auto` names the grants of the judge that

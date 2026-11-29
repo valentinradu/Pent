@@ -50,20 +50,22 @@ impl Classes {
     /// of pent ([`super::server::pent_dirs`]), and from the settings of the
     /// judge its port and the file of its API key. The key file is in the
     /// class also before it exists, and with its links resolved (see
-    /// [`Classes::new`]); a key path that is a directory adds nothing, so a
-    /// wrong setting cannot hide a whole tree. The sandbox thus never
+    /// [`Classes::new`]); a key path that is a directory or relative adds
+    /// nothing, so a wrong setting cannot hide a whole tree, and pentd and
+    /// `pent run` (in other directories) see the same class. pentd refuses
+    /// a relative key path ([`crate::judge::server::ApiKey::read`]). The sandbox thus never
     /// reaches the server of the judge or reads its key.
     pub(crate) fn of_user(home: &Path, judge: &pent_settings::JudgeSettings) -> Self {
         let mut dirs = super::server::pent_dirs();
         dirs.extend(
             judge
                 .api_key_path()
-                .filter(|p| !p.is_dir()),
+                .filter(|p| p.is_absolute() && !p.is_dir()),
         );
         let ports: Vec<NonZeroU16> = judge
             .server
             .iter()
-            .filter_map(|s| NonZeroU16::new(s.addr().port()))
+            .filter_map(|s| NonZeroU16::new(s.port()))
             .collect();
         Self::new(home, &dirs).with_pent_ports(&ports)
     }
@@ -278,6 +280,8 @@ mod tests {
             .judge;
             Classes::of_user(Path::new("/home/u"), &judge)
         };
+        let relative = with_key(Path::new("api-key"));
+        assert_eq!(relative.decide(&read(&std::env::current_dir().unwrap().join("api-key"))).0, Class::Normal);
         let later = tmp.path().join("later-key");
         assert_eq!(with_key(&later).decide(&read(&later)).0, Class::Pent);
         let link = tmp.path().join("link-key");

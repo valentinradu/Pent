@@ -439,21 +439,30 @@ pub struct BadJudgeServer(String);
 
 /// The address of a llama.cpp server on loopback, from a URL
 /// `http://HOST:PORT` (the port 80 when the URL has none). The host is
-/// `127.0.0.1`, `[::1]` or `localhost` (that is, `127.0.0.1`, with no
-/// lookup): the cases hold paths and command lines, and they stay on the
-/// machine. pent talks plain HTTP: there is no TLS on loopback.
+/// `127.0.0.1`, `[::1]` or `localhost` (that is, `127.0.0.1` and then
+/// `[::1]`, with no lookup): the cases hold paths and command lines, and
+/// they stay on the machine. pent talks plain HTTP: there is no TLS on
+/// loopback.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct JudgeServer {
     url: String,
-    addr: std::net::SocketAddr,
+    /// The addresses to try, in order: one, or two for `localhost`.
+    addrs: Vec<std::net::SocketAddr>,
+    port: u16,
 }
 
 impl JudgeServer {
-    /// The address of the server.
+    /// The addresses of the server, in the order to try them.
     #[must_use]
-    pub const fn addr(&self) -> std::net::SocketAddr {
-        self.addr
+    pub fn addrs(&self) -> &[std::net::SocketAddr] {
+        &self.addrs
+    }
+
+    /// The port of the server.
+    #[must_use]
+    pub const fn port(&self) -> u16 {
+        self.port
     }
 
     /// The URL as the settings file gives it.
@@ -482,16 +491,23 @@ impl TryFrom<String> for JudgeServer {
             }
             _ => (rest, 80),
         };
-        let ip = match host {
-            "127.0.0.1" | "localhost" => std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
-            "[::1]" => std::net::IpAddr::V6(std::net::Ipv6Addr::LOCALHOST),
+        let v4 = std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST);
+        let v6 = std::net::IpAddr::V6(std::net::Ipv6Addr::LOCALHOST);
+        let ips = match host {
+            "127.0.0.1" => vec![v4],
+            "[::1]" => vec![v6],
+            "localhost" => vec![v4, v6],
             _ => return Err(bad()),
         };
         if port == 0 {
             return Err(bad());
         }
         Ok(Self {
-            addr: std::net::SocketAddr::new(ip, port),
+            addrs: ips
+                .into_iter()
+                .map(|ip| std::net::SocketAddr::new(ip, port))
+                .collect(),
+            port,
             url,
         })
     }
@@ -817,21 +833,26 @@ mod tests {
         )
         .unwrap();
         let server = config.judge.server.unwrap();
-        assert_eq!(server.addr(), "127.0.0.1:8012".parse().unwrap());
+        assert_eq!(server.addrs(), ["127.0.0.1:8012".parse().unwrap()]);
+        assert_eq!(server.port(), 8012);
         assert_eq!(server.url(), "http://127.0.0.1:8012");
         assert_eq!(config.judge.model.unwrap().as_str(), "qwen");
         assert_eq!(
             config.judge.api_key_file.as_deref(),
             Some(Path::new("/k/api-key"))
         );
-        for (url, addr) in [
-            ("http://localhost:8012/", "127.0.0.1:8012"),
-            ("http://[::1]:9000", "[::1]:9000"),
-            ("http://[::1]", "[::1]:80"),
-            ("http://127.0.0.1", "127.0.0.1:80"),
+        for (url, addrs) in [
+            (
+                "http://localhost:8012/",
+                &["127.0.0.1:8012", "[::1]:8012"][..],
+            ),
+            ("http://[::1]:9000", &["[::1]:9000"][..]),
+            ("http://[::1]", &["[::1]:80"][..]),
+            ("http://127.0.0.1", &["127.0.0.1:80"][..]),
         ] {
             let server = JudgeServer::try_from(url.to_string()).unwrap();
-            assert_eq!(server.addr(), addr.parse().unwrap(), "{url}");
+            let want: Vec<std::net::SocketAddr> = addrs.iter().map(|a| a.parse().unwrap()).collect();
+            assert_eq!(server.addrs(), want, "{url}");
         }
         for url in [
             "https://127.0.0.1:8012",

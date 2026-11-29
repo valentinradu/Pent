@@ -206,12 +206,26 @@ struct State {
     /// The proposals of the judge that wait for the human, with the
     /// connection of the session that waits for them.
     proposals: HashMap<pent_profile::ProposalId, (pent_profile::Proposal, Outbox)>,
+    /// The deadline timer of each open proposal. A proposal that closes in
+    /// another way stops its timer ([`State::take_proposal`]).
+    proposal_timers: HashMap<pent_profile::ProposalId, tokio::task::AbortHandle>,
     /// The grants that the judge gave each session in the mode `auto`. Only
     /// these can become rules at the end of the run.
     predicted: HashMap<SessionId, Vec<Target>>,
 }
 
 impl State {
+    /// Remove the open proposal `id`, and stop its deadline timer.
+    fn take_proposal(
+        &mut self,
+        id: pent_profile::ProposalId,
+    ) -> Option<(pent_profile::Proposal, Outbox)> {
+        if let Some(timer) = self.proposal_timers.remove(&id) {
+            timer.abort();
+        }
+        self.proposals.remove(&id)
+    }
+
     /// Return true if `outbox` is a watcher.
     fn watches(&self, outbox: &Outbox) -> bool {
         self.watchers.iter().any(|w| w.same(outbox))
@@ -302,24 +316,35 @@ impl Hub {
             tracing::debug!("pentd has a judge already");
             return;
         }
-        let waiting: Vec<(pent_profile::Question, Vec<String>)> = {
+        type Waiting = (
+            pent_profile::Question,
+            Vec<String>,
+            Option<pent_profile::AgentReason>,
+        );
+        let waiting: Vec<Waiting> = {
             let state = self.lock();
+            let advised: std::collections::HashSet<QuestionId> =
+                state.queue.advices().map(|a| a.id).collect();
+            let mut reasons: HashMap<QuestionId, pent_profile::AgentReason> =
+                state.queue.skips().map(|s| (s.id, s.reason)).collect();
             state
                 .queue
                 .open()
-                .filter(|q| !state.queue.advices().any(|a| a.id == q.id))
+                .filter(|q| !advised.contains(&q.id))
                 .map(|q| {
                     let command = state
                         .denials
                         .info(q.ask.session)
                         .map(|info| info.command)
                         .unwrap_or_default();
-                    (q.clone(), command)
+                    (q.clone(), command, reasons.remove(&q.id))
                 })
                 .collect()
         };
-        for (question, command) in waiting {
-            self.consult(question, command, None);
+        // A question with a skip of the agent keeps its reason, so the
+        // judge reads it, as after a skip (see `skip`).
+        for (question, command, reason) in waiting {
+            self.consult(question, command, reason);
         }
     }
 
@@ -337,6 +362,7 @@ impl Hub {
                 pending: Vec::new(),
                 pending_lost: 0,
                 proposals: HashMap::new(),
+                proposal_timers: HashMap::new(),
                 predicted: HashMap::new(),
             }),
             activity: watch::Sender::new(Activity::default()),
@@ -811,8 +837,9 @@ impl Hub {
         outbox.send(batch.clone());
         broadcast(&mut state.watchers, &batch);
         // In the mode `recommend` the judge reads the reason of the agent
-        // and gives its advice again. In the mode `auto` it decided
-        // already: `skip` is no choice there.
+        // and gives its advice again. In the mode `auto` the judge does not
+        // read the reason, which can steer it to allow: a consult that
+        // still runs or waits for a place can decide, as without the skip.
         let recommends = self
             .judge
             .get()
@@ -963,7 +990,7 @@ impl Hub {
         let none = || {
             Batch::of(&Message::Granted(pent_profile::Granted {
                 targets: Vec::new(),
-                source: Source::Human,
+                source: None,
             }))
         };
         let Some(judge) = self.judge.get() else {
@@ -991,14 +1018,26 @@ impl Hub {
         tokio::spawn(async move {
             let ask_key = key.clone();
             let ask_command = command.clone();
+            let rules_key = key.clone();
+            let known = tokio::task::spawn_blocking(move || {
+                store
+                    .and_then(|s| s.load(&rules_key).ok())
+                    .is_some_and(|set| !set.rules.is_empty())
+            })
+            .await
+            .unwrap_or(false);
+            if known {
+                // The rules of the key hold what earlier runs needed, and
+                // a known program starts at once, with no wait for a place.
+                session_box.send(none());
+                return;
+            }
+            // A prediction takes a place as an advice does (JUDGE_CALLS).
+            let Ok(_slot) = hub.judge_slots.acquire().await else {
+                session_box.send(none());
+                return;
+            };
             let predicted = tokio::task::spawn_blocking(move || {
-                let known = store
-                    .and_then(|s| s.load(&ask_key).ok())
-                    .is_some_and(|set| !set.rules.is_empty());
-                if known {
-                    // The rules of the key hold what earlier runs needed.
-                    return Ok(Vec::new());
-                }
                 let home = dirs::home_dir();
                 advisor.predict(&crate::judge::advice::Prediction {
                     key: &ask_key,
@@ -1033,7 +1072,7 @@ impl Hub {
                     state.predicted.insert(session, grants.clone());
                     session_box.send(Batch::of(&Message::Granted(pent_profile::Granted {
                         targets: grants,
-                        source: Source::Model,
+                        source: Some(Source::Model),
                     })));
                 }
                 pent_settings::JudgeMode::Recommend => {
@@ -1053,11 +1092,15 @@ impl Hub {
                     state.proposals.insert(id, (proposal, session_box));
                     hub.new_questions.send_modify(|n| *n = n.wrapping_add(1));
                     // With no answer in time, the run starts with no grant.
-                    let expiring = Arc::clone(&hub);
-                    tokio::spawn(async move {
+                    // The timer holds no strong reference to the hub.
+                    let expiring = Arc::downgrade(&hub);
+                    let timer = tokio::spawn(async move {
                         tokio::time::sleep(PROPOSAL_DEADLINE).await;
-                        expiring.expire_proposal(id);
+                        if let Some(hub) = expiring.upgrade() {
+                            hub.expire_proposal(id);
+                        }
                     });
+                    state.proposal_timers.insert(id, timer.abort_handle());
                 }
             }
         });
@@ -1124,7 +1167,7 @@ impl Hub {
     /// that the proposal is closed.
     async fn accept(&self, outbox: &Outbox, accept: pent_profile::Accept) {
         let _write = self.writes.lock().await;
-        let Some((proposal, session_box)) = self.lock().proposals.remove(&accept.id) else {
+        let Some((proposal, session_box)) = self.lock().take_proposal(accept.id) else {
             reject(outbox, None, RejectReason::UnknownQuestion);
             return;
         };
@@ -1135,7 +1178,7 @@ impl Hub {
                 reject(outbox, None, RejectReason::BadWidth);
                 session_box.send(Batch::of(&Message::Granted(pent_profile::Granted {
                     targets: Vec::new(),
-                    source: Source::Human,
+                    source: Some(Source::Human),
                 })));
                 self.close_proposal(outbox, accept.id);
                 return;
@@ -1160,7 +1203,7 @@ impl Hub {
         }
         session_box.send(Batch::of(&Message::Granted(pent_profile::Granted {
             targets,
-            source: Source::Human,
+            source: Some(Source::Human),
         })));
         self.close_proposal(outbox, accept.id);
     }
@@ -1170,13 +1213,16 @@ impl Hub {
     /// each watcher learns that the proposal is closed.
     fn expire_proposal(&self, id: pent_profile::ProposalId) {
         let mut state = self.lock();
-        let Some((_, session_box)) = state.proposals.remove(&id) else {
+        // The caller is the timer of this proposal: to stop it changes
+        // nothing, because it ends here.
+        let Some((_, session_box)) = state.take_proposal(id) else {
             return;
         };
         tracing::info!("proposal {id}: no answer in time; the run starts with no grant");
+        // Nobody chose: the source is empty.
         session_box.send(Batch::of(&Message::Granted(pent_profile::Granted {
             targets: Vec::new(),
-            source: Source::Human,
+            source: None,
         })));
         broadcast(&mut state.watchers, &Batch::of(&Message::ProposalDone(id)));
     }
@@ -1230,7 +1276,7 @@ impl Hub {
                 .map(|(pid, _)| *pid)
                 .collect();
             for pid in closed {
-                state.proposals.remove(&pid);
+                state.take_proposal(pid);
                 broadcast(&mut state.watchers, &Batch::of(&Message::ProposalDone(pid)));
             }
             state.queue.end_session(id, now);
@@ -1863,7 +1909,7 @@ mod tests {
             names,
             ["read /home/u/.cargo/registry/**", "domain crates.io"]
         );
-        assert_eq!(g.source, Source::Model);
+        assert_eq!(g.source, Some(Source::Model));
 
         let used = pent_profile::Used {
             targets: vec![
@@ -1963,9 +2009,11 @@ mod tests {
         let g = granted(&messages(&mut rx)).unwrap();
         let names: Vec<String> = g.targets.iter().map(ToString::to_string).collect();
         assert_eq!(names, ["read /home/u/.cargo/registry/**"]);
-        assert_eq!(g.source, Source::Human);
+        assert_eq!(g.source, Some(Source::Human));
         assert_eq!(messages(&mut rx_c), [Message::ProposalDone(proposal.id)]);
         assert_eq!(messages(&mut watched), [Message::ProposalDone(proposal.id)]);
+        // The answer stops the deadline timer of the proposal.
+        assert!(hub.lock().proposal_timers.is_empty());
         let dirs = pent_settings::PentDirs::from_vars(
             None,
             Some(state.path().into()),
@@ -2191,8 +2239,10 @@ mod tests {
         tokio::time::sleep(std::time::Duration::from_secs(2)).await;
         let g = granted(&messages(&mut rx)).unwrap();
         assert!(g.targets.is_empty());
+        assert_eq!(g.source, None, "nobody chose");
         assert_eq!(messages(&mut watched), [Message::ProposalDone(id)]);
         assert!(hub.lock().proposals.is_empty());
+        assert!(hub.lock().proposal_timers.is_empty());
     }
 
     /// A burst of questions calls the judge at most [`JUDGE_CALLS`] at one

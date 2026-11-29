@@ -145,7 +145,7 @@ impl Decider {
             }
             None => pent_profile::Granted {
                 targets: Vec::new(),
-                source: Source::Human,
+                source: None,
             },
         }
     }
@@ -166,12 +166,16 @@ impl Decider {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         predicted.rules = RuleSet::new(self.rules.key.clone());
-        predicted.source = granted.source;
+        // A grant with no source gives nothing: nobody chose it.
+        let Some(source) = granted.source else {
+            return;
+        };
+        predicted.source = source;
         for target in granted.targets {
             predicted.rules.rules.push(Rule {
                 target,
                 decision: Decision::Allow,
-                source: granted.source,
+                source,
                 created: SystemTime::now(),
             });
         }
@@ -1767,7 +1771,7 @@ mod tests {
         let grant: Target = "read /home/u/proj/**".parse().unwrap();
         chain.set_predicted(pent_profile::Granted {
             targets: vec![grant.clone()],
-            source: Source::Model,
+            source: Some(Source::Model),
         });
         assert_eq!(
             chain.known(&read("/home/u/proj/secret/key")),
@@ -1786,14 +1790,21 @@ mod tests {
 
         // A grant that the human accepted is a rule already: no `Used`.
         chain.set_predicted(pent_profile::Granted {
-            targets: vec![grant],
-            source: Source::Human,
+            targets: vec![grant.clone()],
+            source: Some(Source::Human),
         });
         assert_eq!(
             chain.known(&request),
             Some(DecidedBy::Predicted(Decision::Allow))
         );
         assert!(chain.used_predictions().is_empty());
+
+        // A grant with no source gives nothing: nobody chose it.
+        chain.set_predicted(pent_profile::Granted {
+            targets: vec![grant],
+            source: None,
+        });
+        assert_eq!(chain.known(&request), None);
     }
 
     #[test]

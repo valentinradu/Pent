@@ -125,7 +125,7 @@ enum Command {
 fn no_grants() -> Granted {
     Granted {
         targets: Vec::new(),
-        source: Source::Human,
+        source: None,
     }
 }
 
@@ -846,7 +846,7 @@ mod tests {
                 });
                 let granted = Message::Granted(Granted {
                     targets: vec!["domain crates.io".parse().unwrap()],
-                    source: Source::Human,
+                    source: Some(Source::Human),
                 });
                 for m in [proposal, granted] {
                     write

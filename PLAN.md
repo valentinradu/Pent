@@ -638,6 +638,14 @@ section 14 of the design has their results.
       the write and the read; one read of the settings in pentd; the
       names of the models compared as the server sends them; two doc
       comments.
+    - The second review (2026-11-29) gave 10 findings, each with a fix: a
+      prediction takes a place of the judge too; an old advice stays
+      until a newer one comes; the timer of a proposal stops at its close
+      and holds a `Weak` of the hub; a grant has no source when nobody
+      chose (`Granted.source` is optional); `localhost` tries `127.0.0.1`
+      and then `[::1]`; a relative key path is not in the pent class;
+      `set_judge` keeps the reason of a skip; a comment; the unwraps of
+      the measurement test of step 7.4.
     - Open: the other ports of `llama-swap` (one for each model) are not
       in the pent class. The mutation checks of the grammar, the chunked
       body and the message of the server wait (decision of the user).
