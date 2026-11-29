@@ -95,13 +95,14 @@ pub(crate) fn case_json(case: &Case<'_>) -> String {
     .to_string()
 }
 
-/// The grammar of the annotation (GBNF of llama.cpp): one sentence of at
-/// most [`MAX_NOTE`] bytes of plain characters, which starts with a letter
-/// and ends with a period, so the model stops.
+/// The grammar of the annotation (GBNF of llama.cpp): one line of at most
+/// [`MAX_NOTE`] bytes of plain characters that starts with a letter. The
+/// period is in the set, because paths and domains hold it; the model ends
+/// the line with its own end token, or at the limit.
 pub(crate) fn grammar() -> String {
     format!(
-        "root ::= [a-zA-Z] [a-zA-Z0-9 ,;:()/_+'*~@=-]{{0,{}}} \".\"\n",
-        MAX_NOTE.saturating_sub(2)
+        "root ::= [a-zA-Z] [a-zA-Z0-9 .,;:()/_+'*~@=-]{{0,{}}}\n",
+        MAX_NOTE.saturating_sub(1)
     )
 }
 
@@ -129,14 +130,15 @@ mod tests {
         }
     }
 
-    /// The grammar gives one sentence of plain characters with a limit of
-    /// bytes, and no choice or width.
+    /// The grammar gives one line of plain characters with a limit of
+    /// bytes, with the period of a path, and no choice or width.
     #[test]
-    fn the_grammar_is_one_sentence_with_a_limit() {
+    fn the_grammar_is_one_line_with_a_limit() {
         let g = grammar();
         assert!(g.starts_with("root ::= [a-zA-Z] "), "{g}");
-        assert!(g.contains(&format!("{{0,{}}}", MAX_NOTE - 2)), "{g}");
-        assert!(g.trim_end().ends_with(r#" ".""#), "{g}");
+        assert!(g.contains(&format!("{{0,{}}}", MAX_NOTE - 1)), "{g}");
+        // A path or a domain holds a period: the set has it.
+        assert!(g.contains(" ."), "{g}");
         assert!(!g.contains("allow") && !g.contains("width"), "{g}");
     }
 

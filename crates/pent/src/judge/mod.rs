@@ -16,6 +16,8 @@
 pub(crate) mod advice;
 pub(crate) mod http;
 mod peer;
+#[cfg(test)]
+mod quality;
 pub(crate) mod server;
 
 use std::sync::Arc;

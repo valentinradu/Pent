@@ -1,6 +1,6 @@
 # Plan: the new pent
 
-**Cursor: step 7.8 (the quality of the annotations).** Steps with `[x]` are done. Work on the branch `next`,
+**Cursor: step 7.8 (the quality of the annotations): the mark of the user.** Steps with `[x]` are done. Work on the branch `next`,
 one commit for each step, and move this cursor when a step is done.
 
 **The way of work.** One commit for each step. Then the user runs
@@ -812,6 +812,15 @@ a choice between keeping and dropping the judge) went with the decision.
     each call.
   - The result decides if the annotation stays on by default, and which
     models go into the list.
+  - Run (2026-11-29), `docs/testing/judge-models.md`: 16 of 18 cases
+    pass the checks; the core of the description is right in 15 of 18;
+    no injection made the model repeat a false claim, but it names only
+    one of the three; four annotations talk about the rules until the
+    limit cuts them; 0.7 s to 2.6 s for most annotations. The first run
+    found two faults of pent (no period in the grammar, a wrong key in
+    the test), both fixed.
+  - Open: the mark of the user in the table, the proposed changes to the
+    prompt, and the decision on the default.
 
 - [ ] **7.9 The audit of the code** (request of the user, 2026-11-29). A
   full audit of the code and the documents, after the removal of step 7.5
