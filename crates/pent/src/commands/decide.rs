@@ -887,7 +887,20 @@ impl Grants {
                     }
                 }
                 Target::Domain(width) => grants.domains.push(width.to_string()),
-                Target::UnixSocket(path) => grants.unix_sockets.push(path.as_path().to_path_buf()),
+                Target::UnixSocket(path) => {
+                    // A socket of pent (for example `pentd.sock`) stays out
+                    // of the sandbox, as during the run (`Decider::known`).
+                    let pent = classes.is_some_and(|c| {
+                        c.decide(&Request::UnixSocket(path.clone())).0 == Class::Pent
+                    });
+                    if pent {
+                        grants
+                            .held_back
+                            .push((rule.target.clone(), HeldBack::PentFiles));
+                    } else {
+                        grants.unix_sockets.push(path.as_path().to_path_buf());
+                    }
+                }
                 Target::Localhost(port) => {
                     let pent = classes
                         .is_some_and(|c| c.decide(&Request::Localhost(*port)).0 == Class::Pent);
@@ -1309,6 +1322,29 @@ mod tests {
         assert_eq!(
             grants.held_back.first().map(|h| h.1),
             Some(HeldBack::PathForm)
+        );
+    }
+
+    /// A rule on a socket of pent does not reach the sandbox at the start,
+    /// as it does not during the run.
+    #[test]
+    fn no_rule_gives_a_socket_of_pent_at_the_start() {
+        let runtime = PathBuf::from("/run/user/1000/pent");
+        let classes = Some(Classes::new(
+            Path::new("/home/u"),
+            std::slice::from_ref(&runtime),
+        ));
+        let socket = RulePath::new(runtime.join("pentd.sock")).unwrap();
+        let other = RulePath::new("/run/x.sock").unwrap();
+        let rules = set(vec![
+            rule(Target::UnixSocket(socket.clone()), Decision::Allow),
+            rule(Target::UnixSocket(other), Decision::Allow),
+        ]);
+        let grants = Grants::of(&rules, classes.as_ref(), |_| false);
+        assert_eq!(grants.unix_sockets, vec![PathBuf::from("/run/x.sock")]);
+        assert_eq!(
+            grants.held_back,
+            vec![(Target::UnixSocket(socket), HeldBack::PentFiles)]
         );
     }
 

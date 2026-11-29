@@ -710,7 +710,7 @@ impl Hub {
                 return;
             }
         };
-        self.apply(Some(outbox), plan, Answerer::Client).await;
+        self.apply(outbox, plan, Answerer::Client).await;
     }
 
     /// The deny of the agent of `session` for its question `id`
@@ -727,23 +727,29 @@ impl Hub {
                 return;
             }
         };
-        self.apply(Some(outbox), plan, Answerer::Session).await;
+        self.apply(outbox, plan, Answerer::Session).await;
     }
 
     /// Keep the reason of a skip of the agent of `session`, and send the
-    /// skip to the session and to each watcher.
+    /// skip to the session, and to each watcher when the reason is new.
     fn skip(self: &Arc<Self>, session: SessionId, outbox: &Outbox, skip: Skip) {
         let mut state = self.lock();
-        if let Err(reason) = state.queue.skip(session, &skip) {
-            reject(outbox, Some(skip.id), reason);
-            return;
-        }
+        let new = match state.queue.skip(session, &skip) {
+            Ok(new) => new,
+            Err(reason) => {
+                reject(outbox, Some(skip.id), reason);
+                return;
+            }
+        };
         let batch = Batch::of(&Message::Skip(skip.clone()));
         outbox.send(batch.clone());
+        // A repeat of the same reason goes to no watcher and to no judge.
+        if !new {
+            return;
+        }
         broadcast(&mut state.watchers, &batch);
         // The judge reads the reason of the agent and gives its advice
-        // again. The advice decides nothing.
-        let recommends = self.judge.get().is_some();
+        // again (at most `MAX_CONSULTS` times). The advice decides nothing.
         let question = state.queue.question(skip.id).cloned();
         let command = state
             .denials
@@ -751,7 +757,7 @@ impl Hub {
             .map(|info| info.command)
             .unwrap_or_default();
         drop(state);
-        if let (true, Some(question)) = (recommends, question) {
+        if let Some(question) = question {
             self.consult(question, command, Some(skip.reason));
         }
     }
@@ -759,7 +765,7 @@ impl Hub {
     /// Resolve the checked answer `plan`, write its rule for `remember`,
     /// and send the verdicts. The caller holds `writes` when the scope is
     /// `remember`.
-    async fn apply(&self, outbox: Option<&Outbox>, plan: Plan, answerer: Answerer) {
+    async fn apply(&self, outbox: &Outbox, plan: Plan, answerer: Answerer) {
         let answer_id = plan.id;
         let scope = match plan.scope {
             Scope::Remember if self.write_rule(&plan).await => Scope::Remember,
@@ -793,14 +799,12 @@ impl Hub {
         // A watcher gets the verdicts with the other watchers, and a
         // session gets them as the session of its question; one copy is
         // enough.
-        if outbox.is_some_and(|o| answerer == Answerer::Client && !state.watches(o)) {
+        if answerer == Answerer::Client && !state.watches(outbox) {
             to_answerer.0.push_str(&to_watchers.0);
         }
         // The answerer gets its batch first: when it watches, its
         // `RuleNotKept` must come before the verdicts of the broadcast.
-        if let Some(outbox) = outbox {
-            outbox.send(to_answerer);
-        }
+        outbox.send(to_answerer);
         broadcast(&mut state.watchers, &to_watchers);
     }
 

@@ -1,5 +1,8 @@
-//! The reader of an HTTP/1 reply from a local server: the server of the
-//! judge of pentd (`docs/design/pent.md`, section 8.1).
+//! The reader of an HTTP/1 reply from the server of the judge of pentd
+//! (`docs/design/pent.md`, section 8.1).
+//!
+//! The module needs only `thiserror`, so the fuzz target `judge_reply`
+//! (`crates/pent/fuzz`) includes this file as it is.
 //!
 //! Another process of the user can serve the port of the judge, so each
 //! byte of the reply is untrusted. The reader takes the whole reply of a
@@ -11,7 +14,7 @@ use thiserror::Error;
 
 /// A reply that the reader cannot read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
-pub enum HttpReplyError {
+pub(crate) enum HttpReplyError {
     /// The headers have no end (`\r\n\r\n`).
     #[error("no end of the headers")]
     NoHeaderEnd,
@@ -34,18 +37,25 @@ pub enum HttpReplyError {
 
 /// The status and the body of an HTTP/1 reply.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct HttpReply {
+pub(crate) struct HttpReply {
     /// The status code.
-    pub status: u16,
+    pub(crate) status: u16,
     /// The body, with a `chunked` body put back together.
-    pub body: Vec<u8>,
+    pub(crate) body: Vec<u8>,
 }
 
-/// Read the whole reply `raw`.
-///
-/// # Errors
-/// Returns an [`HttpReplyError`] when `raw` is not a complete HTTP/1 reply.
-pub fn parse_reply(raw: &[u8]) -> Result<HttpReply, HttpReplyError> {
+/// How the body of a reply ends.
+enum Framing {
+    /// `Transfer-Encoding: chunked`: at the last chunk.
+    Chunked,
+    /// `Content-Length`: after this many bytes.
+    Length(usize),
+    /// Neither: at the end of the connection.
+    Close,
+}
+
+/// The status, the framing and the bytes after the headers of `raw`.
+fn head(raw: &[u8]) -> Result<(u16, Framing, &[u8]), HttpReplyError> {
     let end = find(raw, b"\r\n\r\n").ok_or(HttpReplyError::NoHeaderEnd)?;
     let head = std::str::from_utf8(raw.get(..end).unwrap_or_default())
         .map_err(|_| HttpReplyError::HeaderNotUtf8)?;
@@ -71,15 +81,43 @@ pub fn parse_reply(raw: &[u8]) -> Result<HttpReply, HttpReplyError> {
             length = Some(value.parse().map_err(|_| HttpReplyError::BadLength)?);
         }
     }
-    let body = if chunked {
-        dechunk(body)?
-    } else {
-        match length {
-            Some(n) => body.get(..n).ok_or(HttpReplyError::ShortBody)?.to_vec(),
-            None => body.to_vec(),
-        }
+    let framing = match (chunked, length) {
+        (true, _) => Framing::Chunked,
+        (false, Some(n)) => Framing::Length(n),
+        (false, None) => Framing::Close,
+    };
+    Ok((status, framing, body))
+}
+
+/// Read the whole reply `raw`.
+///
+/// # Errors
+/// Returns an [`HttpReplyError`] when `raw` is not a complete HTTP/1 reply.
+pub(crate) fn parse_reply(raw: &[u8]) -> Result<HttpReply, HttpReplyError> {
+    let (status, framing, body) = head(raw)?;
+    let body = match framing {
+        Framing::Chunked => dechunk(body)?,
+        Framing::Length(n) => body.get(..n).ok_or(HttpReplyError::ShortBody)?.to_vec(),
+        Framing::Close => body.to_vec(),
     };
     Ok(HttpReply { status, body })
+}
+
+/// Return true if `raw` holds a whole reply whose body ends by its own
+/// framing (`Content-Length` or the last chunk), or headers that cannot be
+/// read: the reader can stop, also when the server keeps the connection
+/// open. A reply with neither framing ends only at the end of the
+/// connection.
+pub(crate) fn is_complete(raw: &[u8]) -> bool {
+    match head(raw) {
+        // A bad chunk and a chunk that did not come yet look the same: the
+        // reader waits, at most until its deadline.
+        Ok((_, Framing::Chunked, body)) => dechunk(body).is_ok(),
+        Ok((_, Framing::Length(n), body)) => body.len() >= n,
+        Ok((_, Framing::Close, _)) => false,
+        Err(HttpReplyError::NoHeaderEnd) => false,
+        Err(_) => true,
+    }
 }
 
 /// The body of `Transfer-Encoding: chunked`.
@@ -138,6 +176,26 @@ mod tests {
                 body: b"abcde".to_vec()
             })
         );
+    }
+
+    #[test]
+    fn a_reply_is_complete_at_its_length_or_its_last_chunk() {
+        assert!(!is_complete(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n"));
+        assert!(!is_complete(
+            b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{"
+        ));
+        assert!(is_complete(
+            b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}"
+        ));
+        let chunked = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\n{}\r\n";
+        assert!(!is_complete(chunked));
+        let mut whole = chunked.to_vec();
+        whole.extend_from_slice(b"0\r\n\r\n");
+        assert!(is_complete(&whole));
+        // No framing: only the end of the connection ends the body.
+        assert!(!is_complete(b"HTTP/1.1 200 OK\r\n\r\n{}"));
+        // Headers that cannot be read end the read at once.
+        assert!(is_complete(b"hello\r\n\r\n"));
     }
 
     #[test]

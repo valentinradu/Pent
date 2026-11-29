@@ -14,6 +14,8 @@
 //! (`PLAN.md`, the decision of 2026-11-29).
 
 pub(crate) mod advice;
+pub(crate) mod http;
+mod peer;
 pub(crate) mod server;
 
 use std::sync::Arc;
@@ -42,7 +44,11 @@ pub(crate) enum JudgeError {
     Reply(&'static str),
     /// The reply of the server is not HTTP/1 that pent reads.
     #[error("the judge server sends a reply that pent cannot read: {0}")]
-    Http(#[from] pent_proxy::HttpReplyError),
+    Http(#[from] http::HttpReplyError),
+    /// Another user owns the server on the port of the judge, or pentd
+    /// cannot find its owner: pentd sends it nothing.
+    #[error("pentd does not trust the judge server: {0}")]
+    Owner(String),
     /// The file of the API key is not usable.
     #[error("the API key file {} of the judge: {reason}", path.display())]
     Key {

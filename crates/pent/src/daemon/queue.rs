@@ -59,6 +59,10 @@ struct Entry {
     advised: u32,
 }
 
+/// The most consults of the judge for one question: the first one, and
+/// one for each of three new reasons of the agent.
+pub(crate) const MAX_CONSULTS: u32 = 4;
+
 /// The most open questions of one session. A run waits on far fewer; the
 /// limit stops a faulty run from making pentd grow without a limit.
 pub(crate) const MAX_OPEN_PER_SESSION: usize = 1024;
@@ -361,27 +365,36 @@ impl Queue {
     }
 
     /// Keep the reason of a skip of the agent of `session`. A later skip
-    /// of the same question replaces the reason.
+    /// of the same question replaces the reason. Returns true when the
+    /// reason is new: a repeat of the same reason changes nothing.
     ///
     /// # Errors
     /// Returns `UnknownQuestion` when the question is not an open question
     /// of `session`.
-    pub(crate) fn skip(&mut self, session: SessionId, skip: &Skip) -> Result<(), RejectReason> {
+    pub(crate) fn skip(&mut self, session: SessionId, skip: &Skip) -> Result<bool, RejectReason> {
         self.own_entry(session, skip.id)?;
         let entry = self
             .seq_of
             .get(&skip.id)
             .and_then(|seq| self.open.get_mut(seq))
             .ok_or(RejectReason::UnknownQuestion)?;
+        if entry.reason.as_ref() == Some(&skip.reason) {
+            return Ok(false);
+        }
         entry.reason = Some(skip.reason.clone());
-        Ok(())
+        Ok(true)
     }
 
     /// Start a new consult of the judge for the open question `id`, and
-    /// return its number. Returns `None` when the question is not open.
+    /// return its number. Returns `None` when the question is not open, or
+    /// when it had [`MAX_CONSULTS`] consults: the skips of an agent cannot
+    /// keep the judge busy with one question.
     pub(crate) fn begin_consult(&mut self, id: QuestionId) -> Option<u32> {
         let entry = self.entry_mut(id)?;
-        entry.consult = entry.consult.wrapping_add(1);
+        if entry.consult >= MAX_CONSULTS {
+            return None;
+        }
+        entry.consult = entry.consult.saturating_add(1);
         Some(entry.consult)
     }
 
@@ -610,6 +623,25 @@ mod tests {
         assert!(q
             .begin_consult(QuestionId(a.id.0.wrapping_add(1)))
             .is_none());
+    }
+
+    /// A question has at most `MAX_CONSULTS` consults, and a skip with the
+    /// same reason again is no new reason.
+    #[test]
+    fn the_consults_of_one_question_have_a_limit() {
+        let mut q = Queue::default();
+        let (a, _) = q.ask(S1, &key("cargo"), read("/home/u/a")).unwrap();
+        for _ in 0..MAX_CONSULTS {
+            assert!(q.begin_consult(a.id).is_some());
+        }
+        assert!(q.begin_consult(a.id).is_none());
+        let skip = |why: &str| Skip {
+            id: a.id,
+            reason: AgentReason::try_from(why.to_string()).unwrap(),
+        };
+        assert_eq!(q.skip(S1, &skip("one")), Ok(true));
+        assert_eq!(q.skip(S1, &skip("one")), Ok(false));
+        assert_eq!(q.skip(S1, &skip("two")), Ok(true));
     }
 
     #[test]

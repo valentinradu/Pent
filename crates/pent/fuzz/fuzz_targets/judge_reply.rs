@@ -10,7 +10,14 @@
 
 use arbitrary::Arbitrary;
 use libfuzzer_sys::fuzz_target;
-use pent_proxy::{parse_reply, HttpReply};
+
+// The reader is private to the binary of pent; it needs only `thiserror`,
+// so the target includes its file as it is.
+#[path = "../../src/judge/http.rs"]
+#[allow(dead_code)] // `is_complete` has its own unit test in pent
+mod http;
+
+use http::{parse_reply, HttpReply};
 
 #[derive(Debug, Arbitrary)]
 struct Built {
