@@ -324,8 +324,8 @@ mode   = "recommend"               # or "auto"
 ### 8.2 Where the model comes from
 
 The user installs the server and the model. The documentation lists the
-models that we tested and the size that fits a judge. Pent downloads
-nothing.
+models that we tested and the size that fits a judge
+(`docs/testing/judge-models.md`). Pent downloads nothing.
 
 ### 8.3 Input and output
 

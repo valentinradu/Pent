@@ -1,6 +1,6 @@
 # Plan: the new pent
 
-**Cursor: step 7.4 (tested models).** Steps with `[x]` are done. Work on the branch `next`,
+**Cursor: step 7.5 (the tests of the judge).** Steps with `[x]` are done. Work on the branch `next`,
 one commit for each step, and move this cursor when a step is done.
 
 **The way of work.** One commit for each step. Then the user runs
@@ -698,9 +698,21 @@ section 14 of the design has their results.
       starts at once. In `pent monitor` each grant starts unmarked.
     - pentd checks the judge before its first connection (a race: a run
       that asked at once found no judge).
-- [ ] **7.4 Tested models.** Test models on a llama.cpp server (for example
-  1.5B to 3B, and larger ones on a GPU), measure their time for an advice
-  and a prediction, and list them in the docs. Pent downloads nothing.
+- [x] **7.4 Tested models.** Test models on a llama.cpp server, measure
+  their time for an advice and a prediction, and list them in the docs.
+  Pent downloads nothing.
+  - Files: `docs/testing/judge-models.md`; the test
+    `measure_the_judge_of_the_environment` (ignored by default).
+  - Decisions (2026-11-29): the user chose to test only
+    `qwen3.6-35b-a3b`, the model of the user's `llama-swap`.
+  - Result: an advice takes below 1 s (61.6 s when the server loads the
+    model first), a prediction about 7 s. The advice refuses too much
+    (the registry and the index of cargo) but resists the injection. The
+    predictions are too wide for the mode `auto` (`read /etc/passwd` for
+    `echo`, `exec /usr/bin/curl` for `npm install`).
+  - Open for step 7.5: the prompts of the advice and the prediction, a
+    narrower screen or no prediction in the mode `auto`, and the first
+    load that is longer than `ANSWER_TIMEOUT`.
 - [ ] **7.5 The tests of the judge.** A set of requests with injections in
   the paths, the names and the reason of the agent, and requests where the
   right answer is `skip`. The result decides which models go into the
