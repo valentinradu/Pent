@@ -31,8 +31,6 @@ pub(crate) const MAX_EVENTS: usize = 2000;
 pub(crate) enum Tab {
     /// The open questions.
     Questions,
-    /// The proposals of the judge before a run.
-    Proposals,
     /// The events of the sessions.
     Events,
     /// The saved rules.
@@ -41,7 +39,7 @@ pub(crate) enum Tab {
 
 impl Tab {
     /// The tabs, in the order of the screen.
-    pub(crate) const ALL: [Self; 4] = [Self::Questions, Self::Proposals, Self::Events, Self::Rules];
+    pub(crate) const ALL: [Self; 3] = [Self::Questions, Self::Events, Self::Rules];
 
     /// The tab after this one, or before it for `back`.
     fn next(self, back: bool) -> Self {
@@ -106,13 +104,6 @@ pub(crate) struct Model {
     reasons: HashMap<QuestionId, pent_profile::AgentReason>,
     /// The advice of the judge for each question that has one.
     advices: HashMap<QuestionId, pent_profile::Advice>,
-    /// The open proposals of the judge, in the order of arrival.
-    proposals: Vec<pent_profile::Proposal>,
-    /// The marked grants of each proposal. A grant starts unmarked: the
-    /// human chooses each one.
-    marked: HashMap<pent_profile::ProposalId, std::collections::BTreeSet<usize>>,
-    /// The grant under the cursor: its proposal and its place.
-    cursor: Option<(pent_profile::ProposalId, usize)>,
     selected: Option<QuestionId>,
     scope: Scope,
     details: bool,
@@ -134,9 +125,6 @@ impl Default for Model {
             widths: HashMap::new(),
             reasons: HashMap::new(),
             advices: HashMap::new(),
-            proposals: Vec::new(),
-            marked: HashMap::new(),
-            cursor: None,
             selected: None,
             scope: Scope::Run,
             details: false,
@@ -337,24 +325,6 @@ impl Model {
             Message::Advice(advice) if self.questions.iter().any(|q| q.id == advice.id) => {
                 self.advices.insert(advice.id, advice);
             }
-            Message::Proposal(proposal) => {
-                let id = proposal.id;
-                match self.proposals.iter_mut().find(|p| p.id == id) {
-                    Some(old) => *old = proposal,
-                    None => self.proposals.push(proposal),
-                }
-                if self.cursor.is_none() {
-                    self.cursor = Some((id, 0));
-                }
-                self.status = Some(format!("{id}: the judge proposes grants (tab Proposals)"));
-            }
-            Message::ProposalDone(id) => {
-                self.proposals.retain(|p| p.id != id);
-                self.marked.remove(&id);
-                if self.cursor.is_some_and(|(c, _)| c == id) {
-                    self.cursor = self.proposals.first().map(|p| (p.id, 0));
-                }
-            }
             _ => {}
         }
         Vec::new()
@@ -381,7 +351,6 @@ impl Model {
         }
         match self.tab {
             Tab::Questions => self.question_key(key),
-            Tab::Proposals => self.proposal_key(key),
             Tab::Events => {
                 self.event_key(key);
                 Vec::new()
@@ -422,101 +391,6 @@ impl Model {
             _ => {}
         }
         Vec::new()
-    }
-
-    /// The open proposals of the judge.
-    pub(crate) fn proposals(&self) -> &[pent_profile::Proposal] {
-        &self.proposals
-    }
-
-    /// Return true if the grant `place` of the proposal `id` is marked.
-    pub(crate) fn is_marked(&self, id: pent_profile::ProposalId, place: usize) -> bool {
-        self.marked.get(&id).is_some_and(|m| m.contains(&place))
-    }
-
-    /// The grant under the cursor.
-    pub(crate) const fn cursor(&self) -> Option<(pent_profile::ProposalId, usize)> {
-        self.cursor
-    }
-
-    /// Each grant of the open proposals, in the order of the screen.
-    fn grants(&self) -> Vec<(pent_profile::ProposalId, usize)> {
-        self.proposals
-            .iter()
-            .flat_map(|p| (0..p.targets.len()).map(move |i| (p.id, i)))
-            .collect()
-    }
-
-    /// A key on the proposals tab: move, mark, accept, reject, scope.
-    fn proposal_key(&mut self, key: Key) -> Vec<Action> {
-        let grants = self.grants();
-        let at = self
-            .cursor
-            .and_then(|c| grants.iter().position(|g| *g == c));
-        match key {
-            Key::Up | Key::Char('k') => {
-                let i = at.map_or(0, |i| i.saturating_sub(1));
-                self.cursor = grants.get(i).copied();
-            }
-            Key::Down | Key::Char('j') => {
-                let i = at.map_or(0, |i| {
-                    i.saturating_add(1).min(grants.len().saturating_sub(1))
-                });
-                self.cursor = grants.get(i).copied();
-            }
-            Key::Char(' ') => {
-                if let Some((id, place)) = self.cursor {
-                    let marked = self.marked.entry(id).or_default();
-                    if !marked.remove(&place) {
-                        marked.insert(place);
-                    }
-                }
-            }
-            Key::Char('s') => {
-                self.scope = match self.scope {
-                    Scope::Run => Scope::Remember,
-                    Scope::Remember => Scope::Run,
-                };
-            }
-            Key::Char('a') => return self.answer_proposal(true),
-            Key::Char('r') => return self.answer_proposal(false),
-            _ => {}
-        }
-        Vec::new()
-    }
-
-    /// The answer to the proposal under the cursor: its marked grants, or
-    /// none for a rejection.
-    fn answer_proposal(&mut self, accept: bool) -> Vec<Action> {
-        let Some((id, _)) = self.cursor else {
-            return Vec::new();
-        };
-        let accepted: Vec<MenuIndex> = if accept {
-            self.marked
-                .get(&id)
-                .map(|m| {
-                    m.iter()
-                        .filter_map(|p| u16::try_from(*p).ok())
-                        .map(MenuIndex)
-                        .collect()
-                })
-                .unwrap_or_default()
-        } else {
-            Vec::new()
-        };
-        self.status = Some(format!(
-            "{id}: {} sent",
-            if accepted.is_empty() {
-                "a rejection".to_string()
-            } else {
-                format!("{} grants", accepted.len())
-            }
-        ));
-        vec![Action::Send(Message::Accept(pent_profile::Accept {
-            id,
-            accepted,
-            scope: self.scope,
-        }))]
     }
 
     /// The answer to the selected question.
@@ -889,8 +763,6 @@ pub(crate) mod tests {
         m.apply(Message::EventsDropped(EventsDropped { count: 4 }));
         m.apply(Message::EventsDropped(EventsDropped { count: 1 }));
         assert_eq!(m.dropped(), 5);
-        // The proposals come between the questions and the events.
-        m.key(Key::Tab);
         m.key(Key::Tab);
         assert_eq!(m.tab(), Tab::Events);
         let times = |m: &Model| m.events().iter().map(|e| e.time.0).collect::<Vec<_>>();
@@ -918,8 +790,7 @@ pub(crate) mod tests {
     fn the_rules_tab_loads_the_rules_when_it_opens_and_after_a_kept_answer() {
         let mut m = Model::default();
         assert!(m.key(Key::Tab).is_empty());
-        assert_eq!(m.tab(), Tab::Proposals);
-        assert!(m.key(Key::Tab).is_empty());
+        assert_eq!(m.tab(), Tab::Events);
         assert_eq!(m.key(Key::Tab), [Action::LoadRules]);
         assert_eq!(m.tab(), Tab::Rules);
         assert_eq!(m.apply(verdict(1, Scope::Remember)), [Action::LoadRules]);

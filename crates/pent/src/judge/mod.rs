@@ -8,10 +8,10 @@
 //! ([`advice`]).
 //!
 //! The backend is [`server::ServerJudge`]. The prompts, the grammars and
-//! the parsers are in [`advice`]; the hub (an advice for each question,
-//! the decisions of the mode `auto`, the predictions and the proposals
-//! before a run) knows the judge only through the trait [`Advisor`], so
-//! its tests use a fake judge.
+//! the parsers are in [`advice`]; the hub (an advice for each question)
+//! knows the judge only through the trait [`Advisor`], so its tests use a
+//! fake judge. The judge never decides: the human answers each question
+//! (`PLAN.md`, the decision of 2026-11-29).
 
 pub(crate) mod advice;
 pub(crate) mod server;
@@ -80,45 +80,27 @@ pub(crate) fn configure(
     match server::from_settings(settings) {
         Ok(Some(judge)) => {
             tracing::info!(
-                "the judge is {} on {} (mode {})",
+                "the judge is {} on {}; it advises, and the human decides",
                 settings
                     .model
                     .as_ref()
                     .map_or("the model of the server", |m| m.as_str()),
                 settings.server.as_ref().map_or("", |s| s.url()),
-                settings.mode().name()
             );
-            hub.set_judge(crate::daemon::hub::JudgeHandle {
-                advisor: Arc::new(judge),
-                mode: settings.mode(),
-            });
+            hub.set_judge(Arc::new(judge));
         }
         Ok(None) => tracing::debug!("no judge server in the settings; the human answers"),
         Err(e) => tracing::error!("{e}; pentd runs without a judge"),
     }
 }
 
-/// A judge that answers a case: the server ([`server::ServerJudge`]), or a
-/// fake one in the tests of the hub.
+/// A judge that advises on a case: the server ([`server::ServerJudge`]), or
+/// a fake one in the tests of the hub.
 pub(crate) trait Advisor: Send + Sync {
     /// Advise on one question (see [`advice::Case`]). The call blocks: the
     /// hub runs it outside the threads of the runtime.
     ///
     /// # Errors
     /// Returns `JudgeError::Infer` when no answer fits.
-    fn advise(
-        &self,
-        case: &advice::Case<'_>,
-        mode: pent_settings::JudgeMode,
-    ) -> Result<advice::Answer, JudgeError>;
-
-    /// Predict the grants before a run (see [`advice::Prediction`]). The
-    /// call blocks, as [`Advisor::advise`] does.
-    ///
-    /// # Errors
-    /// Returns `JudgeError::Infer` when the judge fails.
-    fn predict(
-        &self,
-        prediction: &advice::Prediction<'_>,
-    ) -> Result<Vec<pent_profile::ProposedTarget>, JudgeError>;
+    fn advise(&self, case: &advice::Case<'_>) -> Result<advice::Answer, JudgeError>;
 }

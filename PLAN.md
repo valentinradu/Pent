@@ -1,6 +1,6 @@
 # Plan: the new pent
 
-**Cursor: step 7.5 (the tests of the judge).** Steps with `[x]` are done. Work on the branch `next`,
+**Cursor: step 7.6 (the judge out of reach of the sandbox).** Steps with `[x]` are done. Work on the branch `next`,
 one commit for each step, and move this cursor when a step is done.
 
 **The way of work.** One commit for each step. Then the user runs
@@ -722,7 +722,7 @@ access and why the program can need it. Pent shows how good the
 annotations are (step 7.8). The old candidates (a lock of the mode `auto`,
 a choice between keeping and dropping the judge) went with the decision.
 
-- [ ] **7.5 Remove the mode `auto` and the predictions.** Remove
+- [x] **7.5 Remove the mode `auto` and the predictions.** Remove
   `[judge] mode` (the key goes into `MOVED_KEYS` with a message), the
   decisions of the model (`Hub::advised` decides nothing, the source
   `model` of a rule stays only to read old files), the predictions and
@@ -735,6 +735,12 @@ a choice between keeping and dropping the judge) went with the decision.
   - Documents: the design (section 8), JU-13 and JU-17 to JU-21 go, the
     protocol report, the man pages, the README. The fuzz record of
     `protocol_line` is stale.
+  - Done (2026-11-29). Also removed: `Hub::screen`, `Classes::is_home`,
+    `Queue::check_model`, `Answerer::Judge`, `JudgeHandle` (the hub keeps
+    the advisor itself), the tab Proposals. The hub tests
+    `the_judge_only_advises` and `the_judge_never_decides` hold the new
+    claim (JU-12). Kept for step 7.9: `Target::from_str` and the fuzz
+    target `target_text`, which only the tests read now.
 - [ ] **7.6 The judge out of reach of the sandbox** (request of the user,
   2026-11-29). By default no sandboxed process can change the model, the
   server or the settings of the judge, so that no program can get a

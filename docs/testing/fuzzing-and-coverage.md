@@ -138,8 +138,10 @@ messages of the grants before the start and the cause `predicted`;
 the text of a target (`Target::from_str`), which reads the lines of the
 model.
 
-The review of step 7.1b makes the source of `Granted` optional (no source
-when nobody chose); `protocol_line` did not run with it.
+Step 7.5 removes the messages of the grants before the start (`Predict`,
+`Proposal`, `Accept`, `Granted`, `Used`, `ProposalDone`) and the cause
+`predicted`. `Target::from_str` has no reader in the code now, only the
+tests and `target_text`; step 7.9 decides if it stays.
 
 `http_reply` and `target_text` ran for 151 seconds each on 2026-11-29, on
 a NixOS machine with Linux 7.3.3 and a load average of about 40. The first

@@ -56,9 +56,7 @@ the program runs. The answer is the rule, and pent keeps it for the next run.
 ## 3. A run, step by step
 
 1. **The start.** `pent run` makes the namespaces and gives the base. It
-   grafts each rule of this program (section 5.4). When a
-   judge model is set, pentd predicts the needs of the command before the
-   program starts (section 8.4).
+   grafts each rule of this program (section 5.4).
 2. **The run.** The program uses what the base and the rules give, at native
    speed. A new access goes through the chain of deciders (section 7). An
    "allow" grafts the new rule at once, and the program continues.
@@ -148,8 +146,8 @@ create, listing), not at a lookup.
 
 | Class | Examples | Who answers | Width |
 |---|---|---|---|
-| **Normal** | `~/.cargo/registry`, `~/.cache/foo`, `~/notes` | the model (in auto mode) or the human | as the answer says |
-| **Sensitive** (the guard list in `pent-profile/src/guard.rs`) | `~/.ssh/id_*`, `~/.aws/credentials`, `~/.config/gh/hosts.yml`, `~/.bashrc` | only the human; the model only recommends, also in auto mode; the question carries a warning | the exact path |
+| **Normal** | `~/.cargo/registry`, `~/.cache/foo`, `~/notes` | the human | as the answer says |
+| **Sensitive** (the guard list in `pent-profile/src/guard.rs`) | `~/.ssh/id_*`, `~/.aws/credentials`, `~/.config/gh/hosts.yml`, `~/.bashrc` | the human; the question carries a warning | the exact path |
 | **Pent** | `~/.config/pent`, `~/.local/state/pent`, `~/.local/share/pent` | nobody | — |
 
 - **A program can create a token.** `gh auth login` creates
@@ -264,15 +262,15 @@ next layer.
 |---|---|---|---|
 | 1. Fixed rules (the base, the pent class) | yes | yes | yes |
 | 2. The rules | yes | yes | yes |
-| 3. The model, recommend mode | yes (not for a sensitive path) | yes | yes |
-| 3. The model, auto mode | yes (not for a sensitive path) | yes | no |
-| 4. The agent, through `agent.sock` | **no** | yes | yes |
-| 5. The human, in `pent monitor` | yes | yes | — |
+| 3. The agent, through `agent.sock` | **no** | yes | yes |
+| 4. The human, in `pent monitor` | yes | yes | — |
 | The deadline | — | yes | — |
 
 - **An answer has a width and a scope.** The width: the exact path, the
-  parent directory, a subtree, a domain wildcard. The human chooses it, or
-  the model in auto mode. The scope: this run only, or remember.
+  parent directory, a subtree, a domain wildcard. The human chooses it.
+  The scope: this run only, or remember.
+- **The model is no layer.** When a judge is set, it only advises: its
+  advice shows next to a question, and the human decides (section 8).
 - **The deadlines** are per kind: 120 s for a file, a Unix socket or a port;
   20 s for a proxy connection; about 4 s for a DNS query. After the
   deadline, the access gets the error of a refusal, and the question stays
@@ -285,6 +283,12 @@ next layer.
   network access with no question.
 
 ## 8. The judge model
+
+**The model never decides** (decision of the user, 2026-11-29). There is no
+mode `auto` and no prediction before a run: a model cannot know the paths
+of a program that it does not see, and it reads text that the program
+controls. When the user sets a judge, it only advises on each question;
+the human decides.
 
 ### 8.1 Optional, through a local server
 
@@ -300,7 +304,6 @@ human.
 server = "http://127.0.0.1:8012"   # a llama.cpp server, on loopback only
 model  = "qwen2.5-3b"              # the name of the model on that server
 api_key_file = "~/.config/llama-swap/api-key"   # when the server has a key
-mode   = "recommend"               # or "auto"
 ```
 
 - **The interface** is the OpenAI-compatible `/v1/chat/completions` of
@@ -334,32 +337,11 @@ models that we tested and the size that fits a judge
   the existing rules of this root, and the reason from the agent, marked as
   untrusted. Each field can hold text that an attacker controls, so the
   model gets them as data.
-- **The output** is `allow`, `deny` or `skip` (in auto mode only `allow` or
-  `deny`), a number from a width menu that pent computes, and a reason of
-  one line. A grammar (GBNF, sent with each case) forces this form. The model cannot write
-  a path of its own, so an injection cannot make a wide rule.
-- **Sensitive paths:** the model only recommends, in each mode.
-
-### 8.4 Grants before the start
-
-When a model is set, a run of a key with no rules asks it one time before
-the program starts: "what does `cargo build` in this workspace need?". The
-input is the command line and the names at the top of the workspace. The
-model writes targets in the syntax of the rules, forced by a grammar, and
-pent drops each line that is no target of a rule, each target in the pent
-class, and each subtree of `/`, of a directory directly below `/` or of the
-home directory. No clock runs at this point, so this removes most of the
-slow first questions.
-
-- **In the mode `auto`** the model decides: the targets are grants of this
-  run (a sensitive target goes), and at the end pent keeps only the grants
-  that the program really used, as rules with the source `model`.
-- **In the mode `recommend`** the model only proposes: the targets are one
-  proposal, grouped for an easy review, and the run waits for the human.
-  The human accepts each grant (`pent monitor`, `pent accept ID [N...]`)
-  or rejects the proposal (`pent reject ID`). An accepted grant is a rule
-  by default (`--run` for this run only). With no answer in 600 s, the
-  proposal closes, and the run starts with no grant.
+- **The output** is `allow`, `deny` or `skip`, a number from a width menu
+  that pent computes, and a reason of one line. A grammar (GBNF, sent with
+  each case) forces this form. It is advice only: the human decides each
+  question. Step 7.7 of `PLAN.md` changes it to an annotation (what the
+  access is, and why the program can need it).
 
 ## 9. Agents
 
@@ -421,7 +403,8 @@ command = ["sh", "-c", "notify-send -A open=Open pent \"$PENT_PENDING programs n
   another key, for example for `python3 train.py`.
 - **The file:** one TOML file for each key in `~/.local/state/pent/rules/`.
   A user can read and edit it. Each entry has its kind, its width, the
-  decision (allow or deny), its source (human or model) and its date.
+  decision (allow or deny), its source and its date. The source is the
+  human; the source `model` stays only to read older files.
   Denials are rules too, so pent does not ask again.
 - **pentd is the only writer.** The sandbox hides the rules from the
   program. There is no trust store.

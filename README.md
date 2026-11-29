@@ -29,8 +29,8 @@ asks less.
   network and the sockets of your machine are closed.
 - **A new access waits for an answer.** The program does not see a
   difference, except the time.
-- **The answers come from a chain:** your rules, then an optional local model,
-  then you in `pent monitor`. A question that nobody answers in time fails
+- **The answers come from a chain:** your rules, then you in
+  `pent monitor`. An optional local model only advises; you decide. A question that nobody answers in time fails
   like a refusal, and it stays open for the next run.
 - **Each answer has a width:** one file, a directory, a subtree, or a domain
   such as `*.example.com`.
@@ -47,8 +47,8 @@ asks less.
 | connect to a Unix socket or a port on localhost | "may claude connect to `localhost:5432`?" |
 
 **Sensitive paths** (keys, tokens, shell start files) and strong sockets
-(Docker, `ssh-agent`) always go to you, with a warning. The model can only
-recommend for them. The files of pent are never visible to the program.
+(Docker, `ssh-agent`) always go to you, with a warning. The files of pent are
+never visible to the program.
 
 ## Agents
 
@@ -66,12 +66,11 @@ refused, and `pent skip ID REASON` sends a question to you with a reason.
 
 ```toml
 # Optional: a model behind a local llama.cpp server (llama-server, llama-swap)
-# answers first. `pent check` tells if the server answers.
+# advises on each question; you decide. `pent check` tells if the server answers.
 [judge]
 server = "http://127.0.0.1:8012"
 model  = "qwen2.5-3b"
 api_key_file = "~/.config/llama-swap/api-key"   # only when the server has a key
-mode   = "recommend"        # "auto": the model decides alone, except for sensitive paths
 
 # Optional: a command that pent runs when questions wait.
 [notify]
@@ -81,8 +80,7 @@ command = ["sh", "-c", "notify-send -A open=Open pent \"$PENT_PENDING programs n
 | Command | Description |
 |---|---|
 | `pent run [-w[=DIR]] -- CMD` | Run a command. `--read`, `--write`, `--allow DOMAIN` and the other flags answer in advance for one run. |
-| `pent monitor` | Answer the questions and the proposals of the judge. |
-| `pent accept ID [N...]`, `pent reject ID` | Answer a proposal of the judge before a run. |
+| `pent monitor` | Answer the questions, with the advice of the judge. |
 | `pent rules list` / `show KEY` / `forget KEY` | Read and change your rules. |
 | `pent daemon` | Run pentd in the foreground (it also starts on demand, or as a systemd user unit). |
 | `pent check` | Show what your kernel gives. |

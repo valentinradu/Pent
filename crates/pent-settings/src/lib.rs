@@ -411,18 +411,9 @@ pub struct JudgeSettings {
     /// directory.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api_key_file: Option<PathBuf>,
-    /// What the judge may do. The default is `recommend`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mode: Option<JudgeMode>,
 }
 
 impl JudgeSettings {
-    /// The mode, with its default.
-    #[must_use]
-    pub fn mode(&self) -> JudgeMode {
-        self.mode.unwrap_or_default()
-    }
-
     /// The file of the API key, with `~` expanded.
     #[must_use]
     pub fn api_key_path(&self) -> Option<PathBuf> {
@@ -562,29 +553,6 @@ impl From<JudgeModel> for String {
     }
 }
 
-/// What the judge may do.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum JudgeMode {
-    /// The judge recommends an answer, and the human decides.
-    #[default]
-    Recommend,
-    /// The judge answers `allow` or `deny` itself, except for a sensitive
-    /// access, where it only recommends.
-    Auto,
-}
-
-impl JudgeMode {
-    /// The name of the mode in `pent.toml`.
-    #[must_use]
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Recommend => "recommend",
-            Self::Auto => "auto",
-        }
-    }
-}
-
 /// TOML `[notify]` section: the hook that pentd runs when new questions
 /// come.
 ///
@@ -659,6 +627,11 @@ const MOVED_KEYS: &[(&str, &str, &str)] = &[
         "proxy",
         "domain_allowlist",
         "`domain_allowlist` moved to profiles; record one with `pent watch`",
+    ),
+    (
+        "judge",
+        "mode",
+        "`[judge] mode` was removed: the judge only advises, and the human decides each question",
     ),
     (
         "sandbox",
@@ -811,13 +784,18 @@ fn dedup_preserve_order(v: &mut Vec<String>) {
 mod tests {
 
     #[test]
-    fn the_judge_has_a_mode() {
-        let none = PentConfig::parse("").unwrap();
-        assert_eq!(none.judge.mode(), JudgeMode::Recommend);
-        let config = PentConfig::parse("[judge]\nmode = \"auto\"\n").unwrap();
-        assert_eq!(config.judge.mode(), JudgeMode::Auto);
+    fn the_judge_has_no_mode_any_more() {
+        assert_eq!(
+            PentConfig::parse("").unwrap().judge,
+            JudgeSettings::default()
+        );
+        // The human decides each question: an old `mode` gets a message.
+        let old = PentConfig::parse("[judge]\nmode = \"auto\"\n");
+        assert!(
+            matches!(&old, Err(SettingsError::MovedKey { message, .. }) if message.contains("the human decides")),
+            "{old:?}"
+        );
         for bad in [
-            "[judge]\nmode = \"allow\"\n",
             "[judge]\nmodel = \"\"\n",
             "[judge]\npath = \"/m/judge.gguf\"\n",
         ] {
@@ -851,7 +829,8 @@ mod tests {
             ("http://127.0.0.1", &["127.0.0.1:80"][..]),
         ] {
             let server = JudgeServer::try_from(url.to_string()).unwrap();
-            let want: Vec<std::net::SocketAddr> = addrs.iter().map(|a| a.parse().unwrap()).collect();
+            let want: Vec<std::net::SocketAddr> =
+                addrs.iter().map(|a| a.parse().unwrap()).collect();
             assert_eq!(server.addrs(), want, "{url}");
         }
         for url in [

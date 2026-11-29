@@ -21,8 +21,6 @@ use pent_profile::{
 #[derive(Debug, Clone)]
 pub(crate) struct Classes {
     views: Vec<Classifier>,
-    /// The home directory, and its form with the links resolved.
-    homes: Vec<PathBuf>,
 }
 
 impl Classes {
@@ -37,13 +35,11 @@ impl Classes {
             }
         }
         let mut views = vec![Classifier::new(home, &dirs)];
-        let mut homes = vec![home.to_path_buf()];
         let real_home = resolve(home);
         if real_home != home {
             views.push(Classifier::new(&real_home, &dirs));
-            homes.push(real_home);
         }
-        Self { views, homes }
+        Self { views }
     }
 
     /// The classes of the user for pentd and `pent run`: the directories
@@ -78,11 +74,6 @@ impl Classes {
             .map(|view| view.with_pent_ports(ports))
             .collect();
         self
-    }
-
-    /// Return true if `path` is the home directory, in one of its forms.
-    pub(crate) fn is_home(&self, path: &Path) -> bool {
-        self.homes.iter().any(|h| h == path)
     }
 
     /// The class and the menu of `request`.
@@ -259,7 +250,10 @@ mod tests {
         assert_eq!(classes.decide(&port(8012)), (Class::Pent, Vec::new()));
         assert_eq!(classes.decide(&port(8013)).0, Class::Normal);
         assert_eq!(classes.decide(&read(&key)).0, Class::Pent);
-        assert_eq!(classes.decide(&read(&tmp.path().join("other"))).0, Class::Normal);
+        assert_eq!(
+            classes.decide(&read(&tmp.path().join("other"))).0,
+            Class::Normal
+        );
         let none = Classes::of_user(Path::new("/home/u"), &Default::default());
         assert_eq!(none.decide(&port(8012)).0, Class::Normal);
         let dir = pent_settings::PentConfig::parse(&format!(
@@ -281,7 +275,12 @@ mod tests {
             Classes::of_user(Path::new("/home/u"), &judge)
         };
         let relative = with_key(Path::new("api-key"));
-        assert_eq!(relative.decide(&read(&std::env::current_dir().unwrap().join("api-key"))).0, Class::Normal);
+        assert_eq!(
+            relative
+                .decide(&read(&std::env::current_dir().unwrap().join("api-key")))
+                .0,
+            Class::Normal
+        );
         let later = tmp.path().join("later-key");
         assert_eq!(with_key(&later).decide(&read(&later)).0, Class::Pent);
         let link = tmp.path().join("link-key");

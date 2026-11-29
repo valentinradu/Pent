@@ -262,17 +262,11 @@ makes one mutation by hand. The test must fail on the mutant. No
 | 6.1 | `pent questions --json` writes a skip with no tag. | `pentd::the_agent_can_deny_and_skip_but_never_allow` |
 | 7.1 | The supervisor takes a socket of any device as private. | `containment_supervisor::a_socket_of_the_private_tmp_is_reachable_and_a_host_socket_is_not` |
 | 7.1 | The checks of step 7.1 (the GGUF header, the size limit, the load on demand) went with their code on 2026-11-28: the judge moves to a llama.cpp server (step 7.1b). | — |
-| 7.2 | The judge in the mode `auto` decides a sensitive access. | `hub::tests::in_the_mode_auto_the_judge_decides_only_a_normal_access` (the first test chose place 1, which the menu of a sensitive access does not have, so it did not see the mutant; the judge of the case now chooses place 0) |
-| 7.2 | The judge in the mode `recommend` decides. | `hub::tests::in_the_mode_recommend_the_judge_only_advises` |
-| 7.2 | The answer of the judge keeps the source `human`. | `hub::tests::in_the_mode_auto_the_judge_decides_only_a_normal_access` |
-| 7.2 | A skip does not ask the judge again. | `hub::tests::in_the_mode_recommend_the_judge_only_advises` |
-| 7.3 | The screen keeps a wide target. | `hub::tests::in_the_mode_auto_the_prediction_grants_only_narrow_normal_targets` |
-| 7.3 | The screen keeps a sensitive target in the mode `auto`. | `hub::tests::in_the_mode_auto_the_prediction_grants_only_narrow_normal_targets` |
-| 7.3 | `Used` keeps a target that pentd did not grant. | `hub::tests::in_the_mode_auto_the_prediction_grants_only_narrow_normal_targets` |
-| 7.3 | The judge predicts for a key with rules. | `hub::tests::a_run_with_no_judge_or_with_rules_gets_no_prediction` |
-| 7.3 | The decider does not record a used grant. | `decide::tests::a_grant_before_the_start_allows_after_the_rules_and_is_recorded` |
-| 7.3 | An acceptance with `remember` writes no rule. | `hub::tests::in_the_mode_recommend_the_prediction_waits_for_the_human` |
-| 7.3 | The run does not wait for the human in the mode `recommend`. | `hub::tests::in_the_mode_recommend_the_prediction_waits_for_the_human` |
+| 7.2 | The judge in the mode `auto` decides a sensitive access: the mode `auto` went in step 7.5. | — |
+| 7.2 | The judge decides. | `hub::tests::the_judge_only_advises`, `hub::tests::the_judge_never_decides` (step 7.5) |
+| 7.2 | The answer of the judge keeps the source `human`: the judge decides nothing since step 7.5. | — |
+| 7.2 | A skip does not ask the judge again. | `hub::tests::the_judge_only_advises` |
+| 7.3 | The checks of step 7.3 (the screen, `Used`, the proposals, the wait of a run) went with their code on 2026-11-29: the judge never decides (step 7.5). | — |
 | 7.1b | A server on a host that is not loopback is taken. | `pent_settings::tests::the_judge_server_is_on_loopback_only` |
 | 7.1b | The classifier does not put the port of the judge in the pent class. | `class::tests::the_port_of_the_judge_is_in_the_pent_class_and_gets_no_menu`, `decide::tests::no_rule_opens_the_port_of_the_judge` |
 | 7.1b | `Classes::of_user` drops the port or the key file of the judge. | `classes::tests::the_port_and_the_key_of_the_judge_are_in_the_pent_class` |

@@ -46,11 +46,6 @@ pub(crate) enum Command {
     /// Inside the sandbox of `pent run`: send one open question of the run
     /// up to the human, with a reason
     Skip(SkipArgs),
-    /// Accept the grants that the judge proposes before a run. `pent
-    /// questions` shows the proposals
-    Accept(AcceptArgs),
-    /// Reject a proposal of the judge: the run starts without its grants
-    Reject(RejectArgs),
     /// List the open questions with their width menus
     Questions(QuestionsArgs),
     /// Answer the questions, and see the events and the rules, on a
@@ -76,27 +71,6 @@ pub(crate) struct AnswerArgs {
     /// answer holds only for the runs that wait now
     #[arg(long)]
     pub remember: bool,
-}
-
-#[derive(Args)]
-pub(crate) struct AcceptArgs {
-    /// The code of the proposal, for example k3m9tx
-    pub id: String,
-
-    /// The numbers of the accepted grants, as `pent questions` shows them.
-    /// Without a number, each grant of the proposal
-    pub places: Vec<u16>,
-
-    /// Keep the grants only for this run. Without this flag they become
-    /// rules for the next runs
-    #[arg(long)]
-    pub run: bool,
-}
-
-#[derive(Args)]
-pub(crate) struct RejectArgs {
-    /// The code of the proposal, for example k3m9tx
-    pub id: String,
 }
 
 #[derive(Args)]
@@ -233,13 +207,6 @@ pub(crate) struct RunArgs {
     /// Network isolation is preserved unless --network unrestricted is also set.
     #[arg(long)]
     pub no_sandbox: bool,
-
-    /// Start at once, with no grants of the judge before the start. Without
-    /// this flag, a run of a key with no rules asks the judge first; in the
-    /// mode "recommend" the run waits for your answer to its proposal (at
-    /// most 600 s; then it starts with no grant)
-    #[arg(long)]
-    pub no_proposals: bool,
 
     /// Command and arguments to run inside the sandbox
     #[arg(trailing_var_arg = true, required = true, value_name = "COMMAND")]
