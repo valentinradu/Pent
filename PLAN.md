@@ -769,6 +769,12 @@ a choice between keeping and dropping the judge) went with the decision.
     `Classes::of_user`; `pent check` warns for an empty list and for a
     path that is relative, missing, `/` or the home directory (JU-9).
     Pent cannot find the model files by itself: the user names them.
+  - The review (2026-11-29) gave 7 findings, each with a fix: a protect
+    path in the base stays readable (the base has no write access), and
+    `pent check` names it; pent drops `/`, the home directory and a
+    parent of it, also by another name; `~` is the home of the classes;
+    pentd reads its classes again at the start of each run; the doc
+    comment of `Classes::of_user`.
 - [ ] **7.7 The annotation.** The judge describes each question in one or
   two short lines: what the access is (for example "the package cache of
   cargo") and why the program can need it. It gives no choice and no

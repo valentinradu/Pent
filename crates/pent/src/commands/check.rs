@@ -111,7 +111,9 @@ pub(crate) async fn check(cwd: PathBuf) -> Result<(), CliError> {
                         "judge: `mode` has no effect now; remove it from [judge] in pent.toml",
                     );
                 }
-                for line in protect_warnings(&settings, dirs::home_dir().as_deref()) {
+                let home = dirs::home_dir();
+                let areas = pent_sandbox::default_fuse_areas(home.as_deref());
+                for line in protect_warnings(&settings, home.as_deref(), &areas) {
                     ui::warn(line);
                 }
                 check_judge(&settings, judge).await;
@@ -134,13 +136,19 @@ pub(crate) async fn check(cwd: PathBuf) -> Result<(), CliError> {
     Ok(())
 }
 
-/// The warnings for `[judge] protect`: no path at all (pent cannot find
-/// the model files by itself), a relative path or a path that does not
-/// exist (no effect), and `/` or the home directory (the sandbox then
-/// cannot see the whole tree).
+/// The warnings for `[judge] protect`, for the home directory `home` and the
+/// FUSE areas `areas`:
+///
+/// - no path at all: pent cannot find the model files by itself;
+/// - a relative path, or a path that is `/`, the home directory or a parent
+///   of it ([`crate::daemon::classes::hides_home`]): pent drops it;
+/// - a path that does not exist;
+/// - a path outside each FUSE area: it is in the base, so each sandbox can
+///   read it (but none can change it).
 fn protect_warnings(
     settings: &pent_settings::JudgeSettings,
     home: Option<&std::path::Path>,
+    areas: &[std::path::PathBuf],
 ) -> Vec<String> {
     if settings.protect.is_empty() {
         return vec![
@@ -150,18 +158,25 @@ fn protect_warnings(
         ];
     }
     let mut lines = Vec::new();
-    for path in settings.protect_paths() {
+    for path in settings.protect_paths(home) {
         let shown = pent_profile::safe(&path.to_string_lossy()).into_owned();
+        let wide = path == std::path::Path::new("/")
+            || home.is_some_and(|h| crate::daemon::classes::hides_home(&path, h));
         if !path.is_absolute() {
             lines.push(format!(
-                "judge: the protected path {shown} is not absolute and has no effect"
+                "judge: the protected path {shown} is not absolute; pent drops it"
             ));
-        } else if path == std::path::Path::new("/") || home == Some(path.as_path()) {
+        } else if wide {
             lines.push(format!(
-                "judge: the protected path {shown} hides the whole tree from each sandbox"
+                "judge: the protected path {shown} would hide the whole home directory; pent drops it"
             ));
         } else if !path.exists() {
             lines.push(format!("judge: the protected path {shown} does not exist"));
+        } else if !areas.iter().any(|a| path.starts_with(a)) {
+            lines.push(format!(
+                "judge: the protected path {shown} is in the base: each sandbox can read it, \
+                 but none can change it"
+            ));
         }
     }
     lines
@@ -225,25 +240,35 @@ mod tests {
     fn the_protected_paths_of_the_judge_get_warnings() {
         let tmp = tempfile::tempdir().unwrap();
         let judge = |toml: &str| pent_settings::PentConfig::parse(toml).unwrap().judge;
-        let none = protect_warnings(&judge("[judge]\n"), None);
+        let none = protect_warnings(&judge("[judge]\n"), None, &[]);
         assert!(
             matches!(&none[..], [w] if w.contains("no path in [judge] protect")),
             "{none:?}"
         );
         let home = tmp.path().join("home");
-        std::fs::create_dir(&home).unwrap();
+        let models = home.join("models");
+        std::fs::create_dir_all(&models).unwrap();
+        let base = tmp.path().join("etc");
+        std::fs::create_dir(&base).unwrap();
         let toml = format!(
-            "[judge]\nprotect = [{:?}, \"rel\", \"/\", {:?}, {:?}]\n",
-            tmp.path().display().to_string(),
+            "[judge]\nprotect = [\"rel\", \"/\", {:?}, {:?}, {:?}, \"~/models\", {:?}]\n",
             home.display().to_string(),
-            tmp.path().join("none").display().to_string()
+            tmp.path().display().to_string(),
+            tmp.path().join("none").display().to_string(),
+            base.display().to_string()
         );
-        let lines = protect_warnings(&judge(&toml), Some(&home));
-        assert_eq!(lines.len(), 4, "{lines:?}");
+        let areas = [home.clone()];
+        let lines = protect_warnings(&judge(&toml), Some(&home), &areas);
+        assert_eq!(lines.len(), 6, "{lines:?}");
         assert!(lines[0].contains("is not absolute"), "{lines:?}");
-        assert!(lines[1].contains("hides the whole tree"), "{lines:?}");
-        assert!(lines[2].contains("hides the whole tree"), "{lines:?}");
-        assert!(lines[3].contains("does not exist"), "{lines:?}");
+        for wide in &lines[1..4] {
+            assert!(
+                wide.contains("would hide the whole home directory"),
+                "{lines:?}"
+            );
+        }
+        assert!(lines[4].contains("does not exist"), "{lines:?}");
+        assert!(lines[5].contains("is in the base"), "{lines:?}");
     }
 
     /// The model of the settings matches the name that the server sends,

@@ -336,6 +336,13 @@ async fn accept_loop(
         }
     };
     let hub = Hub::new(rules, classifier(&judge.clone().unwrap_or_default()));
+    // At the start of each run, the classes again from the settings; a
+    // settings file that pentd cannot read keeps the classes as they are.
+    hub.set_class_source(Box::new(|| {
+        crate::judge::settings()
+            .ok()
+            .and_then(|judge| classifier(&judge))
+    }));
     // The judge before the first connection: a run that asks at once must
     // find it. pentd does not wait for the server here.
     if let Some(judge) = &judge {
