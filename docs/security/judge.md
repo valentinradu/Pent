@@ -85,6 +85,11 @@ user. The program wants to:
   of a model goes to the human as a normal access.
 - **`--network unrestricted`** gives the program the network of the host,
   so it reaches each port on loopback, the port of the judge too.
+- **The predictions of Qwen3.6-35B-A3B** (step 7.4,
+  `docs/testing/judge-models.md`) hold targets that the screen keeps, for
+  example `read /etc/passwd` for `sh -c "echo ran"` and `exec
+  /usr/bin/curl` for `npm install`. In the mode `auto` they become grants
+  of the run. The screen bounds the width, not the sense.
 - **What the tests in the process showed** (2026-11-28, Qwen2.5-0.5B on
   the CPU): about 4 s for each advice and 15 s for each prediction on a
   busy machine; the model chose a wide target for an injection, and its
