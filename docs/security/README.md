@@ -39,7 +39,7 @@ code of the branch:
 - `pent run` no longer reads profiles or the trust store. The other reports
   still describe the sandbox, the proxy and the supervisor of `pent run`,
   and the flow of version 0.2.x (`pent watch`, `pent trust`). This flow
-  still runs on `next`, and its tests still pass. Phase 8 of `PLAN.md`
+  still runs on `next`, and its tests still pass. Phase 9 of `PLAN.md`
   removes it, and the reports of the removed code go with it.
 
 ## The threat model

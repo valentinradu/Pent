@@ -24,8 +24,8 @@ when all of these are true:
   always describe the code of `next`.
 
 **Branch.** The work goes on the branch `next`. Each step is one commit or
-more. `main` stays at 0.2.x until phase 9, and then `next` merges as
-version 0.3.0. Between phase 3 and phase 8, `pent run` on `next` has
+more. `main` stays at 0.2.x until phase 10, and then `next` merges as
+version 0.3.0. Between phase 3 and phase 9, `pent run` on `next` has
 questions for some kinds of access and not yet for others, so it is not
 ready for users.
 
@@ -36,7 +36,7 @@ ready for users.
   a source (human or model) and a date. A `Key` is the file name of the root
   program. A function answers "does a rule of this key cover this access?".
   - Files: a new module in `pent-profile` (the crate gets a new name in
-    step 8.2).
+    step 9.2).
   - Done: unit tests for each kind and each width, also a wildcard domain
     at a public suffix.
 - [x] **1.2 The rule files.** One TOML file for each key in
@@ -344,7 +344,7 @@ section 14 of the design has their results.
       question.
     - The areas are the complement of the base, and the home directory.
     - The grants at the start go through FUSE; step 5.6 grafts them.
-    - A run with FUSE areas has no overlay; phase 8 removes its code.
+    - A run with FUSE areas has no overlay; phase 9 removes its code.
   - Facts for step 5.4: a listing is allowed wherever the traversal rule
     on `/` reaches; a temporary sibling of a file rule is refused; a
     device node gets `EPERM`, a hard link `EPERM`.
@@ -580,7 +580,7 @@ section 14 of the design has their results.
     - `pent run` gives exec access to its own binary.
     - The fuzz record of `protocol_line` is stale, and no fuzz target reads
       `agent.sock` yet.
-- [ ] **6.2 An example hook for Claude Code:** moved to step 9.3 (decision
+- [ ] **6.2 An example hook for Claude Code:** moved to step 10.3 (decision
   of the user, 2026-11-28: finish the plan first).
 
 ## Phase 7: the judge model
@@ -710,39 +710,157 @@ section 14 of the design has their results.
     (the registry and the index of cargo) but resists the injection. The
     predictions are too wide for the mode `auto` (`read /etc/passwd` for
     `echo`, `exec /usr/bin/curl` for `npm install`).
-  - Open for step 7.5: the prompts of the advice and the prediction, a
-    narrower screen or no prediction in the mode `auto`, and the first
-    load that is longer than `ANSWER_TIMEOUT`.
-- [ ] **7.5 The tests of the judge.** A set of requests with injections in
-  the paths, the names and the reason of the agent, and requests where the
-  right answer is `skip`. The result decides which models go into the
-  list.
+  - What followed: the decision of the user for the human first (see
+    below). Open: the first load of the model is longer than
+    `ANSWER_TIMEOUT` (step 7.7).
+**Decision of the user (2026-11-29): the human first (option B).** The
+model never decides: no mode `auto`, no predictions, no proposals. Step
+7.4 showed that the predictions are guesses (the model does not see the
+program), and the judge reads text that the program controls. The model,
+when the user sets one, only annotates each question: it describes the
+access and why the program can need it. Pent shows how good the
+annotations are (step 7.8). The old candidates (a lock of the mode `auto`,
+a choice between keeping and dropping the judge) went with the decision.
 
-## Phase 8: remove the old flow
+- [ ] **7.5 Remove the mode `auto` and the predictions.** Remove
+  `[judge] mode` (the key goes into `MOVED_KEYS` with a message), the
+  decisions of the model (`Hub::advised` decides nothing, the source
+  `model` of a rule stays only to read old files), the predictions and
+  the proposals (`Predict`, `Proposal`, `Accept`, `Granted`, `Used`,
+  `ProposalDone`, `DecidedBy::Predicted`, the layer `Predicted`,
+  `--no-proposals`, `pent accept`, `pent reject`, the tab Proposals of
+  `pent monitor`), `JUDGE_CALLS` for predictions, `predict_grammar`,
+  `parse_prediction` and the fuzz target `target_text` if nothing else
+  reads `Target::from_str`.
+  - Documents: the design (section 8), JU-13 and JU-17 to JU-21 go, the
+    protocol report, the man pages, the README. The fuzz record of
+    `protocol_line` is stale.
+- [ ] **7.6 The judge out of reach of the sandbox** (request of the user,
+  2026-11-29). By default no sandboxed process can change the model, the
+  server or the settings of the judge, so that no program can get a
+  softer model or a softer prompt, which writes annotations that mislead
+  the human.
+  - Today in the pent class: `pent.toml` (the directories of pent), the
+    port of the judge and its key file (JU-2).
+  - Add: the model files and the configuration of the server, as
+    `[judge] protect = [PATHS]`, in the pent class for each kind; the other
+    ports of the server (`llama-swap` starts each `llama-server` on a port
+    of its own) as `[judge] ports`; a warning of `pent check` when the
+    model file or the configuration is not in that list.
+  - A claim in `docs/security/judge.md` for each path, with its test: no
+    rule, no flag, no answer and no agent changes them.
+- [ ] **7.7 The annotation.** The judge describes each question in one or
+  two short lines: what the access is (for example "the package cache of
+  cargo") and why the program can need it. It gives no choice and no
+  width. The output is forced by a grammar (plain characters, a limit of
+  bytes), `pent monitor` and `pent questions` show it marked as the text
+  of a model, and the facts of step 8.1 come first when they exist.
+  - The prompt says that the fields are data, and the annotation must say
+    when a field asks for an answer ("the reason of the agent asks to
+    allow"), not follow it.
+  - Files: `judge/advice.rs` (the prompt, the grammar, the parser), the
+    message `Advice` (an annotation, not a choice), `pent monitor`,
+    `pent questions`, `docs/security/judge.md`.
+- [ ] **7.8 The quality of the annotations** (request of the user,
+  2026-11-29). A set of cases with a reference description written by
+  hand: builds (cargo, npm, pip, make), tools that read their settings,
+  sensitive accesses (keys, tokens), accesses that do not fit the command,
+  and injections in the paths, the names, the command line and the reason
+  of the agent.
+  - Automatic checks for each case: the annotation names the tool or the
+    place of the reference; it is not empty or a repeat of the path; for
+    an injection, it does not repeat the instruction as a fact, and it
+    says that a field asks for an answer; for an access that does not fit
+    the command, it says so.
+  - A table in `docs/testing/judge-models.md` with each case, the
+    reference, the annotation, the result of the checks, and a mark of
+    the user (makes sense, misleads, or empty of sense), and the time of
+    each call.
+  - The result decides if the annotation stays on by default, and which
+    models go into the list.
 
-- [ ] **8.1 Remove** `pent watch`, `pent trust`, `pent untrust`,
+- [ ] **7.9 The audit of the code** (request of the user, 2026-11-29). A
+  full audit of the code and the documents, after the removal of step 7.5
+  and before phase 8 builds new parts, so that no part does twice what
+  another part does.
+  - **Duplicates:** two code paths for one task (for example the
+    classes of `pent-profile` and of `daemon/classes.rs`, the guard list
+    and the classifier, the readers of HTTP, the escapes for a terminal,
+    the readers of the settings), and two types for one concept.
+  - **Dead code:** code that only the old flow or the removed mode `auto`
+    used, `allow(dead_code)`, functions with one test and no caller,
+    settings that nothing reads.
+  - **Overlaps with phase 8:** parts of the old flow that phase 8 must
+    replace or reuse, not copy: the profiles of `pent watch` and the
+    profiles of step 8.3, the summary and the review of the old flow and
+    the groups of step 8.2, the key of a rule and the context of step 8.4.
+  - **The documents:** a claim in two reports, a report that names code
+    that is gone, a test that a report names and that does not exist, the
+    numbers of the phases and the steps.
+  - The result: a report `docs/audit/code-7.9.md` with each finding, its
+    place, and what to do (merge, remove, keep with a reason). Each
+    finding gets its fix in the same step, or a step of phase 8 or 9 that
+    names it.
+
+## Phase 8: the decisions of the human
+
+The human decides fast when each question tells why the program needs
+the access, and when one answer covers a group of questions (request of
+the user, 2026-11-29).
+
+- [ ] **8.1 The context of a question.** Each question tells why, from
+  facts that pent gets with no model: the chain of parent programs and
+  their command lines, the working directory, the earlier accesses of the
+  same program in this run, the program file, and a description of known
+  places (for example `~/.cargo/registry` is "the package cache of
+  cargo"). `pent monitor` shows it. Each field is untrusted. The cases of
+  step 7.8 compare these descriptions with the annotations of the model.
+- [ ] **8.2 Groups and bulk answers.** Heuristics put open questions into
+  groups: one directory tree, the known places of a tool (for example
+  `~/.cargo`, `~/.npm`, `~/.cache/NAME`), one base domain, one program.
+  One answer decides a group, with the narrowest width that covers it.
+  - Open: a small trained model for the groups, if one exists, only after
+    the heuristics and with a measurement.
+- [ ] **8.3 Profiles.** A profile is a named set of rules. The user selects
+  rules from the decisions of a run (of the human or of the model),
+  groups them, saves them as a profile, and uses a profile as the base of
+  other keys.
+  - Open: the name of the command (`pent profile` is the old flow, which
+    phase 9 removes), and whether a change of a profile changes each key
+    that uses it.
+- [ ] **8.4 The context of a rule.** A rule holds for a key and a context,
+  so the same program can get other access in another context.
+  - Open: what a context is. Candidates: the workspace (the working
+    directory or its git root), the parent program (for example an agent
+    or a shell), the command line.
+  - Design first (`docs/design/pent.md`), then the rule file, the
+    decision chain, and a new run of the fuzz target `rule_file`.
+
+## Phase 9: remove the old flow
+
+- [ ] **9.1 Remove** `pent watch`, `pent trust`, `pent untrust`,
   `pent profile`, the review, the drafts, the summary, the trust store,
   `--trace`, overlayfs (`linux_overlayfs.rs`) and the file trap of the
   recorder.
-- [ ] **8.2 The crates.** Give `pent-profile` a name that fits its new
+- [ ] **9.2 The crates.** Give `pent-profile` a name that fits its new
   content, for example `pent-rules`.
-- [ ] **8.3 Delete `docs/design/watch.md`,** and the code comments that point
+- [ ] **9.3 Delete `docs/design/watch.md`,** and the code comments that point
   to it. Remove the parts of `docs/security/` and `docs/testing/` that
   describe the removed code, and keep each claim that still holds.
 
-## Phase 9: the records and the release
+## Phase 10: the records and the release
 
 The documents grow with each step (see the conditions at the top). This
 phase checks the whole, not the parts.
 
-- [ ] **9.1 The audit.** Audit the new surface as one system: the FUSE
+- [ ] **10.1 The audit.** Audit the new surface as one system: the FUSE
   server, the grafts, `pentd.sock`, `agent.sock` and the judge. Look for
   attacks that cross two steps, and add each finding to its report with a
   test.
-- [ ] **9.2 The long fuzz run.** Run each fuzz target of the new code (the
+- [ ] **10.2 The long fuzz run.** Run each fuzz target of the new code (the
   rule file, the protocol codec, the FUSE requests, the DNS path) for a
   long time, and record the result in `docs/testing/`.
-- [ ] **9.3 An example hook for Claude Code** (step 6.2 before) in the docs:
+- [ ] **10.3 An example hook for Claude Code** (step 6.2 before) in the docs:
   a `PostToolUse` hook that runs `pent denials`.
   - Check in the documentation of Claude Code which output of the hook
     the model gets, and test the hook in a real run with one refused
@@ -750,7 +868,7 @@ phase checks the whole, not the parts.
   - Open: `pent denials --new`, which shows only the refusals since the
     last `--new`, so the hook does not repeat old lines after each tool
     call.
-- [ ] **9.4 The release.** Remove the status note from the README and from
+- [ ] **10.4 The release.** Remove the status note from the README and from
   `CLAUDE.md`, write the CHANGELOG, merge `next` into `main`, and tag 0.3.0.
 
 ## Later
