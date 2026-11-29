@@ -343,11 +343,13 @@ models that we tested and the size that fits a judge
   the existing rules of this root, and the reason from the agent, marked as
   untrusted. Each field can hold text that an attacker controls, so the
   model gets them as data.
-- **The output** is `allow`, `deny` or `skip`, a number from a width menu
-  that pent computes, and a reason of one line. A grammar (GBNF, sent with
-  each case) forces this form. It is advice only: the human decides each
-  question. Step 7.7 of `PLAN.md` changes it to an annotation (what the
-  access is, and why the program can need it).
+- **The output is an annotation:** one sentence that says what the access
+  is (for example "the package cache of cargo") and why the program can
+  need it, or that it does not fit the command, or that it is a secret. A
+  grammar (GBNF, sent with each case) forces one plain sentence of at most
+  240 bytes, with no choice and no width. When a field asks for an answer,
+  the annotation must say so and not follow it. The human decides each
+  question; the facts of phase 8 come first when they exist.
 
 ## 9. Agents
 

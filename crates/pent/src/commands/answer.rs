@@ -125,10 +125,8 @@ pub(crate) async fn questions(args: &QuestionsArgs) -> Result<(), CliError> {
         print!("{}", question_text(question));
         if let Some(advice) = advices.iter().find(|a| a.id == question.id) {
             println!(
-                "    the judge advises {} --width {}: {} (untrusted)",
-                advice.choice.name(),
-                advice.width.0,
-                safe(advice.reason.as_str())
+                "    the model notes (untrusted): {}",
+                safe(advice.note.as_str())
             );
         }
         if let Some(skip) = skips.iter().find(|s| s.id == question.id) {

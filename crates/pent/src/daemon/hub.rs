@@ -686,35 +686,32 @@ impl Hub {
                     program: &ask.program,
                     request: &ask.request,
                     class: ask.class,
-                    menu: &ask.menu,
                     rules: &rules,
                     reason: reason.as_ref(),
                 };
-                advisor.advise(&case)
+                advisor.annotate(&case)
             })
             .await;
             match answer {
-                Ok(Ok(answer)) => hub.advised(&question, answer, ticket),
+                Ok(Ok(note)) => hub.advised(&question, note, ticket),
                 Ok(Err(e)) => tracing::warn!("question {}: {e}", question.id),
                 Err(e) => tracing::error!("question {}: the judge failed: {e}", question.id),
             }
         });
     }
 
-    /// Take the answer of the judge for `question`: each watcher gets the
-    /// advice, and the open question keeps it. The advice decides nothing:
-    /// the human answers.
+    /// Take the annotation of the judge for `question`: each watcher gets
+    /// it, and the open question keeps it. It decides nothing: the human
+    /// answers.
     pub(crate) fn advised(
         &self,
         question: &pent_profile::Question,
-        answer: crate::judge::advice::Answer,
+        note: pent_profile::AgentReason,
         ticket: u32,
     ) {
         let advice = pent_profile::Advice {
             id: question.id,
-            choice: answer.choice,
-            width: pent_profile::MenuIndex(answer.width),
-            reason: answer.reason,
+            note,
         };
         let mut state = self.lock();
         if !state.queue.set_advice(&advice, ticket) {
@@ -1357,23 +1354,23 @@ mod tests {
         );
     }
 
-    /// A judge for the tests: it gives `answer` and keeps the reason of the
+    /// A judge for the tests: it gives `note` and keeps the reason of the
     /// agent of each case.
     struct FakeJudge {
-        answer: crate::judge::advice::Answer,
+        note: pent_profile::AgentReason,
         seen: std::sync::Mutex<Vec<Option<String>>>,
     }
 
     impl crate::judge::Advisor for FakeJudge {
-        fn advise(
+        fn annotate(
             &self,
             case: &crate::judge::advice::Case<'_>,
-        ) -> Result<crate::judge::advice::Answer, crate::judge::JudgeError> {
+        ) -> Result<pent_profile::AgentReason, crate::judge::JudgeError> {
             self.seen
                 .lock()
                 .unwrap()
                 .push(case.reason.map(|r| r.as_str().to_string()));
-            Ok(self.answer.clone())
+            Ok(self.note.clone())
         }
     }
 
@@ -1387,10 +1384,10 @@ mod tests {
     }
 
     impl crate::judge::Advisor for SlowJudge {
-        fn advise(
+        fn annotate(
             &self,
             _case: &crate::judge::advice::Case<'_>,
-        ) -> Result<crate::judge::advice::Answer, crate::judge::JudgeError> {
+        ) -> Result<pent_profile::AgentReason, crate::judge::JudgeError> {
             use std::sync::atomic::Ordering::SeqCst;
             let now = self.now.fetch_add(1, SeqCst) + 1;
             self.most.fetch_max(now, SeqCst);
@@ -1401,13 +1398,9 @@ mod tests {
         }
     }
 
-    fn fake(choice: pent_profile::Choice, width: u16) -> Arc<FakeJudge> {
+    fn fake(note: &str) -> Arc<FakeJudge> {
         Arc::new(FakeJudge {
-            answer: crate::judge::advice::Answer {
-                choice,
-                width,
-                reason: reason("the build needs it"),
-            },
+            note: reason(note),
             seen: std::sync::Mutex::new(Vec::new()),
         })
     }
@@ -1524,7 +1517,7 @@ mod tests {
     #[tokio::test]
     async fn the_judge_only_advises() {
         let state = tempfile::tempdir().unwrap();
-        let judge = fake(pent_profile::Choice::Allow, 1);
+        let judge = fake("The sources of the workspace; the build reads them.");
         let hub = judged_hub(state.path(), Arc::clone(&judge));
         let (watcher, mut watched, _c) = Outbox::new();
         hub.handle(&mut Role::Client, &watcher, Message::Watch)
@@ -1542,8 +1535,8 @@ mod tests {
             })
             .unwrap();
         assert_eq!(
-            (advice.id, advice.choice, advice.width),
-            (id, pent_profile::Choice::Allow, pent_profile::MenuIndex(1))
+            (advice.id, advice.note.as_str()),
+            (id, "The sources of the workspace; the build reads them.")
         );
         assert!(
             !got.iter().any(|m| matches!(m, Message::Verdict(_))),
@@ -1580,7 +1573,7 @@ mod tests {
             .await;
         let (_role, _session, _rx, id) = ask_file(&hub, "/home/u/proj/a.rs").await;
         drain(&mut watched);
-        hub.set_judge(fake(pent_profile::Choice::Allow, 0));
+        hub.set_judge(fake("A file of the workspace."));
         let got = wait_for(&mut watched, |m| {
             m.iter().any(|m| matches!(m, Message::Advice(_)))
         })
@@ -1617,13 +1610,14 @@ mod tests {
         drop(held);
     }
 
-    /// The judge never decides: an `allow` or a `deny` of a normal access
-    /// leaves the question open, sends no verdict, and writes no rule.
+    /// The judge never decides: an annotation, also one that says "allow"
+    /// or "deny", leaves the question open, sends no verdict, and writes no
+    /// rule.
     #[tokio::test]
     async fn the_judge_never_decides() {
         let state = tempfile::tempdir().unwrap();
-        for choice in [pent_profile::Choice::Allow, pent_profile::Choice::Deny] {
-            let hub = judged_hub(state.path(), fake(choice, 0));
+        for choice in ["allow 0 it fits.", "deny 1 a secret."] {
+            let hub = judged_hub(state.path(), fake(choice));
             let (_role, _session, mut rx, id) = ask_file(&hub, "/home/u/proj/a.rs").await;
             tokio::time::sleep(std::time::Duration::from_millis(300)).await;
             assert!(

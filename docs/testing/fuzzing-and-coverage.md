@@ -143,6 +143,9 @@ Step 7.5 removes the messages of the grants before the start (`Predict`,
 `predicted`. `Target::from_str` has no reader in the code now, only the
 tests and `target_text`; step 7.9 decides if it stays.
 
+Step 7.7 changes the fields of `Advice` (one `note`, no choice and no
+width) and removes `Choice`; `protocol_line` did not run with it.
+
 The third review of step 7.1b moved the reader of the reply from
 `pent-proxy` into `pent` (`judge/http.rs`), with its target, and added
 `is_complete`, which `judge_reply` does not read yet: the record of

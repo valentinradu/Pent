@@ -57,7 +57,7 @@ pub(crate) enum JudgeError {
         /// What is wrong.
         reason: String,
     },
-    /// The answer of the model does not fit the menu or the mode.
+    /// The text of the model is no annotation that pent shows.
     #[error("the answer of the judge does not fit: {0}")]
     Infer(String),
 }
@@ -86,7 +86,7 @@ pub(crate) fn configure(
     match server::from_settings(settings) {
         Ok(Some(judge)) => {
             tracing::info!(
-                "the judge is {} on {}; it advises, and the human decides",
+                "the judge is {} on {}; it annotates, and the human decides",
                 settings
                     .model
                     .as_ref()
@@ -100,13 +100,14 @@ pub(crate) fn configure(
     }
 }
 
-/// A judge that advises on a case: the server ([`server::ServerJudge`]), or
+/// A judge that annotates a case: the server ([`server::ServerJudge`]), or
 /// a fake one in the tests of the hub.
 pub(crate) trait Advisor: Send + Sync {
-    /// Advise on one question (see [`advice::Case`]). The call blocks: the
-    /// hub runs it outside the threads of the runtime.
+    /// The annotation of one question (see [`advice::Case`]): what the
+    /// access is and why the program can need it. The call blocks: the hub
+    /// runs it outside the threads of the runtime.
     ///
     /// # Errors
-    /// Returns `JudgeError::Infer` when no answer fits.
-    fn advise(&self, case: &advice::Case<'_>) -> Result<advice::Answer, JudgeError>;
+    /// Returns `JudgeError::Infer` when the text is no annotation.
+    fn annotate(&self, case: &advice::Case<'_>) -> Result<pent_profile::AgentReason, JudgeError>;
 }
