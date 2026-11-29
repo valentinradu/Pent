@@ -7,27 +7,52 @@
 //! grammar, and it checks each answer again with its own parser
 //! ([`advice`]).
 //!
-//! **The backend is not here yet** (PLAN.md, step 7.1b): until it comes,
-//! pentd has no judge, and each question goes to the human. The rest is
-//! ready and tested with a fake judge: the prompts, the grammars and the
-//! parsers ([`advice`]), the trait [`Advisor`], and the hub (an advice for
-//! each question, the decisions of the mode `auto`, the predictions and
-//! the proposals before a run).
+//! The backend is [`server::ServerJudge`]. The prompts, the grammars and
+//! the parsers are in [`advice`]; the hub (an advice for each question,
+//! the decisions of the mode `auto`, the predictions and the proposals
+//! before a run) knows the judge only through the trait [`Advisor`], so
+//! its tests use a fake judge.
 
-// The backend of step 7.1b uses the prompts, the grammars and the parsers;
-// until then only parts of them have a user (the tests, the hub).
-#[allow(dead_code)]
 pub(crate) mod advice;
+pub(crate) mod server;
 
 use std::sync::Arc;
 
 /// An error of the judge.
-// The backend of step 7.1b makes it; until then nothing does.
-#[allow(dead_code)]
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum JudgeError {
-    /// The judge gave no answer that fits the grammar, or it failed.
-    #[error("the judge cannot answer: {0}")]
+    /// The connection to the server failed, or it gave no reply in time.
+    #[error("the judge server {server} does not answer: {source}")]
+    Io {
+        /// The URL of the server.
+        server: String,
+        /// The error of the connection.
+        source: std::io::Error,
+    },
+    /// The server answered with an error.
+    #[error("the judge server answers with the status {status}: {message}")]
+    Status {
+        /// The HTTP status.
+        status: u16,
+        /// The message of the server, cut and made safe for a terminal.
+        message: String,
+    },
+    /// The reply of the server is not one that pent reads.
+    #[error("the judge server sends a reply that pent cannot read: {0}")]
+    Reply(&'static str),
+    /// The reply of the server is not HTTP/1 that pent reads.
+    #[error("the judge server sends a reply that pent cannot read: {0}")]
+    Http(#[from] pent_proxy::HttpReplyError),
+    /// The file of the API key is not usable.
+    #[error("the API key file {} of the judge: {reason}", path.display())]
+    Key {
+        /// The file.
+        path: std::path::PathBuf,
+        /// What is wrong.
+        reason: String,
+    },
+    /// The answer of the model does not fit the menu or the mode.
+    #[error("the answer of the judge does not fit: {0}")]
     Infer(String),
 }
 
@@ -43,19 +68,42 @@ pub(crate) fn settings() -> Result<pent_settings::JudgeSettings, String> {
 }
 
 /// Give `hub` the judge of the global settings, before pentd accepts a
-/// connection: a run that asks at once must find its judge. With no
-/// backend yet (step 7.1b), there is no judge.
-pub(crate) async fn configure(hub: &Arc<crate::daemon::hub::Hub>) {
-    // The backend of the server gives the hub its judge here (step 7.1b).
-    let _ = hub;
-    match settings() {
-        Ok(_) => tracing::debug!("pentd has no judge backend yet; the human answers"),
-        Err(e) => tracing::warn!("pentd cannot read the judge settings: {e}"),
+/// connection: a run that asks at once must find its judge. pentd does not
+/// wait for the server: the server can start later, and each question that
+/// finds no server goes to the human. A settings file or a key file that
+/// pentd cannot read gives an error in the log, and pentd runs without a
+/// judge.
+pub(crate) fn configure(hub: &Arc<crate::daemon::hub::Hub>) {
+    let settings = match settings() {
+        Ok(settings) => settings,
+        Err(e) => {
+            tracing::error!("pentd cannot read the judge settings: {e}; it runs without a judge");
+            return;
+        }
+    };
+    match server::from_settings(&settings) {
+        Ok(Some(judge)) => {
+            tracing::info!(
+                "the judge is {} on {} (mode {})",
+                settings
+                    .model
+                    .as_ref()
+                    .map_or("the model of the server", |m| m.as_str()),
+                settings.server.as_ref().map_or("", |s| s.url()),
+                settings.mode().name()
+            );
+            hub.set_judge(crate::daemon::hub::JudgeHandle {
+                advisor: Arc::new(judge),
+                mode: settings.mode(),
+            });
+        }
+        Ok(None) => tracing::debug!("no judge server in the settings; the human answers"),
+        Err(e) => tracing::error!("{e}; pentd runs without a judge"),
     }
 }
 
-/// A judge that answers a case: the server (step 7.1b), or a fake one in
-/// the tests of the hub.
+/// A judge that answers a case: the server ([`server::ServerJudge`]), or a
+/// fake one in the tests of the hub.
 pub(crate) trait Advisor: Send + Sync {
     /// Advise on one question (see [`advice::Case`]). The call blocks: the
     /// hub runs it outside the threads of the runtime.

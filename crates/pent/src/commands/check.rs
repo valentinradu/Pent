@@ -99,9 +99,54 @@ pub(crate) async fn check(cwd: PathBuf) -> Result<(), CliError> {
         }
     }
 
+    // The judge: the settings, the key file, and the list of models of the
+    // server. A server that does not answer is only a warning: pentd then
+    // sends each question to the human.
+    match crate::judge::settings() {
+        Ok(settings) => match crate::judge::server::from_settings(&settings) {
+            Ok(None) => ui::status("judge", "none (no [judge] server in pent.toml)"),
+            Ok(Some(judge)) => check_judge(&settings, judge).await,
+            Err(e) => {
+                ui::error(e.to_string());
+                all_ok = false;
+            }
+        },
+        Err(e) => {
+            ui::error(format!("judge: {e}"));
+            all_ok = false;
+        }
+    }
+
     if !all_ok {
         return Err(CliError::Other("one or more checks failed".to_string()));
     }
 
     Ok(())
+}
+
+/// Ask the server of the judge for its models, and say if the model of the
+/// settings is on the list.
+async fn check_judge(
+    settings: &pent_settings::JudgeSettings,
+    judge: crate::judge::server::ServerJudge,
+) {
+    let server = settings.server.as_ref().map_or("", |s| s.url());
+    let mode = settings.mode().name();
+    let models = tokio::task::spawn_blocking(move || judge.models()).await;
+    match (models, &settings.model) {
+        (Ok(Ok(models)), Some(model)) if models.iter().any(|m| m == model.as_str()) => {
+            ui::ok(format!("judge {model} on {server} (mode {mode})"));
+        }
+        (Ok(Ok(models)), Some(model)) => ui::warn(format!(
+            "judge: the server {server} does not list the model {}; it lists: {}",
+            pent_profile::safe(model.as_str()),
+            models.join(", ")
+        )),
+        (Ok(Ok(models)), None) => ui::ok(format!(
+            "judge on {server} (mode {mode}), with the model of the server: {}",
+            models.join(", ")
+        )),
+        (Ok(Err(e)), _) => ui::warn(format!("judge: {e}; the human answers each question")),
+        (Err(e), _) => ui::warn(format!("judge: the check failed: {e}")),
+    }
 }

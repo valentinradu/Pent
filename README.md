@@ -66,10 +66,11 @@ refused, and `pent skip ID REASON` sends a question to you with a reason.
 
 ```toml
 # Optional: a model behind a local llama.cpp server (llama-server, llama-swap)
-# answers first. Not in this version yet.
+# answers first. `pent check` tells if the server answers.
 [judge]
 server = "http://127.0.0.1:8012"
 model  = "qwen2.5-3b"
+api_key_file = "~/.config/llama-swap/api-key"   # only when the server has a key
 mode   = "recommend"        # "auto": the model decides alone, except for sensitive paths
 
 # Optional: a command that pent runs when questions wait.

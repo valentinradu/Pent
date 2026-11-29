@@ -1,6 +1,6 @@
 # Plan: the new pent
 
-**Cursor: step 7.1b (the judge through a llama.cpp server).** Steps with `[x]` are done. Work on the branch `next`,
+**Cursor: step 7.4 (tested models).** Steps with `[x]` are done. Work on the branch `next`,
 one commit for each step, and move this cursor when a step is done.
 
 **The way of work.** One commit for each step. Then the user runs
@@ -596,37 +596,43 @@ section 14 of the design has their results.
   (`packaging/build-musl.sh`), the system call `renameat2` for musl, the
   child sockets of the private directories (LS-1), and
   `ConfigLoader::load_global`.
-- [ ] **7.1b The judge through a llama.cpp server.** The backend of the
-  trait `Advisor` (`crates/pent/src/judge/mod.rs`) that calls a local
-  `llama-server` (for example under `llama-swap`, as on the machine of
-  the user: `localhost:8012`).
-  - Settings: `[judge] server = "http://127.0.0.1:8012"`, `model = "NAME"`
-    (the name of the model on the server), `mode`. Refuse a server that is
-    not on loopback (`127.0.0.1`, `::1`, `localhost`).
-  - The interface: the OpenAI-compatible `/v1/chat/completions` of
-    `llama-server`, with its field `grammar` (GBNF); check first that
-    `llama-swap` passes the field through and routes by `model`. The
-    system and user messages and the grammars exist already:
-    `INSTRUCTIONS`, `case_json`, `grammar`, `parse`, `PREDICT_INSTRUCTIONS`,
-    `prediction_json`, `predict_grammar`, `parse_prediction` in
-    `judge/advice.rs`. Use greedy sampling (temperature 0) and the limits
-    of the last version: 96 tokens for an advice, 256 for a prediction, a
-    repeat penalty against loops.
-  - pentd: `judge::configure` gives the hub a `JudgeHandle` with the new
-    backend before the first connection (the hub, its tests and the fake
-    judge are ready). An HTTP client: a small one over a `tokio` TCP
-    stream to loopback is enough; no TLS.
-  - The sandbox: the port of the judge is in the pent class for the
-    program (design, section 8.1), with a test.
-  - `pent check`: show the server, its model, and whether it answers.
-  - Tests: the backend against a fake server (one that answers with a fixed
-    line, and one that sends garbage, a long answer, or nothing); the two
-    end-to-end tests that went with step 7.1
-    (`the_judge_advises_on_a_question_of_a_real_run`,
-    `a_run_asks_the_judge_before_it_starts`) against a server; CI needs a
-    server (`llama-server` with a small model) or a fake one.
-  - Remove the `allow(dead_code)` of `judge::advice`, `JudgeError` and
-    `Hub::set_judge`; update JU-* in `docs/security/judge.md`.
+- [x] **7.1b The judge through a llama.cpp server.** The backend of the
+  trait `Advisor` that calls a local `llama-server` (for example under
+  `llama-swap`, as on the machine of the user: `localhost:8012`).
+  - Files: `pent/src/judge/server.rs` (`ServerJudge`, `ApiKey`, the HTTP
+    client, `from_settings`); `pent_proxy::parse_reply`, with the fuzz
+    target `http_reply`; the fuzz target `target_text` of step 7.3; `judge::configure`; `JudgeSettings`,
+    `JudgeServer`, `JudgeModel` and `JudgeMode::name` in `pent-settings`;
+    `Classifier::with_pent_ports`, `Classes::of_user`, `HeldBack::PentPort`,
+    `open_flag_ports`; the judge in `pent check`; the tests
+    `pentd::judge::*`; JU-1 to JU-6 in `docs/security/judge.md`.
+  - Decisions (2026-11-28):
+    - The server of the user has an API key (`llama-server
+      --api-key-file`), so `[judge]` has `api_key_file`: the key stays in
+      its file, and the file goes into the pent class.
+    - A blocking client over `std::net::TcpStream` (the hub calls the
+      judge in a blocking thread): HTTP/1.1, one connection for each
+      request, `Content-Length` or `chunked`, at most 1 MiB and 60 s for a
+      reply, 2 s to connect.
+    - pentd does not check the server at its start: a server that starts
+      later works, and a question with no server goes to the human. `pent
+      check` asks `/v1/models`; a server that does not answer is a
+      warning, not a failure.
+    - Each request sends `chat_template_kwargs.enable_thinking = false`,
+      for a model that thinks first (Qwen3).
+    - The end-to-end tests ask a fake server in the test, or the server of
+      `PENT_TEST_JUDGE_SERVER` (with `PENT_TEST_JUDGE_MODEL` and
+      `PENT_TEST_JUDGE_KEY_FILE`). CI uses the fake server.
+    - The end-to-end tests pass against `llama-swap` of the user
+      (`qwen3.6-35b-a3b`, with its key file): the server takes the field
+      `grammar`, and the answers read.
+    - The fuzz target `target_text` found FUZZ-4: `Target::from_str`
+      trimmed the value, and an exact path `/a/**` wrote back as a
+      subtree. The parser now reads the value as it is and refuses that
+      path.
+    - Open: the other ports of `llama-swap` (one for each model) are not
+      in the pent class. The mutation checks of the grammar, the chunked
+      body and the message of the server wait (decision of the user).
 - [x] **7.2 The input and the output.** Typed fields in; `allow`, `deny` or
   `skip`, a number from the width menu and a reason of one line out, forced
   by a grammar. Auto mode allows only `allow` or `deny`. For a sensitive

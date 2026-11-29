@@ -15,6 +15,8 @@ The scope is every parser that reads bytes which an attacker chooses:
 | The address classification | `crates/pent-proxy/src/netaddr.rs` | The upstream DNS answer and the request |
 | The profile document and the draft | `crates/pent-profile/src/{doc.rs,render.rs}` | The recorder, thus the watched program |
 | The event line of the watch log | `crates/pent-profile/src/event.rs` | A program with write access to the state directory |
+| The text of a target (`Target::from_str`) | `crates/pent-profile/src/rule.rs` | The judge model, which reads text of the program |
+| The HTTP reply of the judge server (`parse_reply`) | `crates/pent-proxy/src/http_reply.rs` | The process that serves the port of the judge |
 
 A finding has a test. A test that passes proves the behaviour of today. A
 test that fails holds the secure assertion and has the mark
@@ -26,6 +28,7 @@ test that fails holds the secure assertion and has the mark
 |----|----------|----------|-------|------|
 | FUZZ-2 | Low | The DNS server clears the truncation bit of an upstream answer, so the client never retries over TCP and loses records. | **Open** | `the_server_clears_the_truncation_bit_today` |
 | FUZZ-3 | Informational | The documentation of the domain filter states a pattern form (`*.*.example.com`) that the code rejects. | **Open** | `a_pattern_with_two_wildcards_is_rejected` |
+| FUZZ-4 | Low | The text of a target did not read back to the same target: the parser trimmed a path whose last name ends with a space, and an exact path `/a/**` wrote back as a subtree. | Fixed (2026-11-29) | `rule::tests::a_target_reads_back_from_its_text` |
 
 No input made any parser panic. No input made a parser read outside a
 buffer, loop forever, or overflow an integer.
@@ -96,6 +99,28 @@ The run also wrote down two forms that the documentation does not name:
 
 **Test.** `crates/pent-proxy/src/filter.rs`,
 `filter_properties::a_pattern_with_two_wildcards_is_rejected`.
+
+### FUZZ-4 — the text of a target did not read back to the same target (Low)
+
+**State: fixed on 2026-11-29**, in step 7.1b, by the target `target_text`.
+
+**Where.** `Target::from_str` in `crates/pent-profile/src/rule.rs`.
+
+**What the run found.** `write / / ` read as the exact path `/ ` (a name of
+one space), which writes as `write / `. That text read back as `/`,
+because the parser trimmed it. The same kind of break: `read /a/**/` read
+as the exact path `/a/**`, which writes as `read /a/**`, a subtree.
+
+**What the attacker gets.** Little today. pentd reads the lines of the
+judge with this parser, and their values have no space. But the target
+that pentd checks and the target that a rule or a screen shows must be one
+target: a subtree that comes back from an exact path is a wider grant.
+
+**The fix.** The parser does not trim the value, and it refuses an exact
+path whose last name is `**`.
+
+**Test.** `crates/pent-profile/src/rule.rs`,
+`tests::a_target_reads_back_from_its_text`, and the target `target_text`.
 
 ## What the run did not find
 

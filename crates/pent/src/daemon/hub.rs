@@ -290,9 +290,6 @@ impl Hub {
     /// Give the hub the judge, when its model is loaded, and ask it about
     /// each open question that came during the load. A second judge
     /// changes nothing. Call it inside the runtime of pentd.
-    // `judge::configure` calls it once the backend of step 7.1b exists;
-    // until then only the tests give the hub a judge.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn set_judge(self: &Arc<Self>, judge: JudgeHandle) {
         if self.judge.set(judge).is_err() {
             tracing::debug!("pentd has a judge already");
