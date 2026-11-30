@@ -99,24 +99,19 @@ pub(crate) async fn check(cwd: PathBuf) -> Result<(), CliError> {
         }
     }
 
-    // The judge: the settings, the key file, and the list of models of the
+    // The advisor: the settings, the key file, and the list of models of the
     // server. A server that does not answer is only a warning: pentd then
     // sends each question to the human.
-    match crate::judge::settings() {
-        Ok(settings) => match crate::judge::server::from_settings(&settings) {
-            Ok(None) => ui::status("judge", "none (no [judge] server in pent.toml)"),
-            Ok(Some(judge)) => {
-                if settings.mode.is_some() {
-                    ui::warn(
-                        "judge: `mode` has no effect now; remove it from [judge] in pent.toml",
-                    );
-                }
+    match crate::advisor::settings() {
+        Ok(settings) => match crate::advisor::server::from_settings(&settings) {
+            Ok(None) => ui::status("advisor", "none (no [advisor] server in pent.toml)"),
+            Ok(Some(advisor)) => {
                 let home = dirs::home_dir();
                 let areas = pent_sandbox::default_fuse_areas(home.as_deref());
                 for line in protect_warnings(&settings, home.as_deref(), &areas) {
                     ui::warn(line);
                 }
-                check_judge(&settings, judge).await;
+                check_advisor(&settings, advisor).await;
             }
             Err(e) => {
                 ui::error(e.to_string());
@@ -124,7 +119,7 @@ pub(crate) async fn check(cwd: PathBuf) -> Result<(), CliError> {
             }
         },
         Err(e) => {
-            ui::error(format!("judge: {e}"));
+            ui::error(format!("advisor: {e}"));
             all_ok = false;
         }
     }
@@ -136,7 +131,7 @@ pub(crate) async fn check(cwd: PathBuf) -> Result<(), CliError> {
     Ok(())
 }
 
-/// The warnings for `[judge] protect`, for the home directory `home` and the
+/// The warnings for `[advisor] protect`, for the home directory `home` and the
 /// FUSE areas `areas`:
 ///
 /// - no path at all: pent cannot find the model files by itself;
@@ -146,13 +141,13 @@ pub(crate) async fn check(cwd: PathBuf) -> Result<(), CliError> {
 /// - a path outside each FUSE area: it is in the base, so each sandbox can
 ///   read it (but none can change it).
 fn protect_warnings(
-    settings: &pent_settings::JudgeSettings,
+    settings: &pent_settings::AdvisorSettings,
     home: Option<&std::path::Path>,
     areas: &[std::path::PathBuf],
 ) -> Vec<String> {
     if settings.protect.is_empty() {
         return vec![
-            "judge: no path in [judge] protect; name the model files and the configuration \
+            "advisor: no path in [advisor] protect; name the model files and the configuration \
              of the server, so that no sandboxed program can change them"
                 .to_string(),
         ];
@@ -164,17 +159,19 @@ fn protect_warnings(
             || home.is_some_and(|h| crate::daemon::classes::hides_home(&path, h));
         if !path.is_absolute() {
             lines.push(format!(
-                "judge: the protected path {shown} is not absolute; pent drops it"
+                "advisor: the protected path {shown} is not absolute; pent drops it"
             ));
         } else if wide {
             lines.push(format!(
-                "judge: the protected path {shown} would hide the whole home directory; pent drops it"
+                "advisor: the protected path {shown} would hide the whole home directory; pent drops it"
             ));
         } else if !path.exists() {
-            lines.push(format!("judge: the protected path {shown} does not exist"));
+            lines.push(format!(
+                "advisor: the protected path {shown} does not exist"
+            ));
         } else if !areas.iter().any(|a| path.starts_with(a)) {
             lines.push(format!(
-                "judge: the protected path {shown} is in the base: each sandbox can read it, \
+                "advisor: the protected path {shown} is in the base: each sandbox can read it, \
                  but none can change it"
             ));
         }
@@ -182,20 +179,20 @@ fn protect_warnings(
     lines
 }
 
-/// Ask the server of the judge for its models, and say if the model of the
+/// Ask the server of the advisor for its models, and say if the model of the
 /// settings is on the list.
-async fn check_judge(
-    settings: &pent_settings::JudgeSettings,
-    judge: crate::judge::server::ServerJudge,
+async fn check_advisor(
+    settings: &pent_settings::AdvisorSettings,
+    advisor: crate::advisor::server::ServerAdvisor,
 ) {
-    let models = tokio::task::spawn_blocking(move || judge.models()).await;
+    let models = tokio::task::spawn_blocking(move || advisor.models()).await;
     match models {
-        Ok(Ok(models)) => match judge_line(settings, &models) {
+        Ok(Ok(models)) => match advisor_line(settings, &models) {
             (true, line) => ui::ok(line),
             (false, line) => ui::warn(line),
         },
-        Ok(Err(e)) => ui::warn(format!("judge: {e}; the human answers each question")),
-        Err(e) => ui::warn(format!("judge: the check failed: {e}")),
+        Ok(Err(e)) => ui::warn(format!("advisor: {e}; the human answers each question")),
+        Err(e) => ui::warn(format!("advisor: the check failed: {e}")),
     }
 }
 
@@ -203,7 +200,7 @@ async fn check_judge(
 /// when the model of the settings is on it (or the settings name none).
 /// The names are compared as the server sends them, and shown only through
 /// `pent_profile::safe`.
-fn judge_line(settings: &pent_settings::JudgeSettings, models: &[String]) -> (bool, String) {
+fn advisor_line(settings: &pent_settings::AdvisorSettings, models: &[String]) -> (bool, String) {
     let server = settings.server.as_ref().map_or("", |s| s.url());
     let list = models
         .iter()
@@ -214,17 +211,17 @@ fn judge_line(settings: &pent_settings::JudgeSettings, models: &[String]) -> (bo
         Some(model) => {
             let shown = pent_profile::safe(model.as_str());
             if models.iter().any(|m| m == model.as_str()) {
-                (true, format!("judge {shown} on {server} (it advises; the human decides)"))
+                (true, format!("advisor {shown} on {server} (it advises; the human decides)"))
             } else {
                 (
                     false,
-                    format!("judge: the server {server} does not list the model {shown}; it lists: {list}"),
+                    format!("advisor: the server {server} does not list the model {shown}; it lists: {list}"),
                 )
             }
         }
         None => (
             true,
-            format!("judge on {server} (it advises; the human decides), with the model of the server: {list}"),
+            format!("advisor on {server} (it advises; the human decides), with the model of the server: {list}"),
         ),
     }
 }
@@ -237,12 +234,12 @@ mod tests {
     /// `pent check` warns about an empty list of protected paths, and about
     /// a path with no effect or too wide.
     #[test]
-    fn the_protected_paths_of_the_judge_get_warnings() {
+    fn the_protected_paths_of_the_advisor_get_warnings() {
         let tmp = tempfile::tempdir().unwrap();
-        let judge = |toml: &str| pent_settings::PentConfig::parse(toml).unwrap().judge;
-        let none = protect_warnings(&judge("[judge]\n"), None, &[]);
+        let advisor = |toml: &str| pent_settings::PentConfig::parse(toml).unwrap().advisor;
+        let none = protect_warnings(&advisor("[advisor]\n"), None, &[]);
         assert!(
-            matches!(&none[..], [w] if w.contains("no path in [judge] protect")),
+            matches!(&none[..], [w] if w.contains("no path in [advisor] protect")),
             "{none:?}"
         );
         let home = tmp.path().join("home");
@@ -251,14 +248,14 @@ mod tests {
         let base = tmp.path().join("etc");
         std::fs::create_dir(&base).unwrap();
         let toml = format!(
-            "[judge]\nprotect = [\"rel\", \"/\", {:?}, {:?}, {:?}, \"~/models\", {:?}]\n",
+            "[advisor]\nprotect = [\"rel\", \"/\", {:?}, {:?}, {:?}, \"~/models\", {:?}]\n",
             home.display().to_string(),
             tmp.path().display().to_string(),
             tmp.path().join("none").display().to_string(),
             base.display().to_string()
         );
         let areas = [home.clone()];
-        let lines = protect_warnings(&judge(&toml), Some(&home), &areas);
+        let lines = protect_warnings(&advisor(&toml), Some(&home), &areas);
         assert_eq!(lines.len(), 6, "{lines:?}");
         assert!(lines[0].contains("is not absolute"), "{lines:?}");
         for wide in &lines[1..4] {
@@ -275,16 +272,16 @@ mod tests {
     /// also with a format character in it, and the line shows each name
     /// only through `safe`.
     #[test]
-    fn the_judge_line_compares_the_names_as_the_server_sends_them() {
+    fn the_advisor_line_compares_the_names_as_the_server_sends_them() {
         let settings = pent_settings::PentConfig::parse(
-            "[judge]\nserver = \"http://127.0.0.1:8012\"\nmodel = \"qw\\u200ben\"\n",
+            "[advisor]\nserver = \"http://127.0.0.1:8012\"\nmodel = \"qw\\u200ben\"\n",
         )
         .unwrap()
-        .judge;
-        let (ok, line) = judge_line(&settings, &["qw\u{200b}en".to_string()]);
+        .advisor;
+        let (ok, line) = advisor_line(&settings, &["qw\u{200b}en".to_string()]);
         assert!(ok, "{line}");
         assert!(!line.contains('\u{200b}'), "{line}");
-        let (ok, line) = judge_line(&settings, &["other\u{1b}[2J".to_string()]);
+        let (ok, line) = advisor_line(&settings, &["other\u{1b}[2J".to_string()]);
         assert!(!ok);
         assert!(!line.contains('\u{1b}'), "{line}");
     }

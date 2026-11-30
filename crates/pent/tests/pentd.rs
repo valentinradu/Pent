@@ -3058,35 +3058,35 @@ fn the_agent_can_deny_and_skip_but_never_allow() -> TestResult {
     Ok(())
 }
 
-/// The judge through a llama.cpp server (step 7.1b). With
-/// `PENT_TEST_JUDGE_SERVER` (and `PENT_TEST_JUDGE_MODEL`, and
-/// `PENT_TEST_JUDGE_KEY_FILE` when the server has a key) the tests ask that
+/// The advisor through a llama.cpp server (step 7.1b). With
+/// `PENT_TEST_ADVISOR_SERVER` (and `PENT_TEST_ADVISOR_MODEL`, and
+/// `PENT_TEST_ADVISOR_KEY_FILE` when the server has a key) the tests ask that
 /// server. Else they ask a fake server in the test, which gives fixed
 /// answers: the tests then check the path from pentd to the server and
 /// back, not the sense of a model.
-mod judge {
+mod advisor {
     use super::*;
     use std::net::TcpListener;
 
     /// The annotation of the fake server.
     const FAKE_ADVICE: &str = "A file of the home directory; the command names it.";
 
-    /// The `[judge]` section of a test, with the server of the environment
+    /// The `[advisor]` section of a test, with the server of the environment
     /// or a fake one, and `true` for a fake server.
-    fn judge_section() -> Result<(String, bool), common::e2e::BoxError> {
-        if let Ok(server) = std::env::var("PENT_TEST_JUDGE_SERVER") {
-            let mut section = format!("[judge]\nserver = {server:?}\n");
-            if let Ok(model) = std::env::var("PENT_TEST_JUDGE_MODEL") {
+    fn advisor_section() -> Result<(String, bool), common::e2e::BoxError> {
+        if let Ok(server) = std::env::var("PENT_TEST_ADVISOR_SERVER") {
+            let mut section = format!("[advisor]\nserver = {server:?}\n");
+            if let Ok(model) = std::env::var("PENT_TEST_ADVISOR_MODEL") {
                 section.push_str(&format!("model = {model:?}\n"));
             }
-            if let Ok(key) = std::env::var("PENT_TEST_JUDGE_KEY_FILE") {
+            if let Ok(key) = std::env::var("PENT_TEST_ADVISOR_KEY_FILE") {
                 section.push_str(&format!("api_key_file = {key:?}\n"));
             }
             return Ok((section, false));
         }
         let url = fake_server()?;
         Ok((
-            format!("[judge]\nserver = {url:?}\nmodel = \"fake\"\n"),
+            format!("[advisor]\nserver = {url:?}\nmodel = \"fake\"\n"),
             true,
         ))
     }
@@ -3142,13 +3142,13 @@ mod judge {
         }
     }
 
-    /// With `[judge] server` in the global `pent.toml`, pentd asks the
+    /// With `[advisor] server` in the global `pent.toml`, pentd asks the
     /// server about a question of a real run, and `pent questions --json`
     /// shows its advice next to the open question. The advice decides
     /// nothing: the human answers.
     #[test]
-    fn the_judge_advises_on_a_question_of_a_real_run() -> TestResult {
-        let test = "the_judge_advises_on_a_question_of_a_real_run";
+    fn the_advisor_advises_on_a_question_of_a_real_run() -> TestResult {
+        let test = "the_advisor_advises_on_a_question_of_a_real_run";
         if !have_tools(test, &["sh", "cat"]) || !sandbox_ready(test) {
             return Ok(());
         }
@@ -3156,7 +3156,7 @@ mod judge {
         let env = TestEnv::new()?;
         let config = env.config_dir().join("pent");
         std::fs::create_dir_all(&config)?;
-        let (section, fake) = judge_section()?;
+        let (section, fake) = advisor_section()?;
         std::fs::write(config.join("pent.toml"), section)?;
         let mut daemon = rt.pent(&["daemon"]);
         daemon
@@ -3172,7 +3172,7 @@ mod judge {
         let notes = env.write_home("notes.txt", "NOTES\n")?;
         let notes = notes.to_str().ok_or("the path is not UTF-8")?.to_string();
         let run = env
-            .command(&["run", "-w", "--key", "judged", "--", "cat", &notes])
+            .command(&["run", "-w", "--key", "advised", "--", "cat", &notes])
             .env("XDG_RUNTIME_DIR", rt.xdg())
             .env("PENT_FILE_DEADLINE_MS", "120000")
             .stdout(Stdio::piped())
@@ -3201,7 +3201,7 @@ mod judge {
                     return Ok(advice);
                 }
                 if Instant::now() > deadline {
-                    return Err("no advice of the judge in 120 s".into());
+                    return Err("no advice of the advisor in 120 s".into());
                 }
                 std::thread::sleep(Duration::from_millis(200));
             }

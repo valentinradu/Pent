@@ -391,21 +391,21 @@ pub struct ProxySettings {
     pub private_destinations: Option<PrivateDestinations>,
 }
 
-/// TOML `[judge]` section: the model that pentd asks before the human
+/// TOML `[advisor]` section: the model that pentd asks before the human
 /// (`docs/design/pent.md`, section 8). The model runs behind a local
-/// llama.cpp server; without `server` there is no judge.
+/// llama.cpp server; without `server` there is no advisor.
 ///
 /// Only the global `pent.toml` can set it: pentd reads only that file.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct JudgeSettings {
+pub struct AdvisorSettings {
     /// The llama.cpp server, on loopback.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub server: Option<JudgeServer>,
+    pub server: Option<AdvisorServer>,
     /// The name of the model on the server. `llama-swap` routes by it; a
     /// plain `llama-server` does not need it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub model: Option<JudgeModel>,
+    pub model: Option<AdvisorModel>,
     /// The file that holds the API key of the server, when the server has
     /// one (`llama-server --api-key-file`). A `~` at the start is the home
     /// directory.
@@ -413,7 +413,7 @@ pub struct JudgeSettings {
     pub api_key_file: Option<PathBuf>,
     /// The files and directories of the server and of its models (the model
     /// files, the configuration of `llama-swap`). They are in the pent
-    /// class: the sandbox cannot see them, so no program can give the judge
+    /// class: the sandbox cannot see them, so no program can give the advisor
     /// a softer model or a softer prompt. A `~` at the start is the home
     /// directory; a relative path has no effect, and `pent check` says so.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -423,13 +423,9 @@ pub struct JudgeSettings {
     /// as the port of `server`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ports: Vec<std::num::NonZeroU16>,
-    /// The mode of older versions. Only `recommend`, the behavior of today,
-    /// is valid; it has no effect, and `pent check` says so.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mode: Option<OldJudgeMode>,
 }
 
-impl JudgeSettings {
+impl AdvisorSettings {
     /// The file of the API key, with `~` expanded.
     #[must_use]
     pub fn api_key_path(&self) -> Option<PathBuf> {
@@ -444,44 +440,12 @@ impl JudgeSettings {
     }
 }
 
-/// The mode of the judge asks for a behavior that pent does not have.
+/// The server of the advisor is not a URL that pent takes.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 #[error(
-    "pent has no judge mode `{0}` now: the judge only advises, and the human decides each \
-     question; remove `mode` from [judge]"
+    "the advisor server `{0}` is not `http://HOST:PORT` with the host 127.0.0.1, [::1] or localhost"
 )]
-pub struct BadJudgeMode(String);
-
-/// The value `recommend` of the old `[judge] mode`: the judge advises and
-/// the human decides, as the judge does now in each case.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(try_from = "String", into = "String")]
-pub struct OldJudgeMode;
-
-impl TryFrom<String> for OldJudgeMode {
-    type Error = BadJudgeMode;
-
-    fn try_from(mode: String) -> Result<Self, Self::Error> {
-        if mode == "recommend" {
-            Ok(Self)
-        } else {
-            Err(BadJudgeMode(mode))
-        }
-    }
-}
-
-impl From<OldJudgeMode> for String {
-    fn from(_: OldJudgeMode) -> Self {
-        "recommend".to_string()
-    }
-}
-
-/// The server of the judge is not a URL that pent takes.
-#[derive(Debug, Clone, PartialEq, Eq, Error)]
-#[error(
-    "the judge server `{0}` is not `http://HOST:PORT` with the host 127.0.0.1, [::1] or localhost"
-)]
-pub struct BadJudgeServer(String);
+pub struct BadAdvisorServer(String);
 
 /// The address of a llama.cpp server on loopback, from a URL
 /// `http://HOST:PORT` (the port 80 when the URL has none). The host is
@@ -491,14 +455,14 @@ pub struct BadJudgeServer(String);
 /// loopback.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
-pub struct JudgeServer {
+pub struct AdvisorServer {
     url: String,
     /// The addresses to try, in order: one, or two for `localhost`.
     addrs: Vec<std::net::SocketAddr>,
     port: u16,
 }
 
-impl JudgeServer {
+impl AdvisorServer {
     /// The addresses of the server, in the order to try them.
     #[must_use]
     pub fn addrs(&self) -> &[std::net::SocketAddr] {
@@ -518,17 +482,17 @@ impl JudgeServer {
     }
 }
 
-impl std::fmt::Display for JudgeServer {
+impl std::fmt::Display for AdvisorServer {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.url)
     }
 }
 
-impl TryFrom<String> for JudgeServer {
-    type Error = BadJudgeServer;
+impl TryFrom<String> for AdvisorServer {
+    type Error = BadAdvisorServer;
 
     fn try_from(url: String) -> Result<Self, Self::Error> {
-        let bad = || BadJudgeServer(url.clone());
+        let bad = || BadAdvisorServer(url.clone());
         let rest = url.strip_prefix("http://").ok_or_else(bad)?;
         let rest = rest.strip_suffix('/').unwrap_or(rest);
         let (host, port) = match rest.rsplit_once(':') {
@@ -559,25 +523,25 @@ impl TryFrom<String> for JudgeServer {
     }
 }
 
-impl From<JudgeServer> for String {
-    fn from(server: JudgeServer) -> Self {
+impl From<AdvisorServer> for String {
+    fn from(server: AdvisorServer) -> Self {
         server.url
     }
 }
 
-/// The name of the judge model is empty, too long, or has a character
+/// The name of the advisor model is empty, too long, or has a character
 /// that is not printable.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
-#[error("the judge model must be a name of 1 to 256 printable characters")]
-pub struct BadJudgeModel;
+#[error("the advisor model must be a name of 1 to 256 printable characters")]
+pub struct BadAdvisorModel;
 
-/// The name of a model on the server of the judge: 1 to 256 bytes with no
+/// The name of a model on the server of the advisor: 1 to 256 bytes with no
 /// control character.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
-pub struct JudgeModel(String);
+pub struct AdvisorModel(String);
 
-impl JudgeModel {
+impl AdvisorModel {
     /// The name.
     #[must_use]
     pub fn as_str(&self) -> &str {
@@ -585,25 +549,25 @@ impl JudgeModel {
     }
 }
 
-impl std::fmt::Display for JudgeModel {
+impl std::fmt::Display for AdvisorModel {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.0)
     }
 }
 
-impl TryFrom<String> for JudgeModel {
-    type Error = BadJudgeModel;
+impl TryFrom<String> for AdvisorModel {
+    type Error = BadAdvisorModel;
 
     fn try_from(name: String) -> Result<Self, Self::Error> {
         if name.is_empty() || name.len() > 256 || name.chars().any(char::is_control) {
-            return Err(BadJudgeModel);
+            return Err(BadAdvisorModel);
         }
         Ok(Self(name))
     }
 }
 
-impl From<JudgeModel> for String {
-    fn from(model: JudgeModel) -> Self {
+impl From<AdvisorModel> for String {
+    fn from(model: AdvisorModel) -> Self {
         model.0
     }
 }
@@ -670,6 +634,12 @@ impl From<NotifyCommand> for Vec<String> {
 const MOVED_KEYS: &[(&str, &str, &str)] = &[
     (
         "",
+        "judge",
+        "pent has no section [judge] now: it is [advisor], with the same keys and no `mode`; \
+         the advisor only annotates, and the human decides each question",
+    ),
+    (
+        "",
         "profiles",
         "`profiles` was removed: the @profiles do not exist now; record a profile with `pent watch`",
     ),
@@ -725,9 +695,9 @@ pub struct PentConfig {
     #[serde(default)]
     pub notify: NotifySettings,
 
-    /// The judge model of pentd.
+    /// The advisor model of pentd.
     #[serde(default)]
-    pub judge: JudgeSettings,
+    pub advisor: AdvisorSettings,
 }
 
 impl PentConfig {
@@ -834,17 +804,16 @@ fn dedup_preserve_order(v: &mut Vec<String>) {
 mod tests {
 
     #[test]
-    fn the_judge_has_no_mode_any_more() {
+    fn the_advisor_has_its_section_and_the_old_one_says_where_it_went() {
         assert_eq!(
-            PentConfig::parse("").unwrap().judge,
-            JudgeSettings::default()
+            PentConfig::parse("").unwrap().advisor,
+            AdvisorSettings::default()
         );
-        // `recommend` asks for the behavior of today: it loads.
         let protected = PentConfig::parse(
-            "[judge]\nprotect = [\"/m/models\", \"/etc/llama-swap.yaml\"]\nports = [5800, 5801]\n",
+            "[advisor]\nprotect = [\"/m/models\", \"/etc/llama-swap.yaml\"]\nports = [5800, 5801]\n",
         )
         .unwrap()
-        .judge;
+        .advisor;
         assert_eq!(
             protected.protect_paths(None),
             [
@@ -852,9 +821,9 @@ mod tests {
                 PathBuf::from("/etc/llama-swap.yaml")
             ]
         );
-        let tilde = PentConfig::parse("[judge]\nprotect = [\"~/models\"]\n")
+        let tilde = PentConfig::parse("[advisor]\nprotect = [\"~/models\"]\n")
             .unwrap()
-            .judge;
+            .advisor;
         assert_eq!(
             tilde.protect_paths(Some(Path::new("/home/u"))),
             [PathBuf::from("/home/u/models")]
@@ -863,37 +832,36 @@ mod tests {
             protected.ports.iter().map(|p| p.get()).collect::<Vec<_>>(),
             [5800, 5801]
         );
-        assert!(PentConfig::parse("[judge]\nports = [0]\n").is_err());
-        let old = PentConfig::parse("[judge]\nmode = \"recommend\"\n").unwrap();
-        assert_eq!(old.judge.mode, Some(OldJudgeMode));
-        // `auto` asks for a behavior that is gone: an error that says why.
-        let auto = PentConfig::parse("[judge]\nmode = \"auto\"\n");
+        assert!(PentConfig::parse("[advisor]\nports = [0]\n").is_err());
+        // The old section names the new one.
+        let old = PentConfig::parse("[judge]\nserver = \"http://127.0.0.1:8012\"\n");
         assert!(
-            matches!(&auto, Err(e) if e.to_string().contains("pent has no judge mode `auto` now")),
-            "{auto:?}"
+            matches!(&old, Err(SettingsError::MovedKey { message, .. }) if message.contains("it is [advisor]")),
+            "{old:?}"
         );
         for bad in [
-            "[judge]\nmodel = \"\"\n",
-            "[judge]\npath = \"/m/judge.gguf\"\n",
+            "[advisor]\nmodel = \"\"\n",
+            "[advisor]\nmode = \"recommend\"\n",
+            "[advisor]\npath = \"/m/advisor.gguf\"\n",
         ] {
             assert!(PentConfig::parse(bad).is_err(), "{bad}");
         }
     }
 
     #[test]
-    fn the_judge_server_is_on_loopback_only() {
+    fn the_advisor_server_is_on_loopback_only() {
         let config = PentConfig::parse(
-            "[judge]\nserver = \"http://127.0.0.1:8012\"\nmodel = \"qwen\"\n\
+            "[advisor]\nserver = \"http://127.0.0.1:8012\"\nmodel = \"qwen\"\n\
              api_key_file = \"/k/api-key\"\n",
         )
         .unwrap();
-        let server = config.judge.server.unwrap();
+        let server = config.advisor.server.unwrap();
         assert_eq!(server.addrs(), ["127.0.0.1:8012".parse().unwrap()]);
         assert_eq!(server.port(), 8012);
         assert_eq!(server.url(), "http://127.0.0.1:8012");
-        assert_eq!(config.judge.model.unwrap().as_str(), "qwen");
+        assert_eq!(config.advisor.model.unwrap().as_str(), "qwen");
         assert_eq!(
-            config.judge.api_key_file.as_deref(),
+            config.advisor.api_key_file.as_deref(),
             Some(Path::new("/k/api-key"))
         );
         for (url, addrs) in [
@@ -905,7 +873,7 @@ mod tests {
             ("http://[::1]", &["[::1]:80"][..]),
             ("http://127.0.0.1", &["127.0.0.1:80"][..]),
         ] {
-            let server = JudgeServer::try_from(url.to_string()).unwrap();
+            let server = AdvisorServer::try_from(url.to_string()).unwrap();
             let want: Vec<std::net::SocketAddr> =
                 addrs.iter().map(|a| a.parse().unwrap()).collect();
             assert_eq!(server.addrs(), want, "{url}");
@@ -923,10 +891,10 @@ mod tests {
             "http://:8012",
             "127.0.0.1:8012",
         ] {
-            assert!(JudgeServer::try_from(url.to_string()).is_err(), "{url}");
+            assert!(AdvisorServer::try_from(url.to_string()).is_err(), "{url}");
         }
-        assert!(JudgeModel::try_from("a\nb".to_string()).is_err());
-        assert!(JudgeModel::try_from("m".repeat(257)).is_err());
+        assert!(AdvisorModel::try_from("a\nb".to_string()).is_err());
+        assert!(AdvisorModel::try_from("m".repeat(257)).is_err());
     }
 
     #[test]

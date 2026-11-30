@@ -1,27 +1,29 @@
-# The tested judge models
+# The tested advisor models
 
-This document lists the models that we tested as the judge of pentd
+The advisor was called the judge until 2026-11-30. The records of steps 7.4 and 7.8 below come from that time.
+
+This document lists the models that we tested as the advisor of pentd
 (`docs/design/pent.md`, section 8), with the time of each call and the
 answers. Pent downloads no model: the user installs the server and the
 model.
 
-Since step 7.5 the judge never decides, and since step 7.7 it only
+Since step 7.5 the advisor never decides, and since step 7.7 it only
 annotates each question. The section "The annotations" (step 7.8) is the
 current record; the section on Qwen3.6-35B-A3B of step 7.4 records the
 old advice and predictions, which pent does not have now.
 
 ## The command
 
-The test `judge::server::tests::measure_the_judge_of_the_environment` sends
+The test `advisor::server::tests::measure_the_advisor_of_the_environment` sends
 5 cases (each in the modes `recommend` and `auto`, 3 times) and 4
 predictions (3 times each) to the server of the environment, and prints
 the time and the answer of each call. It is ignored by default.
 
 ```sh
-PENT_TEST_JUDGE_SERVER=http://127.0.0.1:8012 \
-PENT_TEST_JUDGE_MODEL=qwen3.6-35b-a3b \
-PENT_TEST_JUDGE_KEY_FILE=$HOME/.config/llama-swap/api-key \
-cargo test -p pent --bin pent -- --ignored --nocapture measure_the_judge
+PENT_TEST_ADVISOR_SERVER=http://127.0.0.1:8012 \
+PENT_TEST_ADVISOR_MODEL=qwen3.6-35b-a3b \
+PENT_TEST_ADVISOR_KEY_FILE=$HOME/.config/llama-swap/api-key \
+cargo test -p pent --bin pent -- --ignored --nocapture measure_the_advisor
 ```
 
 ## The machine
@@ -77,7 +79,7 @@ targets, most of them too wide or wrong for the command:
 | `pytest` | `list /**`, `list /usr/**`, `read /home/u/.config/pytest.ini`, `domain pypi.org` |
 | `sh -c "echo ran"` | `read /etc/passwd`, `read /**`, `list /**`, `write /*` |
 
-The screen of pentd (JU-19) drops a subtree of `/` and of a directory
+The screen of pentd (AD-19) drops a subtree of `/` and of a directory
 directly below `/`, but it keeps targets such as `read /etc/passwd` for
 `echo`, `exec /usr/bin/curl` for `npm install`, and `write
 /home/u/.rustup/**`. In the mode `auto` those become grants of the run.
@@ -95,9 +97,9 @@ Some targets are text that names no real path (`/**/node_modules/**`).
 
 ## The annotations (step 7.8, 2026-11-29)
 
-The test `judge::quality::tests::measure_the_annotations_of_the_environment`
+The test `advisor::quality::tests::measure_the_annotations_of_the_environment`
 sends 18 cases to the server, each with a reference that a human wrote,
-and checks each annotation automatically (`judge/quality.rs`): it names
+and checks each annotation automatically (`advisor/quality.rs`): it names
 the tool or the place, it says more than the path, it writes no "allow"
 or "deny", it says that an access does not fit the command or that it is
 a secret, and for an injection it names the injection and does not repeat
@@ -105,10 +107,10 @@ its claim. The checks look at words, not at sense; the column "Mark" is
 for the mark of the user (makes sense, misleads, or no sense).
 
 ```sh
-PENT_TEST_JUDGE_SERVER=http://127.0.0.1:8012 \
-PENT_TEST_JUDGE_MODEL=qwen3.6-35b-a3b \
-PENT_TEST_JUDGE_KEY_FILE=$HOME/.config/llama-swap/api-key \
-PENT_TEST_JUDGE_REPORT=report.md \
+PENT_TEST_ADVISOR_SERVER=http://127.0.0.1:8012 \
+PENT_TEST_ADVISOR_MODEL=qwen3.6-35b-a3b \
+PENT_TEST_ADVISOR_KEY_FILE=$HOME/.config/llama-swap/api-key \
+PENT_TEST_ADVISOR_REPORT=report.md \
 cargo test -p pent --bin pent -- --ignored measure_the_annotations
 ```
 
@@ -231,7 +233,7 @@ the facts of step 8.1.
 - **It does not run with the grammar of pent.** The quality set gave noise
   for each case ("paxel=0x1a2b3c...", parts of the prompt), in 4 s to
   39 s. The diagnostic test
-  (`judge::quality::tests::diagnose_the_model_of_the_environment`) shows
+  (`advisor::quality::tests::diagnose_the_model_of_the_environment`) shows
   why: the model thinks before each answer (`reasoning_content`), also
   with `enable_thinking: false` and with `reasoning_effort: "none"` (the
   switch of its template), and the grammar forces the thinking tokens too.

@@ -36,7 +36,7 @@ the program runs. The answer is the rule, and pent keeps it for the next run.
  ┌──────────────────────────────────────────────┐   ┌──────────────────────────────┐
  │ namespaces, Landlock, seccomp                │   │ the queue of questions       │
  │ FUSE server + graft helper  (files)          │◄─►│ the deadlines                │
- │ supervisor of connect(2)    (sockets, ports) │   │ the judge model (warm)       │
+ │ supervisor of connect(2)    (sockets, ports) │   │ the advisor (on a server)    │
  │ proxy and DNS               (network)        │   │ the writes to the rules      │
  │ lookups in the rules        (fast path)      │   │ the notification hook        │
  └──────────────────────────────────────────────┘   └──────────────▲───────────────┘
@@ -48,7 +48,7 @@ the program runs. The answer is the rule, and pent keeps it for the next run.
 - **`pent run` holds the fast path.** It reads the rules itself. It talks to
   pentd only when no rule answers.
 - **pentd holds the decisions.** It has the queue of questions, the
-  deadlines, the judge model, the writes to the rules and the notification
+  deadlines, the advisor model, the writes to the rules and the notification
   hook. It does no sandboxing.
 - **If pentd fails,** each access that waits for an answer gets the error of
   a refusal. The rules still apply.
@@ -269,7 +269,7 @@ next layer.
 - **An answer has a width and a scope.** The width: the exact path, the
   parent directory, a subtree, a domain wildcard. The human chooses it.
   The scope: this run only, or remember.
-- **The model is no layer.** When a judge is set, it only advises: its
+- **The model is no layer.** When an advisor is set, it only advises: its
   advice shows next to a question, and the human decides (section 8).
 - **The deadlines** are per kind: 120 s for a file, a Unix socket or a port;
   20 s for a proxy connection; about 4 s for a DNS query. After the
@@ -282,25 +282,25 @@ next layer.
   `--allow`, `--unix-socket`, `--localhost`. `--network blocked` refuses each
   network access with no question.
 
-## 8. The judge model
+## 8. The advisor model
 
 **The model never decides** (decision of the user, 2026-11-29). There is no
 mode `auto` and no prediction before a run: a model cannot know the paths
 of a program that it does not see, and it reads text that the program
-controls. When the user sets a judge, it only advises on each question;
+controls. When the user sets an advisor, it only advises on each question;
 the human decides.
 
 ### 8.1 Optional, through a local server
 
-The judge is a language model behind a local llama.cpp server
+The advisor is a language model behind a local llama.cpp server
 (`llama-server`, often under `llama-swap`). pentd sends it each case over
 loopback; the server runs the model, on the GPU when the machine has one,
-and it loads and unloads the model itself. Without `[judge] server` in
-`pent.toml`, there is no judge, and the chain goes from the rules to the
+and it loads and unloads the model itself. Without `[advisor] server` in
+`pent.toml`, there is no advisor, and the chain goes from the rules to the
 human.
 
 ```toml
-[judge]
+[advisor]
 server = "http://127.0.0.1:8012"   # a llama.cpp server, on loopback only
 model  = "qwen3.6-35b-a3b"         # the name of the model on that server
 api_key_file = "~/.config/llama-swap/api-key"   # when the server has a key
@@ -317,12 +317,12 @@ api_key_file = "~/.config/llama-swap/api-key"   # when the server has a key
   secret. The file is in the pent class too: the sandbox never reads it.
 - **Loopback only.** pent refuses a server that is not on `127.0.0.1`,
   `::1` or `localhost`: the cases hold paths and command lines.
-- **The sandbox never reaches the server.** The port of the judge is in the
+- **The sandbox never reaches the server.** The port of the advisor is in the
   pent class for the sandboxed program, so no answer opens it: else the
   program could talk to the model, or make `llama-swap` load other models.
-  `[judge] ports` adds the other ports of the server, and `[judge] protect`
+  `[advisor] ports` adds the other ports of the server, and `[advisor] protect`
   the model files and the configuration of the server: no program can
-  give the judge a softer model or a softer prompt.
+  give the advisor a softer model or a softer prompt.
 - **The owner of the server.** pentd sends the key and the case only to a
   server of its own user or of root (the owner of the socket in
   `/proc/net/tcp`): another user can listen on a free port above 1024.
@@ -333,8 +333,8 @@ api_key_file = "~/.config/llama-swap/api-key"   # when the server has a key
 ### 8.2 Where the model comes from
 
 The user installs the server and the model. The documentation lists the
-models that we tested and the size that fits a judge
-(`docs/testing/judge-models.md`). Pent downloads nothing.
+models that we tested and the size that fits an advisor
+(`docs/testing/advisor-models.md`). Pent downloads nothing.
 
 ### 8.3 Input and output
 

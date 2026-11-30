@@ -784,7 +784,7 @@ pub(crate) enum HeldBack {
     Directory,
     /// The rule names a file of pent.
     PentFiles,
-    /// The rule names the port of the judge.
+    /// The rule names the port of the advisor.
     PentPort,
     /// A subtree covers a sensitive path or a file of pent: only an exact
     /// rule gives such a path.
@@ -801,7 +801,7 @@ impl HeldBack {
             Self::Hole => "a deny rule is inside it",
             Self::Directory => "it names one directory, and the sandbox gives only whole trees",
             Self::PentFiles => "it names the files of pent",
-            Self::PentPort => "it names the port of the judge",
+            Self::PentPort => "it names the port of the advisor",
             Self::PathForm => {
                 "the sandbox cannot take this path as it is (a name that is not UTF-8, or a trailing *)"
             }
@@ -1348,13 +1348,13 @@ mod tests {
         );
     }
 
-    /// The port of the judge is in the pent class: no rule and no flag
+    /// The port of the advisor is in the pent class: no rule and no flag
     /// opens it, at the start or during the run.
     #[test]
-    fn no_rule_opens_the_port_of_the_judge() {
-        let judge = std::num::NonZeroU16::new(8012).unwrap();
-        let classes = Some(Classes::new(Path::new("/home/u"), &[]).with_pent_ports(&[judge]));
-        let allow = || set(vec![rule(Target::Localhost(judge), Decision::Allow)]);
+    fn no_rule_opens_the_port_of_the_advisor() {
+        let advisor = std::num::NonZeroU16::new(8012).unwrap();
+        let classes = Some(Classes::new(Path::new("/home/u"), &[]).with_pent_ports(&[advisor]));
+        let allow = || set(vec![rule(Target::Localhost(advisor), Decision::Allow)]);
         let grants = Grants::of(&allow(), classes.as_ref(), |_| false);
         assert!(grants.ports.is_empty());
         assert_eq!(
@@ -1363,7 +1363,7 @@ mod tests {
         );
         let decider = Decider::new(allow(), allow(), classes, None);
         assert!(matches!(
-            decider.known(&Request::Localhost(judge)),
+            decider.known(&Request::Localhost(advisor)),
             Some(DecidedBy::Base(Decision::Deny))
         ));
     }

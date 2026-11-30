@@ -102,7 +102,7 @@ pub(crate) struct Model {
     /// The reason of the agent for each question that it skipped. It is
     /// untrusted.
     reasons: HashMap<QuestionId, pent_profile::AgentReason>,
-    /// The advice of the judge for each question that has one.
+    /// The advice of the advisor for each question that has one.
     advices: HashMap<QuestionId, pent_profile::Advice>,
     selected: Option<QuestionId>,
     scope: Scope,
@@ -229,7 +229,7 @@ impl Model {
         self.sessions.iter().find(|s| s.id == id)
     }
 
-    /// The advice of the judge for the question `id`.
+    /// The advice of the advisor for the question `id`.
     pub(crate) fn advice(&self, id: QuestionId) -> Option<&pent_profile::Advice> {
         self.advices.get(&id)
     }

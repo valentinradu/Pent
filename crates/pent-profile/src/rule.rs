@@ -526,7 +526,7 @@ impl Decision {
 pub enum Source {
     /// The human, in `pent monitor` or with `pent allow`.
     Human,
-    /// The judge model.
+    /// The advisor model.
     Model,
     /// The agent in the sandbox, through `agent.sock`. It can only deny,
     /// for one run, so pentd never writes a rule with this source.

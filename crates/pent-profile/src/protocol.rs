@@ -45,7 +45,7 @@
 //!   `agent.sock` and `pent run`.
 //! - [`Skip`]: the agent of a session sends one question of that session
 //!   up to the human, with a reason. pentd sends it to each watcher too.
-//! - [`Advice`]: the annotation of the judge for an open question; pentd
+//! - [`Advice`]: the annotation of the advisor for an open question; pentd
 //!   sends it to each watcher.
 //!
 //! The agent in the sandbox has its own protocol on `agent.sock` (see
@@ -371,7 +371,7 @@ pub enum Hold {
     Run {
         /// The key of the run: the file name of the root program.
         key: RuleKey,
-        /// The command line, for the judge and for `pent monitor`. The
+        /// The command line, for the advisor and for `pent monitor`. The
         /// program chose it, so it is untrusted text.
         command: Vec<String>,
     },
@@ -590,7 +590,7 @@ pub const MAX_REASON_LEN: usize = 512;
 
 /// The reason of the agent for a [`Skip`]: text of 1 to [`MAX_REASON_LEN`]
 /// bytes. The agent chose it, so it is untrusted: a screen shows it through
-/// [`safe`], and the judge gets it as data.
+/// [`safe`], and the advisor gets it as data.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct AgentReason(String);
@@ -635,7 +635,7 @@ pub struct Skip {
     pub reason: AgentReason,
 }
 
-/// The annotation of the judge for an open question, from pentd to each
+/// The annotation of the advisor for an open question, from pentd to each
 /// watcher: what the access is, and why the program can need it. It
 /// decides nothing: the human answers.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -657,7 +657,7 @@ pub enum RejectReason {
     UnknownQuestion,
     /// The `MenuIndex` is not in the menu of the question.
     BadWidth,
-    /// Only the human answers on the socket: the judge runs in pentd.
+    /// Only the human answers on the socket: the advisor runs in pentd.
     NotHuman,
     /// This connection may not send this message: a session cannot answer
     /// or watch, and only a session can ask.

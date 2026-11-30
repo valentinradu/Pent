@@ -326,27 +326,29 @@ async fn accept_loop(
             None
         }
     };
-    // One read of the judge settings for the classes and the judge, so the
+    // One read of the advisor settings for the classes and the advisor, so the
     // pent class holds the port of the server that the hub asks.
-    let judge = match crate::judge::settings() {
-        Ok(judge) => Some(judge),
+    let advisor = match crate::advisor::settings() {
+        Ok(advisor) => Some(advisor),
         Err(e) => {
-            tracing::error!("pentd cannot read the judge settings: {e}; it runs without a judge");
+            tracing::error!(
+                "pentd cannot read the advisor settings: {e}; it runs without an advisor"
+            );
             None
         }
     };
-    let hub = Hub::new(rules, classifier(&judge.clone().unwrap_or_default()));
+    let hub = Hub::new(rules, classifier(&advisor.clone().unwrap_or_default()));
     // At the start of each run, the classes again from the settings; a
     // settings file that pentd cannot read keeps the classes as they are.
     hub.set_class_source(Box::new(|| {
-        crate::judge::settings()
+        crate::advisor::settings()
             .ok()
-            .and_then(|judge| classifier(&judge))
+            .and_then(|advisor| classifier(&advisor))
     }));
-    // The judge before the first connection: a run that asks at once must
+    // The advisor before the first connection: a run that asks at once must
     // find it. pentd does not wait for the server here.
-    if let Some(judge) = &judge {
-        crate::judge::configure(&hub, judge);
+    if let Some(advisor) = &advisor {
+        crate::advisor::configure(&hub, advisor);
     }
     let _notifier = NotifyTask(tokio::spawn(super::notify::run(Arc::clone(&hub))));
     let mut changes = hub.subscribe();
@@ -399,14 +401,14 @@ async fn accept_loop(
 
 /// The classes of the user: the home directory, the directories of pent
 /// (config, state, runtime) also when the XDG variables move them, and the
-/// port and the key file of the judge of `judge`. Returns
+/// port and the key file of the advisor of `advisor`. Returns
 /// `None` when the home directory is not known.
-fn classifier(judge: &pent_settings::JudgeSettings) -> Option<super::classes::Classes> {
+fn classifier(advisor: &pent_settings::AdvisorSettings) -> Option<super::classes::Classes> {
     let Some(home) = dirs::home_dir() else {
         tracing::warn!("pentd does not know the home directory; it refuses each question");
         return None;
     };
-    Some(super::classes::Classes::of_user(&home, judge))
+    Some(super::classes::Classes::of_user(&home, advisor))
 }
 
 /// The directories of pent that the XDG variables can move: the runtime
