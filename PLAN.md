@@ -1,6 +1,6 @@
 # Plan: the new pent
 
-**Cursor: step 7.9 (the audit of the code).** Steps with `[x]` are done. Work on the branch `next`,
+**Cursor: step 7.9 (the audit of the code). Steps 7.1 to 7.8b are done and pushed (2026-11-30).** Steps with `[x]` are done. Work on the branch `next`,
 one commit for each step, and move this cursor when a step is done.
 
 **The way of work.** One commit for each step. Then the user runs
@@ -583,7 +583,7 @@ section 14 of the design has their results.
 - [ ] **6.2 An example hook for Claude Code:** moved to step 10.3 (decision
   of the user, 2026-11-28: finish the plan first).
 
-## Phase 7: the judge model
+## Phase 7: the advisor model (called the judge until 2026-11-30)
 
 - [x] **7.1 llama.cpp in pentd.** Replaced by step 7.1b (decision of the
   user, 2026-11-28): the judge moves to a local llama.cpp server, which
