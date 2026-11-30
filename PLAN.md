@@ -852,6 +852,16 @@ a choice between keeping and dropping the judge) went with the decision.
     makes the lasting fix (mold as the linker, a rustup with no patch).
     The build and the tests of this step ran with its temporary linker
     (`CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER`).
+  - The review of steps 7.7 to 7.8b (2026-11-30) gave 9 findings, each
+    with a fix: the owner check looks also in `/proc/net/tcp6` for an
+    IPv4 connection (a dual-stack server); the build output of the fuzz
+    crate of `pent` was in two commits (a `.gitignore` now; the commit of
+    step 7.8b was amended before its push; the pushed commit `e4caf55`
+    still holds one binary); AD-4 and AD-5 named an old time limit and
+    old tests; the client has fixed settings, and the variants of the
+    diagnostic are test code; the read of a reply is linear
+    (`ReplyEnd`); the active voice; `pent check` warns about `protect`
+    in each case; the `# Errors` section of `annotate`.
 - [ ] **7.9 The audit of the code** (request of the user, 2026-11-29). A
   full audit of the code and the documents, after the removal of step 7.5
   and before phase 8 builds new parts, so that no part does twice what

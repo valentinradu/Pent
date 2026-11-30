@@ -45,6 +45,7 @@ pub(crate) struct HttpReply {
 }
 
 /// How the body of a reply ends.
+#[derive(Debug, Clone, Copy)]
 enum Framing {
     /// `Transfer-Encoding: chunked`: at the last chunk.
     Chunked,
@@ -103,20 +104,83 @@ pub(crate) fn parse_reply(raw: &[u8]) -> Result<HttpReply, HttpReplyError> {
     Ok(HttpReply { status, body })
 }
 
-/// Return true if `raw` holds a whole reply whose body ends by its own
-/// framing (`Content-Length` or the last chunk), or headers that cannot be
-/// read: the reader can stop, also when the server keeps the connection
-/// open. A reply with neither framing ends only at the end of the
-/// connection.
-pub(crate) fn is_complete(raw: &[u8]) -> bool {
-    match head(raw) {
-        // A bad chunk and a chunk that did not come yet look the same: the
-        // reader waits, at most until its deadline.
-        Ok((_, Framing::Chunked, body)) => dechunk(body).is_ok(),
-        Ok((_, Framing::Length(n), body)) => body.len() >= n,
-        Ok((_, Framing::Close, _)) => false,
-        Err(HttpReplyError::NoHeaderEnd) => false,
-        Err(_) => true,
+/// The end of a reply that arrives in parts. Each call of
+/// [`ReplyEnd::is_complete`] reads only the bytes that came since the last
+/// call, so a reply of `n` bytes costs `O(n)`, not `O(n²)`.
+#[derive(Debug, Default)]
+pub(crate) struct ReplyEnd {
+    /// The headers end at no place before this offset (less three bytes).
+    scanned: usize,
+    /// The framing and the offset of the body, once the headers ended.
+    body: Option<(Framing, usize)>,
+    /// For a chunked body: the offset of the next chunk header.
+    chunk: usize,
+}
+
+impl ReplyEnd {
+    /// Return true if `raw` (the bytes so far, a longer buffer at each call)
+    /// holds a whole reply whose body ends by its own framing
+    /// (`Content-Length` or the last chunk), or headers or a chunk that
+    /// cannot be read: the reader can stop, also when the server keeps the
+    /// connection open, and [`parse_reply`] gives the result or the error.
+    /// A reply with neither framing ends only at the end of the connection.
+    pub(crate) fn is_complete(&mut self, raw: &[u8]) -> bool {
+        if self.body.is_none() {
+            let from = self.scanned.saturating_sub(3);
+            let Some(at) = raw.get(from..).and_then(|r| find(r, b"\r\n\r\n")) else {
+                self.scanned = raw.len();
+                return false;
+            };
+            let start = from.saturating_add(at).saturating_add(4);
+            match head(raw) {
+                Ok((_, framing, _)) => {
+                    self.body = Some((framing, start));
+                    self.chunk = start;
+                }
+                Err(_) => return true,
+            }
+        }
+        match self.body {
+            Some((Framing::Length(n), start)) => raw.len() >= start.saturating_add(n),
+            Some((Framing::Chunked, _)) => self.chunks_end(raw),
+            Some((Framing::Close, _)) | None => false,
+        }
+    }
+
+    /// Walk the chunks from the last place: true after the last chunk and
+    /// its trailers, or at a chunk header that cannot be read.
+    fn chunks_end(&mut self, raw: &[u8]) -> bool {
+        loop {
+            let rest = raw.get(self.chunk..).unwrap_or_default();
+            let Some(eol) = find(rest, b"\r\n") else {
+                return false;
+            };
+            let size = std::str::from_utf8(rest.get(..eol).unwrap_or_default())
+                .ok()
+                .and_then(|line| {
+                    usize::from_str_radix(line.split(';').next().unwrap_or_default().trim(), 16)
+                        .ok()
+                });
+            let Some(size) = size else {
+                return true;
+            };
+            if size == 0 {
+                // The last chunk, then the trailers up to an empty line.
+                let after = rest.get(eol.saturating_add(2)..).unwrap_or_default();
+                return after.starts_with(b"\r\n") || find(after, b"\r\n\r\n").is_some();
+            }
+            let Some(need) = eol
+                .checked_add(2)
+                .and_then(|n| n.checked_add(size))
+                .and_then(|n| n.checked_add(2))
+            else {
+                return true;
+            };
+            if rest.len() < need {
+                return false;
+            }
+            self.chunk = self.chunk.saturating_add(need);
+        }
     }
 }
 
@@ -180,6 +244,7 @@ mod tests {
 
     #[test]
     fn a_reply_is_complete_at_its_length_or_its_last_chunk() {
+        let is_complete = |raw: &[u8]| ReplyEnd::default().is_complete(raw);
         assert!(!is_complete(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n"));
         assert!(!is_complete(
             b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{"
@@ -194,8 +259,38 @@ mod tests {
         assert!(is_complete(&whole));
         // No framing: only the end of the connection ends the body.
         assert!(!is_complete(b"HTTP/1.1 200 OK\r\n\r\n{}"));
-        // Headers that cannot be read end the read at once.
+        // Headers or a chunk that cannot be read end the read at once.
         assert!(is_complete(b"hello\r\n\r\n"));
+        assert!(is_complete(
+            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\n"
+        ));
+    }
+
+    /// A reply that arrives in parts, also one byte at a time, ends at the
+    /// same byte as the whole reply; each call reads only the new bytes.
+    #[test]
+    fn a_reply_in_parts_ends_at_its_last_byte() {
+        let mut raw = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n".to_vec();
+        for _ in 0..200 {
+            raw.extend_from_slice(b"10\r\n0123456789abcdef\r\n");
+        }
+        raw.extend_from_slice(b"0\r\n\r\n");
+        let length = b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nabc".to_vec();
+        for reply in [&raw, &length] {
+            for step in [1, 7, 8192] {
+                let mut end = ReplyEnd::default();
+                let mut done_at = None;
+                let mut at = 0;
+                while at < reply.len() {
+                    at = (at + step).min(reply.len());
+                    if end.is_complete(&reply[..at]) {
+                        done_at = Some(at);
+                        break;
+                    }
+                }
+                assert_eq!(done_at, Some(reply.len()), "step {step}");
+            }
+        }
     }
 
     #[test]

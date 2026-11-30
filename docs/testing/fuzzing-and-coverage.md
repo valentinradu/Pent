@@ -148,11 +148,11 @@ width) and removes `Choice`; `protocol_line` did not run with it.
 
 The third review of step 7.1b moved the reader of the reply from
 `pent-proxy` into `pent` (`advisor/http.rs`), with its target, and added
-`is_complete`, which `advisor_reply` does not read yet: the record of
+`is_complete` (now `ReplyEnd`), which `advisor_reply` does not read yet: the record of
 `advisor_reply` holds for `parse_reply` only, and the next run must add the
-property of `is_complete`.
+property of `ReplyEnd`.
 
-`advisor_reply` (then `http_reply` in `pent-proxy`) and `target_text` ran for 151 seconds each on 2026-11-29, on
+`advisor_reply` (then `http_reply` in `pent-proxy`, later `judge_reply` in `pent`) and `target_text` ran for 151 seconds each on 2026-11-29, on
 a NixOS machine with Linux 7.3.3 and a load average of about 40. The first
 run of `target_text` found FUZZ-4 (`docs/security/fuzzing.md`): a target
 that did not read back from its text. After the fix, the crash input

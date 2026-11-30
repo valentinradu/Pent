@@ -103,21 +103,23 @@ pub(crate) async fn check(cwd: PathBuf) -> Result<(), CliError> {
     // server. A server that does not answer is only a warning: pentd then
     // sends each question to the human.
     match crate::advisor::settings() {
-        Ok(settings) => match crate::advisor::server::from_settings(&settings) {
-            Ok(None) => ui::status("advisor", "none (no [advisor] server in pent.toml)"),
-            Ok(Some(advisor)) => {
-                let home = dirs::home_dir();
-                let areas = pent_sandbox::default_fuse_areas(home.as_deref());
-                for line in protect_warnings(&settings, home.as_deref(), &areas) {
-                    ui::warn(line);
+        Ok(settings) => {
+            // The protected paths are in the pent class also with no server
+            // or with a bad key file: their warnings come first.
+            let home = dirs::home_dir();
+            let areas = pent_sandbox::default_fuse_areas(home.as_deref());
+            for line in protect_warnings(&settings, home.as_deref(), &areas) {
+                ui::warn(line);
+            }
+            match crate::advisor::server::from_settings(&settings) {
+                Ok(None) => ui::status("advisor", "none (no [advisor] server in pent.toml)"),
+                Ok(Some(advisor)) => check_advisor(&settings, advisor).await,
+                Err(e) => {
+                    ui::error(e.to_string());
+                    all_ok = false;
                 }
-                check_advisor(&settings, advisor).await;
             }
-            Err(e) => {
-                ui::error(e.to_string());
-                all_ok = false;
-            }
-        },
+        }
         Err(e) => {
             ui::error(format!("advisor: {e}"));
             all_ok = false;
@@ -134,7 +136,8 @@ pub(crate) async fn check(cwd: PathBuf) -> Result<(), CliError> {
 /// The warnings for `[advisor] protect`, for the home directory `home` and the
 /// FUSE areas `areas`:
 ///
-/// - no path at all: pent cannot find the model files by itself;
+/// - no path at all, when a server is set: pent cannot find the model files
+///   by itself;
 /// - a relative path, or a path that is `/`, the home directory or a parent
 ///   of it ([`crate::daemon::classes::hides_home`]): pent drops it;
 /// - a path that does not exist;
@@ -146,11 +149,16 @@ fn protect_warnings(
     areas: &[std::path::PathBuf],
 ) -> Vec<String> {
     if settings.protect.is_empty() {
-        return vec![
-            "advisor: no path in [advisor] protect; name the model files and the configuration \
-             of the server, so that no sandboxed program can change them"
-                .to_string(),
-        ];
+        // With no server, an empty list is no fault.
+        return settings
+            .server
+            .iter()
+            .map(|_| {
+                "advisor: no path in [advisor] protect; name the model files and the \
+                 configuration of the server, so that no sandboxed program can change them"
+                    .to_string()
+            })
+            .collect();
     }
     let mut lines = Vec::new();
     for path in settings.protect_paths(home) {
@@ -237,10 +245,21 @@ mod tests {
     fn the_protected_paths_of_the_advisor_get_warnings() {
         let tmp = tempfile::tempdir().unwrap();
         let advisor = |toml: &str| pent_settings::PentConfig::parse(toml).unwrap().advisor;
-        let none = protect_warnings(&advisor("[advisor]\n"), None, &[]);
+        let none = protect_warnings(
+            &advisor("[advisor]\nserver = \"http://127.0.0.1:8012\"\n"),
+            None,
+            &[],
+        );
         assert!(
             matches!(&none[..], [w] if w.contains("no path in [advisor] protect")),
             "{none:?}"
+        );
+        // With no server, an empty list is no fault, but a bad path is.
+        assert!(protect_warnings(&advisor("[advisor]\n"), None, &[]).is_empty());
+        let alone = protect_warnings(&advisor("[advisor]\nprotect = [\"rel\"]\n"), None, &[]);
+        assert!(
+            matches!(&alone[..], [w] if w.contains("is not absolute")),
+            "{alone:?}"
         );
         let home = tmp.path().join("home");
         let models = home.join("models");

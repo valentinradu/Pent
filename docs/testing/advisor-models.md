@@ -1,6 +1,6 @@
 # The tested advisor models
 
-The advisor was called the judge until 2026-11-30. The records of steps 7.4 and 7.8 below come from that time.
+Until 2026-11-30, pent called the advisor the judge. The records of steps 7.4 and 7.8 below come from that time.
 
 This document lists the models that we tested as the advisor of pentd
 (`docs/design/pent.md`, section 8), with the time of each call and the
