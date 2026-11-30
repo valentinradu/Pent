@@ -328,27 +328,16 @@ fn find_in_path(cmd: &str, path_env: &str) -> Option<std::path::PathBuf> {
         .find(|p| p.is_file())
 }
 
-/// Paths in `$HOME` that must never receive an automatic grant. Their
-/// ancestors must not receive one either.
-const SENSITIVE_HOME_PATHS: &[&str] = &[
-    ".ssh",
-    ".gnupg",
-    ".aws",
-    ".config",
-    ".local",
-    ".netrc",
-    ".kube",
-    ".docker",
-    ".password-store",
-    ".cargo/credentials.toml",
-    ".npmrc",
-];
-
 /// Return true if an automatic grant on `dir` is too broad.
 ///
 /// A grant is too broad if `dir` is `/`, `$HOME`, an ancestor of `$HOME`, a
 /// direct child of `$HOME` (for example `~/.cargo` or `~/.bun`, which can
-/// hold credentials), or an ancestor of a sensitive path in `$HOME`.
+/// hold credentials), or a directory that holds a location that the guard
+/// list guards against an exec (and so a read): a credential, a directory
+/// of pent. The grant is an exec grant, so a place that the guard keeps
+/// only from a write (`~/.local/bin`, a file that runs code later) can get
+/// it. The guard list is the one of the classes of pentd
+/// (`Classifier::subtree_holds_guard_for`), so the two cannot disagree.
 fn is_too_broad(dir: &std::path::Path, home: Option<&std::path::Path>) -> bool {
     if dir.parent().is_none() {
         return true;
@@ -356,11 +345,11 @@ fn is_too_broad(dir: &std::path::Path, home: Option<&std::path::Path>) -> bool {
     let Some(home) = home else {
         return false;
     };
-    home.starts_with(dir)
-        || dir.parent() == Some(home)
-        || SENSITIVE_HOME_PATHS
-            .iter()
-            .any(|s| home.join(s).starts_with(dir))
+    home.starts_with(dir) || dir.parent() == Some(home) || {
+        let classes = pent_profile::Classifier::new(home, &[]);
+        classes.subtree_holds_guard_for(dir, pent_profile::FileKind::Exec)
+            || classes.holds_pent_dir(dir)
+    }
 }
 
 /// Return the nearest Node.js package directory that contains `file`.
@@ -791,6 +780,29 @@ mod tests {
             Some(std::path::PathBuf::from("./rel/tool"))
         );
         Ok(())
+    }
+
+    /// A directory that holds a location of the guard list gets no grant:
+    /// the list is the one of the classes of pentd, not a shorter copy.
+    #[test]
+    fn a_grant_never_covers_a_location_of_the_guard_list() {
+        let home = std::path::Path::new("/home/u");
+        for dir in [
+            ".config/gh",
+            ".aws",
+            ".ssh",
+            ".config/pent",
+            ".gnupg",
+            ".kube",
+        ] {
+            assert!(is_too_broad(&home.join(dir), Some(home)), "{dir}");
+        }
+        // `~/.pgpass` and `~/.vault-token` are files of the guard list: the
+        // home directory holds them, and it is too broad anyway.
+        assert!(is_too_broad(home, Some(home)));
+        for dir in [".cargo/bin", ".local/share/fnm/bin", "proj/bin"] {
+            assert!(!is_too_broad(&home.join(dir), Some(home)), "{dir}");
+        }
     }
 
     #[test]

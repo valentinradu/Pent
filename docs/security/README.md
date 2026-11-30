@@ -29,13 +29,13 @@ code of the branch:
 - [rules.md](rules.md), [protocol.md](protocol.md), [pentd.md](pentd.md)
   and [run.md](run.md) describe the parts of the new design that exist: the
   rule model, the classes, the rule files, the protocol, pentd and the rules
-  in `pent run`. `pent run` reads the rules of its key and sends its events
-  to pentd, but no hook asks a question yet (steps 3.2 to 3.4, and phase 5
-  for the files).
+  in `pent run`. `pent run` reads the rules of its key, sends its events to
+  pentd, and asks pentd a question for each access that no rule, flag or
+  answer decides: a file, a domain, a Unix socket, a port on localhost.
 - [fuse.md](fuse.md) describes the FUSE server, the graft helper and the
   FUSE areas of phase 5. `pent run` covers each directory outside the base
-  with FUSE, and the server applies the grants; it asks no question yet
-  (step 5.4).
+  with FUSE, the server applies the grants, and an access that no rule
+  decides asks a question (step 5.4).
 - `pent run` no longer reads profiles or the trust store. The other reports
   still describe the sandbox, the proxy and the supervisor of `pent run`,
   and the flow of version 0.2.x (`pent watch`, `pent trust`). This flow
@@ -77,7 +77,7 @@ cannot stay green while the sandbox never ran.
 
 The reports hold the full list. Each finding that is open has a test in the
 tree that states the secure behaviour and fails, so `--include-ignored`
-names every one of them. No finding is open today.
+names every one of them. No finding is open today; one note stays open: the DNS server does not forward the EDNS record of the client (the second half of FUZZ-2, fuzzing.md).
 
 Each one has a fix, and the test that found it stays as a regression test.
 The reports hold the detail.
@@ -92,10 +92,11 @@ container no mask, where the protection holds.
 
 - **Unix sockets.** Landlock up to ABI v6 does not control `connect(2)` on a
   Unix socket that has a path. The supervisor makes each permitted
-  connection itself (see linux-sandbox.md, LS-1). A profile that names a
-  socket trusts the program not to race the supervisor: the address family
-  of `connect(2)` and the address of `sendto(2)` stay values in the memory
-  of the program.
+  connection itself (see linux-sandbox.md, LS-1). The supervisor takes the
+  family from the socket and traps `connect(2)`, `sendto(2)`, `sendmsg(2)`
+  and `sendmmsg(2)` (CT-1, CT-2 in containment.md): it reads the address one
+  time and performs the call itself, so the program cannot change the
+  address after the check.
 - **Data in a domain name.** A wildcard rule such as `*.example.com` lets the
   program put data in the name of a subdomain, and a `TXT` answer brings data
   back.

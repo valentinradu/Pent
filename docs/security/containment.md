@@ -266,7 +266,7 @@ Each test below passes. It guards a property that holds.
 | A blocking connection to a queue that is full ends with an error, and the supervisor still serves the next call. | `a_blocking_connection_to_a_full_queue_ends_with_an_error` |
 | A second thread that changes the path after the check cannot change the result (400 tries). | `a_second_thread_cannot_change_the_path_after_the_check` |
 | A symbolic link that moves after the check cannot change the target (400 tries). | `a_symbolic_link_cannot_change_the_target_after_the_check` |
-| An empty allowlist refuses `socket(AF_UNIX, ...)` with `EAFNOSUPPORT`, and `socketpair(2)` and `AF_INET` still work. | `an_empty_allowlist_refuses_the_family_and_keeps_socketpair` |
+| An empty allowlist still lets the child make an `AF_UNIX` socket for its own use; `socketpair(2)` and `AF_INET` work, and each path that no rule allows gets `EACCES` (NET-4). | `an_empty_allowlist_keeps_the_family_and_refuses_each_path` |
 
 ### The guard and the recorder (`containment_guard.rs`)
 

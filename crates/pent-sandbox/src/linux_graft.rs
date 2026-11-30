@@ -37,6 +37,7 @@ use thiserror::Error;
 
 use crate::linux_fdpass::{self, MAX_FDS};
 use crate::linux_fuse::{self, FuseServer};
+use crate::linux_unixconn::errno;
 use crate::SandboxError;
 
 /// `OPEN_TREE_CLONE` of `open_tree(2)`.
@@ -886,13 +887,6 @@ fn open_resolved(dir: RawFd, rel: &[u8], resolve: u64) -> Result<RawFd, i32> {
         Ok(fd) if fd >= 0 => Ok(fd),
         _ => Err(errno()),
     }
-}
-
-/// The error number of the last system call. Async-signal-safe.
-fn errno() -> i32 {
-    std::io::Error::last_os_error()
-        .raw_os_error()
-        .unwrap_or(libc::EIO)
 }
 
 /// Graft `rel` of the real directory `source` over `rel` of the area

@@ -11,7 +11,7 @@
 //! list of the proxy, the list of the Unix sockets and the list of the
 //! ports. A static layer cannot make a hole in a grant, so an allow rule
 //! with a deny rule inside its width does not go into a static layer
-//! (`RuleSet::whole_allows`).
+//! (`RuleSet::is_whole`).
 
 use std::num::NonZeroU16;
 use std::path::{Path, PathBuf};
@@ -19,7 +19,7 @@ use std::sync::Mutex;
 use std::time::{Duration, SystemTime};
 
 use pent_profile::{
-    Access, Ask, Class, Deadline, DecidedBy, Decision, DomainWidth, Event, FileKind, FsOp, Outcome,
+    Access, Ask, Class, Deadline, DecidedBy, Decision, DomainWidth, Event, FileKind, Outcome,
     PathWidth, QuestionId, Request, Rule, RuleKey, RulePath, RuleSet, SessionId, Source, Target,
     Timestamp, WatchEvent,
 };
@@ -597,12 +597,7 @@ fn request_of(event: &WatchEvent, key: &RuleKey) -> Option<(String, Request, Dec
             process,
             outcome,
         } => {
-            let kind = match op {
-                FsOp::List => FileKind::List,
-                FsOp::Read => FileKind::Read,
-                FsOp::Write | FsOp::Create | FsOp::Delete => FileKind::Write,
-                FsOp::Exec => FileKind::Exec,
-            };
+            let kind = FileKind::from(*op);
             let path = RulePath::new(path.clone()).ok()?;
             Some((
                 process.name.clone(),
@@ -640,7 +635,11 @@ fn request_of(event: &WatchEvent, key: &RuleKey) -> Option<(String, Request, Dec
             ..
         } => {
             let address = host.parse::<std::net::IpAddr>().ok();
-            let request = if host == "localhost" || address.is_some_and(|ip| ip.is_loopback()) {
+            // The shared checks: an IPv4-mapped loopback and a name below
+            // `localhost` reach the loopback too.
+            let loopback = pent_profile::is_localhost_name(host)
+                || address.is_some_and(pent_profile::is_loopback);
+            let request = if loopback {
                 Request::Localhost(NonZeroU16::new(*port)?)
             } else if address.is_some() {
                 // A rule names a domain, never an address.
@@ -989,7 +988,7 @@ fn push_new(list: &mut Vec<String>, path: &Path) {
 #[cfg(test)]
 #[allow(clippy::panic, clippy::unwrap_used)] // a test fails on a value that it must not get
 mod tests {
-    use pent_profile::{Message, NetProtocol, ProcessInfo, Question, Scope, Verdict};
+    use pent_profile::{FsOp, Message, NetProtocol, ProcessInfo, Question, Scope, Verdict};
     use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
     use tokio::net::UnixStream;
     use tokio::sync::mpsc;
@@ -1345,6 +1344,40 @@ mod tests {
         assert_eq!(
             grants.held_back,
             vec![(Target::UnixSocket(socket), HeldBack::PentFiles)]
+        );
+    }
+
+    /// A connection to a loopback address or a name below `localhost` is a
+    /// request of a port, as the proxy sees it; another address names no
+    /// rule.
+    #[test]
+    fn a_loopback_connection_is_a_port_request() {
+        let key: RuleKey = "cargo".parse().unwrap();
+        let connect = |host: &str| pent_profile::WatchEvent::Connect {
+            host: host.to_string(),
+            port: 5432,
+            protocol: pent_profile::NetProtocol::Socks5,
+            outcome: pent_profile::Outcome::Allowed,
+        };
+        let port = Request::Localhost(std::num::NonZeroU16::new(5432).unwrap());
+        for host in [
+            "localhost",
+            "db.localhost",
+            "LOCALHOST.",
+            "127.0.0.1",
+            "::1",
+            "::ffff:127.0.0.1",
+        ] {
+            assert_eq!(
+                request_of(&connect(host), &key).map(|r| r.1),
+                Some(port.clone()),
+                "{host}"
+            );
+        }
+        assert!(request_of(&connect("10.0.0.1"), &key).is_none());
+        assert_eq!(
+            request_of(&connect("crates.io"), &key).map(|r| r.1),
+            Some(Request::Domain("crates.io".parse().unwrap()))
         );
     }
 

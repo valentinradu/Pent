@@ -27,8 +27,9 @@ const LINGER_MS: &str = "200";
 /// The time limit for each wait.
 const WAIT: Duration = Duration::from_secs(10);
 
-/// One line of a hold.
-const HOLD_LINE: &[u8] = b"{\"v\":1,\"msg\":{\"hold\":\"daemon\"}}\n";
+/// One line of a hold: a run of the key `held`, with no command. A run is
+/// the only hold since step 7.9; each live connection keeps pentd alive.
+const HOLD_LINE: &[u8] = b"{\"v\":1,\"msg\":{\"hold\":{\"run\":{\"key\":\"held\",\"command\":[]}}}}\n";
 
 /// A private runtime directory for one test, as `XDG_RUNTIME_DIR`.
 struct Runtime {

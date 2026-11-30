@@ -56,8 +56,8 @@ pub use protocol::{
     MAX_DEADLINE, MAX_LINE_LEN, MAX_REASON_LEN, PROTOCOL_VERSION, PROXY_DEADLINE,
 };
 pub use render::{
-    render_draft, render_draft_with, render_header, render_profile, render_terminal, safe,
-    safe_lines, DraftSource, Reasons, Warnings, WatchHeader,
+    is_format_char, is_unsafe_char, render_draft, render_draft_with, render_header, render_profile,
+    render_terminal, safe, safe_lines, DraftSource, Reasons, Warnings, WatchHeader,
 };
 pub use review::{review, Selection};
 pub use rule::{

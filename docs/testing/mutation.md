@@ -216,13 +216,13 @@ makes one mutation by hand. The test must fail on the mutant. No
 | 5.5 | No directory gets a watch. | `linux_fuse::tests::a_missing_name_is_cached_until_the_host_makes_it` |
 | 5.6 | No graft at the start. | `linux_graft::tests::the_grants_and_an_answer_become_grafts` |
 | 5.6 | A read graft has no `MOUNT_ATTR_NOEXEC`. | `linux_graft::tests::the_grants_and_an_answer_become_grafts` |
-| 5.6 | The grafts at the start do not ask `may_graft`. | `linux_graft::tests::the_grants_and_an_answer_become_grafts` |
+| 5.6 | The grafts at the start do not ask `may_graft`. (`may_graft` was removed in 5.11) | `linux_graft::tests::the_grants_and_an_answer_become_grafts` |
 | 5.6 | An execute-only grant becomes a graft. | `linux_graft::tests::the_grants_and_an_answer_become_grafts` |
 | 5.6 | An allow grafts no answer. | `linux_graft::tests::the_grants_and_an_answer_become_grafts` |
-| 5.6 | The graft of an answer does not ask `may_graft`. | `linux_graft::tests::the_grants_and_an_answer_become_grafts` |
-| 5.6 | The hook does not wait for the grafts at the start. | `linux_graft::tests::the_grants_and_an_answer_become_grafts` (the decider waits 300 ms in `may_graft`; without it the grafts were too fast for the test) |
-| 5.6 | `may_graft` takes an exact width. | `decide::tests::a_graft_needs_a_clean_subtree` |
-| 5.6 | `may_graft` checks only the flags for a deny inside. | `decide::tests::a_graft_needs_a_clean_subtree` |
+| 5.6 | The graft of an answer does not ask `may_graft`. (`may_graft` was removed in 5.11) | `linux_graft::tests::the_grants_and_an_answer_become_grafts` |
+| 5.6 | The hook does not wait for the grafts at the start. (`may_graft` was removed in 5.11) | `linux_graft::tests::the_grants_and_an_answer_become_grafts` (the decider waits 300 ms in `may_graft`; without it the grafts were too fast for the test) |
+| 5.6 | `may_graft` takes an exact width. (`may_graft` was removed in 5.11) | `decide::tests::a_graft_needs_a_clean_subtree` |
+| 5.6 | `may_graft` checks only the flags for a deny inside. (`may_graft` was removed in 5.11) | `decide::tests::a_graft_needs_a_clean_subtree` |
 | 5.8 | The pool has one worker at most. | `linux_fuse::tests::a_slow_lookup_blocks_no_other_lookup_in_its_directory` |
 | 5.8 | The quick check of the pent class takes a sensitive path. | `classes::tests::the_quick_check_of_the_pent_class_takes_the_real_names` |
 | 5.10 | An open keeps no page cache. | `linux_fuse::tests::a_kept_file_cache_drops_at_a_change_of_the_host` |

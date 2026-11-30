@@ -375,10 +375,6 @@ pub enum Hold {
         /// program chose it, so it is untrusted text.
         command: Vec<String>,
     },
-    /// `pent daemon` in the foreground.
-    Daemon,
-    /// The systemd user unit. It never ends its hold.
-    Unit,
 }
 
 /// An access that no rule answers, as `pent run` sends it. It has no
@@ -763,9 +759,9 @@ pub enum Message {
 
 /// The frame of one line, for the encoder.
 #[derive(Serialize)]
-struct FrameOut<'a> {
+struct FrameOut<'a, T> {
     v: u32,
-    msg: &'a Message,
+    msg: &'a T,
 }
 
 /// Only the version of a frame. This parse ignores each other field, so a
@@ -775,15 +771,48 @@ struct VersionOnly {
     v: u64,
 }
 
-/// The frame of one line of this version, for the decoder.
+/// The frame of one line of the expected version, for the decoder.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct FrameIn {
+struct FrameIn<T> {
     /// The decoder read the version already. The field only keeps `v` out
     /// of the unknown fields.
     #[serde(rename = "v")]
     _version: u64,
-    msg: Message,
+    msg: T,
+}
+
+/// Encode `msg` as one line of the version `version`, with its `\n`. The
+/// codec of each socket of pent (`pentd.sock`, `agent.sock`).
+pub(crate) fn encode_frame<T: Serialize>(version: u32, msg: &T) -> Result<String, ProtocolError> {
+    let mut line = serde_json::to_string(&FrameOut { v: version, msg })?;
+    if line.len() > MAX_LINE_LEN {
+        return Err(ProtocolError::TooLong(line.len()));
+    }
+    line.push('\n');
+    Ok(line)
+}
+
+/// Decode one line of the version `version`. A final `\n` (or `\r\n`) is
+/// optional.
+pub(crate) fn decode_frame<T: serde::de::DeserializeOwned>(
+    version: u32,
+    line: &str,
+) -> Result<T, ProtocolError> {
+    let line = line.strip_suffix('\n').unwrap_or(line);
+    let line = line.strip_suffix('\r').unwrap_or(line);
+    if line.len() > MAX_LINE_LEN {
+        return Err(ProtocolError::TooLong(line.len()));
+    }
+    if line.contains('\n') {
+        return Err(ProtocolError::EmbeddedNewline);
+    }
+    let VersionOnly { v } = serde_json::from_str(line)?;
+    if v != u64::from(version) {
+        return Err(ProtocolError::Version(v));
+    }
+    let frame: FrameIn<T> = serde_json::from_str(line)?;
+    Ok(frame.msg)
 }
 
 impl Message {
@@ -794,15 +823,7 @@ impl Message {
     /// that is not valid UTF-8), and `ProtocolError::TooLong` when the line
     /// is longer than [`MAX_LINE_LEN`].
     pub fn encode_line(&self) -> Result<String, ProtocolError> {
-        let mut line = serde_json::to_string(&FrameOut {
-            v: PROTOCOL_VERSION,
-            msg: self,
-        })?;
-        if line.len() > MAX_LINE_LEN {
-            return Err(ProtocolError::TooLong(line.len()));
-        }
-        line.push('\n');
-        Ok(line)
+        encode_frame(PROTOCOL_VERSION, self)
     }
 
     /// Decode one line. A final `\n` (or `\r\n`) is optional.
@@ -813,20 +834,7 @@ impl Message {
     /// `ProtocolError::Version` for an unknown version, and
     /// `ProtocolError::Json` for a frame or a message that is not valid.
     pub fn decode_line(line: &str) -> Result<Self, ProtocolError> {
-        let line = line.strip_suffix('\n').unwrap_or(line);
-        let line = line.strip_suffix('\r').unwrap_or(line);
-        if line.len() > MAX_LINE_LEN {
-            return Err(ProtocolError::TooLong(line.len()));
-        }
-        if line.contains('\n') {
-            return Err(ProtocolError::EmbeddedNewline);
-        }
-        let VersionOnly { v } = serde_json::from_str(line)?;
-        if v != u64::from(PROTOCOL_VERSION) {
-            return Err(ProtocolError::Version(v));
-        }
-        let frame: FrameIn = serde_json::from_str(line)?;
-        Ok(frame.msg)
+        decode_frame(PROTOCOL_VERSION, line)
     }
 }
 
@@ -902,8 +910,6 @@ mod tests {
                 key: "cargo".parse().unwrap_or_else(|e| panic!("{e}")),
                 command: vec!["cargo".into(), "build".into(), "\n".into()],
             }),
-            Message::Hold(Hold::Daemon),
-            Message::Hold(Hold::Unit),
             Message::Ask(ask()),
             Message::Question(Question {
                 id: QuestionId(0),
@@ -1030,10 +1036,13 @@ mod tests {
             "{\"v\":1,\"msg\":{\"answer\":{\"id\":\"222229\",\"decision\":\"allow\",\"width\":1,\
              \"scope\":\"remember\",\"source\":\"human\"}}}\n"
         );
-        let hold = Message::Hold(Hold::Daemon);
+        let hold = Message::Hold(Hold::Run {
+            key: "cargo".parse().unwrap_or_else(|e| panic!("{e}")),
+            command: vec![],
+        });
         assert_eq!(
             hold.encode_line()?,
-            "{\"v\":1,\"msg\":{\"hold\":\"daemon\"}}\n"
+            "{\"v\":1,\"msg\":{\"hold\":{\"run\":{\"key\":\"cargo\",\"command\":[]}}}}\n"
         );
         let line = Message::Ask(ask()).encode_line()?;
         assert!(line.contains("\"asked\":1795348800123,"), "{line}");
@@ -1156,7 +1165,7 @@ mod tests {
             Message::Ask(big).encode_line(),
             Err(ProtocolError::TooLong(_))
         ));
-        let line = Message::Hold(Hold::Daemon).encode_line()?;
+        let line = Message::Watch.encode_line()?;
         let two = format!("{line}{line}");
         assert!(matches!(
             Message::decode_line(&two),

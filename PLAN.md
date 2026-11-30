@@ -1,6 +1,6 @@
 # Plan: the new pent
 
-**Cursor: step 7.9 (the audit of the code). Steps 7.1 to 7.8b are done and pushed (2026-11-30).** Steps with `[x]` are done. Work on the branch `next`,
+**Cursor: step 7.9b (move Pent to devkit).** Steps with `[x]` are done. Work on the branch `next`,
 one commit for each step, and move this cursor when a step is done.
 
 **The way of work.** One commit for each step. Then the user runs
@@ -862,7 +862,7 @@ a choice between keeping and dropping the judge) went with the decision.
     diagnostic are test code; the read of a reply is linear
     (`ReplyEnd`); the active voice; `pent check` warns about `protect`
     in each case; the `# Errors` section of `annotate`.
-- [ ] **7.9 The audit of the code** (request of the user, 2026-11-29). A
+- [x] **7.9 The audit of the code** (request of the user, 2026-11-29). A
   full audit of the code and the documents, after the removal of step 7.5
   and before phase 8 builds new parts, so that no part does twice what
   another part does.
@@ -884,6 +884,16 @@ a choice between keeping and dropping the judge) went with the decision.
     place, and what to do (merge, remove, keep with a reason). Each
     finding gets its fix in the same step, or a step of phase 8 or 9 that
     names it.
+  - Done (2026-11-30): `docs/audit/code-7.9.md`. Fixed in the step: the
+    loopback check of `request_of`, the automatic grant now uses the
+    guard list of the classes, one `PrivateDestinations`, one list of the
+    directories of pent, one line codec and one bounded line reader, `_`
+    in a domain label, the escapes of the trace log and of a note, one
+    check of the peer user, one `errno`, `From<FsOp> for FileKind`; dead
+    code removed (`Target::from_str` and `target_text`, `whole_allows`,
+    `PentConfig::save`, `SettingsError::Trust`, `Hold::Daemon`,
+    `Hold::Unit`); FUZZ-3 fixed; the stale documents. The rest goes to
+    steps 9.1, 9.2 and the new step 9.4.
 
 - [ ] **7.9b Move Pent to devkit** (decision of the user, 2026-11-30).
   devkit (`~/projects/rust-scaffolding/devkit`) is the one copy of the
@@ -908,27 +918,42 @@ The human decides fast when each question tells why the program needs
 the access, and when one answer covers a group of questions (request of
 the user, 2026-11-29).
 
-- [ ] **8.1 The context of a question.** Each question tells why, from
+- [ ] **8.1 The context of a question.** (Audit 7.9: an access knows only
+  the `comm` of its program today, and a network access has no process;
+  reuse `Hold::Run.command`, the recent events of `denials.rs`, the class
+  lists and `known_socket` of `summary.rs`, and the references of the
+  quality set as the first descriptions.) Each question tells why, from
   facts that pent gets with no model: the chain of parent programs and
   their command lines, the working directory, the earlier accesses of the
   same program in this run, the program file, and a description of known
   places (for example `~/.cargo/registry` is "the package cache of
   cargo"). `pent monitor` shows it. Each field is untrusted. The cases of
   step 7.8 compare these descriptions with the annotations of the model.
-- [ ] **8.2 Groups and bulk answers.** Heuristics put open questions into
+- [ ] **8.2 Groups and bulk answers.** (Audit 7.9: reuse `Classifier::widths`
+  for the width of a group, the resolution of many questions in
+  `queue.rs`, `psl.rs`, and the grouping rules of `summary.rs`, taken out
+  before step 9.1; extend the groups of `pent monitor`, no second UI.)
+  Heuristics put open questions into
   groups: one directory tree, the known places of a tool (for example
   `~/.cargo`, `~/.npm`, `~/.cache/NAME`), one base domain, one program.
   One answer decides a group, with the narrowest width that covers it.
   - Open: a small trained model for the groups, if one exists, only after
     the heuristics and with a measurement.
-- [ ] **8.3 Profiles.** A profile is a named set of rules. The user selects
+- [ ] **8.3 Profiles.** (Audit 7.9: a profile is a `RuleSet` with a name in
+  the form of `RuleKey`, in a store like `RuleStore`; `ProfileName`,
+  `ProfileStore` and the trust store do not fit and go in step 9.1; the
+  design says today "no profiles", which this step changes.) A profile is
+  a named set of rules. The user selects
   rules from the decisions of a run (of the human or of the model),
   groups them, saves them as a profile, and uses a profile as the base of
   other keys.
   - Open: the name of the command (`pent profile` is the old flow, which
     phase 9 removes), and whether a change of a profile changes each key
     that uses it.
-- [ ] **8.4 The context of a rule.** A rule holds for a key and a context,
+- [ ] **8.4 The context of a rule.** (Audit 7.9: nothing in a rule holds a
+  context today; the inputs exist: the workspace of the flags and the
+  command line of the hold; `repo_root` of `summary.rs` finds a git root.)
+  A rule holds for a key and a context,
   so the same program can get other access in another context.
   - Open: what a context is. Candidates: the workspace (the working
     directory or its git root), the parent program (for example an agent
@@ -942,11 +967,29 @@ the user, 2026-11-29).
   `pent profile`, the review, the drafts, the summary, the trust store,
   `--trace`, overlayfs (`linux_overlayfs.rs`) and the file trap of the
   recorder.
+  - First (audit 7.9): take out what the new flow or phase 8 uses: `safe`
+    and `is_unsafe_char` out of `render.rs`, `write_atomic_private` out of
+    `trust.rs`, `GENERIC_COMMANDS` and `is_generic` onto `RuleKey`, and
+    the grouping rules, `known_socket` and `repo_root` of `summary.rs`
+    (unless phase 8 took them already). Keep `guard.rs` and `event.rs`.
+  - Also (audit 7.9): the denied log (`denied_log`, `read_denied`,
+    `clear_denied`, `--review`), the copies of the guard map (D4), the
+    parse of a refusal text of the trace (D15), the `open_how` of
+    overlayfs (D19), the old lexical normalizers (D20).
 - [ ] **9.2 The crates.** Give `pent-profile` a name that fits its new
-  content, for example `pent-rules`.
+  content, for example `pent-rules`. Merge `GuardClass` into the classes
+  (audit 7.9, D22).
 - [ ] **9.3 Delete `docs/design/watch.md`,** and the code comments that point
   to it. Remove the parts of `docs/security/` and `docs/testing/` that
   describe the removed code, and keep each claim that still holds.
+- [ ] **9.4 Shared helpers** (audit 7.9, `docs/audit/code-7.9.md`). One
+  helper for each task that the audit found more than once: one domain
+  validator and one wildcard type for the proxy and the rules (D7, D8),
+  the home directory of the child (D9), "expand `~` and join" (D10), the
+  path as written and resolved (D11), `host:port` and IPv6 brackets in the
+  proxy (D12), the policy of the ports on localhost (D16), the remaining
+  lexical normalizers (D20), the two `read_optional` (D22), and an
+  `AdvisorNote` type for the note of the advisor (D22).
 
 ## Phase 10: the records and the release
 

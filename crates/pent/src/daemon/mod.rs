@@ -22,6 +22,13 @@ pub(crate) mod queue;
 pub(crate) mod random;
 pub(crate) mod server;
 
+/// The check of each Unix socket of pent (`pentd.sock`, `agent.sock`):
+/// return true if the peer of `stream` is the user `own`. A peer whose
+/// credentials pent cannot read is refused too.
+pub(crate) fn is_same_user(stream: &tokio::net::UnixStream, own: u32) -> bool {
+    stream.peer_cred().is_ok_and(|cred| cred.uid() == own)
+}
+
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -175,6 +182,24 @@ pub(crate) async fn read_message<R>(reader: &mut R) -> Result<Option<Message>, L
 where
     R: AsyncBufRead + Unpin,
 {
+    match read_line(reader).await? {
+        Some(text) => Ok(Some(Message::decode_line(&text)?)),
+        None => Ok(None),
+    }
+}
+
+/// One line of at most `MAX_LINE_LEN` bytes and its `\r\n` from `reader`,
+/// or `None` at the end of the stream. Each reader of a socket of pent
+/// (`pentd.sock`, `agent.sock`, both ends) reads through it, so no peer can
+/// make it keep an endless line.
+///
+/// # Errors
+/// Returns `LineError::TooLong` for a longer line, `LineError::NotUtf8`
+/// for a line that is not UTF-8, and the error of the read.
+pub(crate) async fn read_line<R>(reader: &mut R) -> Result<Option<String>, LineError>
+where
+    R: AsyncBufRead + Unpin,
+{
     let mut line = Vec::new();
     // The limit counts the newline too: `MAX_LINE_LEN` bytes and `\r\n`.
     let limit = u64::try_from(MAX_LINE_LEN.saturating_add(2)).unwrap_or(u64::MAX);
@@ -188,28 +213,21 @@ where
     if line.last() != Some(&b'\n') && read >= usize::try_from(limit).unwrap_or(usize::MAX) {
         return Err(LineError::TooLong);
     }
-    let text = std::str::from_utf8(&line).map_err(|_| LineError::NotUtf8)?;
-    Ok(Some(Message::decode_line(text)?))
+    String::from_utf8(line)
+        .map(Some)
+        .map_err(|_| LineError::NotUtf8)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pent_profile::Hold;
-
     #[tokio::test]
     async fn the_reader_gives_each_message_and_the_end() -> Result<(), LineError> {
-        let line = Message::Hold(Hold::Daemon).encode_line()?;
+        let line = Message::Watch.encode_line()?;
         let text = format!("{line}{line}");
         let mut reader = tokio::io::BufReader::new(text.as_bytes());
-        assert_eq!(
-            read_message(&mut reader).await?,
-            Some(Message::Hold(Hold::Daemon))
-        );
-        assert_eq!(
-            read_message(&mut reader).await?,
-            Some(Message::Hold(Hold::Daemon))
-        );
+        assert_eq!(read_message(&mut reader).await?, Some(Message::Watch));
+        assert_eq!(read_message(&mut reader).await?, Some(Message::Watch));
         assert_eq!(read_message(&mut reader).await?, None);
         Ok(())
     }

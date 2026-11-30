@@ -288,17 +288,18 @@ mod tests {
     }
 
     /// The model of the settings matches the name that the server sends,
-    /// also with a format character in it, and the line shows each name
-    /// only through `safe`.
+    /// and the line shows each name of the server only through `safe`.
     #[test]
     fn the_advisor_line_compares_the_names_as_the_server_sends_them() {
         let settings = pent_settings::PentConfig::parse(
-            "[advisor]\nserver = \"http://127.0.0.1:8012\"\nmodel = \"qw\\u200ben\"\n",
+            "[advisor]\nserver = \"http://127.0.0.1:8012\"\nmodel = \"qwen\"\n",
         )
         .unwrap()
         .advisor;
-        let (ok, line) = advisor_line(&settings, &["qw\u{200b}en".to_string()]);
+        let (ok, line) = advisor_line(&settings, &["qw\u{200b}en".to_string(), "qwen".to_string()]);
         assert!(ok, "{line}");
+        let (ok, line) = advisor_line(&settings, &["qw\u{200b}en".to_string()]);
+        assert!(!ok, "the names are compared as they are: {line}");
         assert!(!line.contains('\u{200b}'), "{line}");
         let (ok, line) = advisor_line(&settings, &["other\u{1b}[2J".to_string()]);
         assert!(!ok);

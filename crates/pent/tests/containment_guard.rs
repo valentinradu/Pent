@@ -29,7 +29,6 @@ mod common;
 
 use std::os::fd::AsRawFd as _;
 use std::os::unix::process::CommandExt as _;
-use std::path::Path;
 use std::process::{Output, Stdio};
 
 use common::e2e::{
@@ -504,10 +503,4 @@ fn watch_mode_also_hides_the_processes_of_the_host() -> TestResult {
         "the program saw {count} processes, so watch mode has no private proc"
     );
     Ok(())
-}
-
-/// The path of a file in the home directory of the test.
-#[allow(dead_code)]
-fn home_of(env: &TestEnv, rel: &str) -> std::path::PathBuf {
-    Path::new(&env.home).join(rel)
 }

@@ -6,7 +6,6 @@
 //! | Role | May send | Gets |
 //! |---|---|---|
 //! | session (`Hold::Run`) | `Ask`, `Event` | `Question` (with its number), `Verdict` |
-//! | holder (`Hold::Daemon`, `Hold::Unit`) | as a client | as a client |
 //! | client (no hold) | `Answer`, `Watch`, `Questions`, `Denials`, `Forget` | `Verdict` for its answer, the replies, `Rejected` |
 //!
 //! A session cannot answer, watch, read the questions or the refusals, or
@@ -255,8 +254,6 @@ pub(crate) enum Role {
     /// hold any more: a hold is only the first message, so a watcher never
     /// becomes a session.
     Plain,
-    /// A holder that is not a session.
-    Holder,
     /// A run of `pent run`.
     Session {
         /// The number that pentd gave the session.
@@ -578,7 +575,6 @@ impl Hub {
                 }
                 Role::Session { id, key }
             }
-            Hold::Daemon | Hold::Unit => Role::Holder,
         };
     }
 

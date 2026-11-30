@@ -528,7 +528,9 @@ fn sockaddr_un(path: &Path) -> Result<(libc::sockaddr_un, libc::socklen_t), i32>
     Ok((addr, len))
 }
 
-/// The error number of the last failed system call.
+/// The error number of the last failed system call, or `EIO`. It only
+/// reads `errno`, so it is async-signal-safe: the graft helper calls it
+/// between `fork` and `exec`.
 pub(crate) fn errno() -> i32 {
     std::io::Error::last_os_error()
         .raw_os_error()
