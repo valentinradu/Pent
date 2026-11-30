@@ -885,6 +885,23 @@ a choice between keeping and dropping the judge) went with the decision.
     finding gets its fix in the same step, or a step of phase 8 or 9 that
     names it.
 
+- [ ] **7.9b Move Pent to devkit** (decision of the user, 2026-11-30).
+  devkit (`~/projects/rust-scaffolding/devkit`) is the one copy of the
+  fuzz, mutants and sweep tools of each Rust project; its state lives in
+  `~/.fuzz/pent` and `~/.mutants/pent`, out of the repository, and
+  `devkit sweep` keeps it in the private S3.
+  - One fuzz crate at the root (`fuzz/`) with each target of the three
+    crates of today (`crates/pent-profile/fuzz`, `crates/pent-proxy/fuzz`,
+    `crates/pent/fuzz`), and the seeds in `fuzz/seeds/`.
+  - `devkit.sh`, the flake input `rust-scaffolding` in the dev shell,
+    `[profile.mutants]`, `.config/nextest.toml`, the lines of
+    `.gitignore`, and `secrets/s3.yaml` for the sweep (the passphrase of
+    the user).
+  - The way of work: `devkit mutate` in place of the mutation checks by
+    hand, `devkit fuzz` for a fuzz run (only when the user asks); step
+    10.2 becomes a run of `devkit fuzz`. `docs/testing/` describes the
+    new tools and keeps the old records as history.
+
 ## Phase 8: the decisions of the human
 
 The human decides fast when each question tells why the program needs
