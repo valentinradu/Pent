@@ -15,7 +15,7 @@ the text says so.
 | ID | Finding | Result |
 |---|---|---|
 | D1 | `request_of` (`commands/decide.rs`) used the loopback check of std, not `pent_profile::is_loopback` and `is_localhost_name`: `::ffff:127.0.0.1` and `x.localhost` got the wrong kind of request. | **Fixed.** RN-30, `decide::tests::a_loopback_connection_is_a_port_request`. |
-| D2 | The automatic grant of the directory of the command (`pent-sandbox`, `is_too_broad`) had a list of 11 sensitive home paths of its own, which missed most of the guard list (`.pgpass`, `.vault-token`, `~/.config/gh`, `~/.kube`, the shell start files). | **Fixed.** The check is `Classifier::subtree_holds_guard_for` (an exec grant) and `holds_pent_dir`. `tests::a_grant_never_covers_a_location_of_the_guard_list`; the note in linux-sandbox.md. The copy in `summary.rs` goes with step 9.1. |
+| D2 | The automatic grant of the directory of the command (`pent-sandbox`, `is_too_broad`) had a list of 11 sensitive home paths of its own, which missed most of the guard list (`.pgpass`, `.vault-token`, `~/.config/gh`, `~/.kube`, the shell start files). | **Fixed.** The check is `Classifier::subtree_holds_guard_for` (an exec grant) and `holds_pent_dir`, with the directories of pent of the XDG variables, on the resolved directory (the review of step 7.9 found that a relative or linked directory passed the check as text; `tests::a_grant_resolves_a_relative_or_linked_directory`). `tests::a_grant_never_covers_a_location_of_the_guard_list`; the note in linux-sandbox.md. The copy in `summary.rs` goes with step 9.1. |
 | D3 | Two `PrivateDestinations` enums, one in `pent-settings` and one in `pent-proxy`, mapped by hand. | **Fixed.** `pent-proxy` re-exports the type of the settings. |
 | D4 | The map of an operation to an access of the guard list, twice (`linux_watch.rs`, `summary.rs`), and weaker than `guard_checks` of the classes. | **Step 9.1:** both copies are of the old flow. |
 | D5 | Two lists of the directories of pent (`class::PENT_HOME_DIRS` with `~/.local/share/pent`, `guard.rs` without it). The search said that a menu could offer `~/.local/share/**`; the test `a_file_menu_offers_no_subtree_that_holds_pent_or_a_credential` shows that it cannot. | **Fixed:** `guard.rs` reads `PENT_HOME_DIRS`, so the lists cannot differ. |
@@ -88,3 +88,28 @@ plan name them.
 | differential.md named a removed test in the present tense; mutation.md named `may_graft` with no note. | **Fixed.** |
 | Six properties in two reports. | QU-17 now points to PR-14; AG-2, CC-5, RU-8 and KC-3 point to the other claim; LS-7 and LS-8 are records of findings and stay. |
 | The phase and step numbers, and the fuzz targets. | **Clean.** |
+
+## The review of step 7.9
+
+The review of step 7.9 (2026-11-30) gave 9 findings, each with a fix:
+
+- The grant check took a directory as text: `.` (for `pent run ./x` in
+  the home directory) or a link into `~/.ssh` got a grant. The check now
+  resolves each directory, uses the directories of pent of the XDG
+  variables, and builds the classifier one time for each spawn (D2).
+- `request_of` took a name below `localhost` from the SNI of a connection
+  to a public address as a port on localhost: the proxy now names such a
+  connection by its address (RN-30).
+- The shared line reader took a line that the end of the stream cut: it
+  refuses it now (AG-7).
+- The error of a model name with a format character named only
+  "printable characters": it names the class of the character now.
+- The reader of a reply took an interim `1xx` reply as the final one: it
+  skips it now, in a loop (AD-4).
+- The tests that keep pentd alive held a session: they hold a plain
+  connection now, and the design text says how `pent daemon` and the unit
+  keep pentd alive. The search said that no test covers a pentd that keeps
+  itself alive; `a_foreground_pentd_has_a_private_socket_and_stops_on_a_signal`
+  does.
+- This report said that D2 was fixed with no true test; the test above is
+  that test.

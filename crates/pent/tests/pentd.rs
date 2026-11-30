@@ -27,10 +27,6 @@ const LINGER_MS: &str = "200";
 /// The time limit for each wait.
 const WAIT: Duration = Duration::from_secs(10);
 
-/// One line of a hold: a run of the key `held`, with no command. A run is
-/// the only hold since step 7.9; each live connection keeps pentd alive.
-const HOLD_LINE: &[u8] = b"{\"v\":1,\"msg\":{\"hold\":{\"run\":{\"key\":\"held\",\"command\":[]}}}}\n";
-
 /// A private runtime directory for one test, as `XDG_RUNTIME_DIR`.
 struct Runtime {
     dir: tempfile::TempDir,
@@ -86,10 +82,15 @@ impl Runtime {
         false
     }
 
-    /// Connect and send a hold.
+    /// Connect and send a plain message (`watch`): each live connection
+    /// holds pentd (PD-6), also one that is no session. A run holds pentd
+    /// the same way, through its own tests.
     fn hold(&self) -> std::io::Result<UnixStream> {
         let mut stream = UnixStream::connect(self.socket())?;
-        stream.write_all(HOLD_LINE)?;
+        let line = pent_profile::Message::Watch
+            .encode_line()
+            .map_err(std::io::Error::other)?;
+        stream.write_all(line.as_bytes())?;
         Ok(stream)
     }
 }

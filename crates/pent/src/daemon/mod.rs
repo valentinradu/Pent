@@ -169,6 +169,9 @@ pub(crate) enum LineError {
     /// The line is not valid UTF-8.
     #[error("the line is not valid UTF-8")]
     NotUtf8,
+    /// The stream ended inside a line: each line ends with `\n`.
+    #[error("the stream ended before the end of the line")]
+    Truncated,
     /// The line is not a valid message.
     #[error(transparent)]
     Protocol(#[from] ProtocolError),
@@ -194,8 +197,10 @@ where
 /// make it keep an endless line.
 ///
 /// # Errors
-/// Returns `LineError::TooLong` for a longer line, `LineError::NotUtf8`
-/// for a line that is not UTF-8, and the error of the read.
+/// Returns `LineError::TooLong` for a longer line, `LineError::Truncated`
+/// for a line that the end of the stream cuts (each line ends with `\n`),
+/// `LineError::NotUtf8` for a line that is not UTF-8, and the error of the
+/// read.
 pub(crate) async fn read_line<R>(reader: &mut R) -> Result<Option<String>, LineError>
 where
     R: AsyncBufRead + Unpin,
@@ -210,8 +215,14 @@ where
     if read == 0 {
         return Ok(None);
     }
-    if line.last() != Some(&b'\n') && read >= usize::try_from(limit).unwrap_or(usize::MAX) {
-        return Err(LineError::TooLong);
+    if line.last() != Some(&b'\n') {
+        // A line that ends at the limit is too long; one that ends at the
+        // end of the stream is cut: a half-sent request does nothing.
+        return Err(if read >= usize::try_from(limit).unwrap_or(usize::MAX) {
+            LineError::TooLong
+        } else {
+            LineError::Truncated
+        });
     }
     String::from_utf8(line)
         .map(Some)
@@ -245,6 +256,14 @@ mod tests {
         assert!(matches!(
             read_message(&mut reader).await,
             Err(LineError::NotUtf8)
+        ));
+        // A line that the end of the stream cuts does nothing.
+        let half = Message::Watch.encode_line().unwrap_or_default();
+        let half = half.trim_end_matches('\n').as_bytes().to_vec();
+        let mut reader = tokio::io::BufReader::new(half.as_slice());
+        assert!(matches!(
+            read_message(&mut reader).await,
+            Err(LineError::Truncated)
         ));
     }
 }
