@@ -15,7 +15,7 @@ the cause `base` to an event: the fixed rules decided with no question.
   `Question`, `Answer`, `Verdict`, `Watch`, `Rejected`, `Event`,
   `Questions`, `Denials`, `Denial`, `Forget`, `Forgotten`, `End`, `Session`,
   `EventsDropped`, `Gone`, `AgentDeny` and `Skip` (step 6.1, see
-  [agent.md](agent.md)), `Advice` (step 7.2, see [judge.md](judge.md)), and the
+  [agent.md](agent.md)), `Advice` (step 7.2, see [advisor.md](advisor.md)), and the
   JSON lines codec. `Rejected` names one of ten reasons:
   `unknown_question`, `bad_width`, `not_human`, `not_permitted`, `too_long`,
   `too_many`, `rule_not_kept`, `unknown_session`, `rules_not_written` and

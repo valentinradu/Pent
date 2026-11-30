@@ -115,7 +115,7 @@ pub(crate) async fn run(args: RunArgs, cwd: PathBuf) -> Result<(), CliError> {
     // After the settings and the rules: a run that fails on them starts no
     // pentd.
     let classes = dirs::home_dir()
-        .map(|home| crate::daemon::classes::Classes::of_user(&home, &settings.judge));
+        .map(|home| crate::daemon::classes::Classes::of_user(&home, &settings.advisor));
     let grants = Grants::of(&rules, classes.as_ref(), Path::is_dir);
     let flag_ports = open_flag_ports(&args.localhost, classes.as_ref());
     // The flag layer takes the workspace as the user wrote it, and the
@@ -532,7 +532,7 @@ fn closed_ports_source(rules: &[NonZeroU16], flags: &[NonZeroU16]) -> Option<&'s
 }
 
 /// The ports of `--localhost` that the sandbox can open: a port in the pent
-/// class (the port of the judge) stays closed, with a warning.
+/// class (the port of the advisor) stays closed, with a warning.
 fn open_flag_ports(
     flags: &[NonZeroU16],
     classes: Option<&crate::daemon::classes::Classes>,
@@ -546,7 +546,7 @@ fn open_flag_ports(
             });
             if pent {
                 ui::warn(format!(
-                    "--localhost {port} has no effect: it is the port of the judge"
+                    "--localhost {port} has no effect: it is the port of the advisor"
                 ));
             }
             !pent
@@ -1244,7 +1244,7 @@ mod tests {
             merge_ports(&[port(1), port(2)], &[port(2), port(3)]),
             vec![port(1), port(2), port(3)]
         );
-        // `--localhost` does not open the port of the judge.
+        // `--localhost` does not open the port of the advisor.
         let classes = crate::daemon::classes::Classes::new(Path::new("/home/u"), &[])
             .with_pent_ports(&[port(8012)]);
         assert_eq!(

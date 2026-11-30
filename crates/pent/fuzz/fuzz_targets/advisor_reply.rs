@@ -1,4 +1,4 @@
-//! The reply of the server of the judge.
+//! The reply of the server of the advisor.
 //!
 //! pentd reads each reply of the llama.cpp server with `parse_reply`, and
 //! another process of the user can serve that port. The reader must not
@@ -13,7 +13,7 @@ use libfuzzer_sys::fuzz_target;
 
 // The reader is private to the binary of pent; it needs only `thiserror`,
 // so the target includes its file as it is.
-#[path = "../../src/judge/http.rs"]
+#[path = "../../src/advisor/http.rs"]
 #[allow(dead_code)] // `is_complete` has its own unit test in pent
 mod http;
 

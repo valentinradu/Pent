@@ -14,7 +14,7 @@
 //!   menu that the session sent, so a menu with a wider entry does not help.
 //!   A wider answer to another question never resolves it either.
 //! - **pentd checks each answer:** the question exists, the `MenuIndex` is
-//!   in its menu, the source is the human (the judge runs in pentd), and
+//!   in its menu, the source is the human (the advisor runs in pentd), and
 //!   the target has the kind of the access and covers it.
 //! - **One run has at most [`MAX_OPEN_PER_SESSION`] open questions.** An
 //!   index finds the same access again without a scan.
@@ -49,9 +49,9 @@ struct Entry {
     /// The reason of the agent of the session, after a skip. It is
     /// untrusted.
     reason: Option<AgentReason>,
-    /// The advice of the judge.
+    /// The advice of the advisor.
     advice: Option<Advice>,
-    /// The number of the newest consult of the judge.
+    /// The number of the newest consult of the advisor.
     consult: u32,
     /// The number of the consult of `advice`. An advice replaces only an
     /// advice of an older consult, so a slow old consult cannot replace a
@@ -59,7 +59,7 @@ struct Entry {
     advised: u32,
 }
 
-/// The most consults of the judge for one question: the first one, and
+/// The most consults of the advisor for one question: the first one, and
 /// one for each of three new reasons of the agent.
 pub(crate) const MAX_CONSULTS: u32 = 4;
 
@@ -385,10 +385,10 @@ impl Queue {
         Ok(true)
     }
 
-    /// Start a new consult of the judge for the open question `id`, and
+    /// Start a new consult of the advisor for the open question `id`, and
     /// return its number. Returns `None` when the question is not open, or
     /// when it had [`MAX_CONSULTS`] consults: the skips of an agent cannot
-    /// keep the judge busy with one question.
+    /// keep the advisor busy with one question.
     pub(crate) fn begin_consult(&mut self, id: QuestionId) -> Option<u32> {
         let entry = self.entry_mut(id)?;
         if entry.consult >= MAX_CONSULTS {

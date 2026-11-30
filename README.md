@@ -67,7 +67,7 @@ refused, and `pent skip ID REASON` sends a question to you with a reason.
 ```toml
 # Optional: a model behind a local llama.cpp server (llama-server, llama-swap)
 # advises on each question; you decide. `pent check` tells if the server answers.
-[judge]
+[advisor]
 server = "http://127.0.0.1:8012"
 model  = "qwen3.6-35b-a3b"
 api_key_file = "~/.config/llama-swap/api-key"   # only when the server has a key
@@ -82,7 +82,7 @@ command = ["sh", "-c", "notify-send -A open=Open pent \"$PENT_PENDING programs n
 | Command | Description |
 |---|---|
 | `pent run [-w[=DIR]] -- CMD` | Run a command. `--read`, `--write`, `--allow DOMAIN` and the other flags answer in advance for one run. |
-| `pent monitor` | Answer the questions, with the advice of the judge. |
+| `pent monitor` | Answer the questions, with the advice of the advisor. |
 | `pent rules list` / `show KEY` / `forget KEY` | Read and change your rules. |
 | `pent daemon` | Run pentd in the foreground (it also starts on demand, or as a systemd user unit). |
 | `pent check` | Show what your kernel gives. |

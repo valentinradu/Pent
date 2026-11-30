@@ -106,5 +106,5 @@ cargo +nightly fuzz run rule_file -- -max_total_time=150 -rss_limit_mb=4096
 |---|---|
 | 5.4 | A sensitive access is answered only by an exact rule also in the FUSE server (RN-5 and RN-7 in [run.md](run.md) hold it for the static layers and the chain). |
 | 5.4 | The program gets `ENOENT` for each path of the pent class (CL-1). |
-| 2.5, 7.2 | `pent monitor` and the judge take the targets of an answer only from the width menu. |
+| 2.5, 7.2 | `pent monitor` and the advisor take the targets of an answer only from the width menu. |
 | 2.2 | pentd is the only writer of the rules. A late answer becomes a rule for the next run. |

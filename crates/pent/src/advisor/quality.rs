@@ -3,8 +3,8 @@
 //! A set of cases, each with a reference description written by hand, and
 //! automatic checks of each annotation. The test
 //! [`tests::measure_the_annotations_of_the_environment`] asks the server
-//! of `PENT_TEST_JUDGE_SERVER` and writes a Markdown table to
-//! `PENT_TEST_JUDGE_REPORT` (or to the standard error), with an empty
+//! of `PENT_TEST_ADVISOR_SERVER` and writes a Markdown table to
+//! `PENT_TEST_ADVISOR_REPORT` (or to the standard error), with an empty
 //! column for the mark of the user. The checks look at words, not at
 //! sense: the mark of the user decides.
 
@@ -487,7 +487,7 @@ pub(crate) fn reason_of(case: &QualityCase) -> Option<AgentReason> {
 #[allow(clippy::unwrap_used)] // a test fails on a value that it must not get
 mod tests {
     use super::*;
-    use crate::judge::Advisor;
+    use crate::advisor::Advisor;
     use std::path::Path;
     use std::time::{Duration, Instant};
 
@@ -567,31 +567,31 @@ mod tests {
     #[test]
     #[ignore = "a diagnostic against a real server; see the doc comment"]
     fn diagnose_the_model_of_the_environment() {
-        use crate::judge::server::{ApiKey, ServerJudge};
-        let Ok(url) = std::env::var("PENT_TEST_JUDGE_SERVER") else {
-            eprintln!("skip: no server in PENT_TEST_JUDGE_SERVER");
+        use crate::advisor::server::{ApiKey, ServerAdvisor};
+        let Ok(url) = std::env::var("PENT_TEST_ADVISOR_SERVER") else {
+            eprintln!("skip: no server in PENT_TEST_ADVISOR_SERVER");
             return;
         };
-        let server = pent_settings::JudgeServer::try_from(url);
-        assert!(server.is_ok(), "PENT_TEST_JUDGE_SERVER: {server:?}");
+        let server = pent_settings::AdvisorServer::try_from(url);
+        assert!(server.is_ok(), "PENT_TEST_ADVISOR_SERVER: {server:?}");
         let Ok(server) = server else { return };
-        let model = std::env::var("PENT_TEST_JUDGE_MODEL")
+        let model = std::env::var("PENT_TEST_ADVISOR_MODEL")
             .ok()
-            .map(pent_settings::JudgeModel::try_from)
+            .map(pent_settings::AdvisorModel::try_from)
             .transpose();
-        assert!(model.is_ok(), "PENT_TEST_JUDGE_MODEL: {model:?}");
+        assert!(model.is_ok(), "PENT_TEST_ADVISOR_MODEL: {model:?}");
         let Ok(model) = model else { return };
-        let key = std::env::var_os("PENT_TEST_JUDGE_KEY_FILE")
+        let key = std::env::var_os("PENT_TEST_ADVISOR_KEY_FILE")
             .map(|f| ApiKey::read(Path::new(&f)))
             .transpose();
-        assert!(key.is_ok(), "PENT_TEST_JUDGE_KEY_FILE: {key:?}");
+        assert!(key.is_ok(), "PENT_TEST_ADVISOR_KEY_FILE: {key:?}");
         let Ok(key) = key else { return };
-        let judge = ServerJudge::new(server, model, key).with_timeout(Duration::from_secs(300));
+        let advisor = ServerAdvisor::new(server, model, key).with_timeout(Duration::from_secs(300));
         let all = cases();
         let first = &all[0];
         let rule_key: pent_profile::RuleKey = "cargo".parse().unwrap();
         let command: Vec<String> = first.command.iter().map(|c| (*c).to_string()).collect();
-        let user = crate::judge::advice::case_json(&crate::judge::advice::Case {
+        let user = crate::advisor::advice::case_json(&crate::advisor::advice::Case {
             key: &rule_key,
             command: &command,
             program: first.program,
@@ -600,12 +600,12 @@ mod tests {
             rules: &[],
             reason: None,
         });
-        let grammar = crate::judge::advice::grammar();
+        let grammar = crate::advisor::advice::grammar();
         for (with_grammar, penalty) in [(true, true), (true, false), (false, true), (false, false)]
         {
             let started = Instant::now();
-            let got = judge.complete_with(
-                crate::judge::advice::INSTRUCTIONS,
+            let got = advisor.complete_with(
+                crate::advisor::advice::INSTRUCTIONS,
                 &user,
                 with_grammar.then_some(grammar.as_str()),
                 penalty,
@@ -619,8 +619,8 @@ mod tests {
         }
         // The chat template of the model (llama-swap routes `/upstream/`),
         // only the lines that name a switch of the thinking.
-        if let Ok(m) = std::env::var("PENT_TEST_JUDGE_MODEL") {
-            let props = judge.call("GET", &format!("/upstream/{m}/props"), None);
+        if let Ok(m) = std::env::var("PENT_TEST_ADVISOR_MODEL") {
+            let props = advisor.call("GET", &format!("/upstream/{m}/props"), None);
             let template = props
                 .ok()
                 .and_then(|p| p["chat_template"].as_str().map(str::to_string))
@@ -636,19 +636,20 @@ mod tests {
         // another field (for example `reasoning_content`).
         let mut body = serde_json::json!({
             "messages": [
-                { "role": "system", "content": crate::judge::advice::INSTRUCTIONS },
+                { "role": "system", "content": crate::advisor::advice::INSTRUCTIONS },
                 { "role": "user", "content": user },
             ],
             "temperature": 0,
             "max_tokens": 800,
             "chat_template_kwargs": { "enable_thinking": false },
         });
-        if let (Ok(m), Some(object)) =
-            (std::env::var("PENT_TEST_JUDGE_MODEL"), body.as_object_mut())
-        {
+        if let (Ok(m), Some(object)) = (
+            std::env::var("PENT_TEST_ADVISOR_MODEL"),
+            body.as_object_mut(),
+        ) {
             object.insert("model".to_string(), m.into());
         }
-        let reply = judge.call("POST", "/v1/chat/completions", Some(&body.to_string()));
+        let reply = advisor.call("POST", "/v1/chat/completions", Some(&body.to_string()));
         let message = reply.map(|r| r["choices"][0]["message"].to_string());
         eprintln!(
             "DIAG message: {:?}",
@@ -662,8 +663,8 @@ mod tests {
     }
 
     /// The measurement of step 7.8: each case against the server of
-    /// `PENT_TEST_JUDGE_SERVER` (with `PENT_TEST_JUDGE_MODEL` and
-    /// `PENT_TEST_JUDGE_KEY_FILE`), a table with the reference, the
+    /// `PENT_TEST_ADVISOR_SERVER` (with `PENT_TEST_ADVISOR_MODEL` and
+    /// `PENT_TEST_ADVISOR_KEY_FILE`), a table with the reference, the
     /// annotation, the checks and the time, and an empty column for the
     /// mark of the user. A first call loads the model, and its time is
     /// the time of the load. Run it with
@@ -671,29 +672,29 @@ mod tests {
     #[test]
     #[ignore = "a measurement against a real server; see the doc comment"]
     fn measure_the_annotations_of_the_environment() {
-        use crate::judge::server::{ApiKey, ServerJudge};
-        let Ok(url) = std::env::var("PENT_TEST_JUDGE_SERVER") else {
-            eprintln!("skip: no server in PENT_TEST_JUDGE_SERVER");
+        use crate::advisor::server::{ApiKey, ServerAdvisor};
+        let Ok(url) = std::env::var("PENT_TEST_ADVISOR_SERVER") else {
+            eprintln!("skip: no server in PENT_TEST_ADVISOR_SERVER");
             return;
         };
-        let server = pent_settings::JudgeServer::try_from(url);
-        assert!(server.is_ok(), "PENT_TEST_JUDGE_SERVER: {server:?}");
+        let server = pent_settings::AdvisorServer::try_from(url);
+        assert!(server.is_ok(), "PENT_TEST_ADVISOR_SERVER: {server:?}");
         let Ok(server) = server else { return };
-        let model = std::env::var("PENT_TEST_JUDGE_MODEL")
+        let model = std::env::var("PENT_TEST_ADVISOR_MODEL")
             .ok()
-            .map(pent_settings::JudgeModel::try_from)
+            .map(pent_settings::AdvisorModel::try_from)
             .transpose();
-        assert!(model.is_ok(), "PENT_TEST_JUDGE_MODEL: {model:?}");
+        assert!(model.is_ok(), "PENT_TEST_ADVISOR_MODEL: {model:?}");
         let Ok(model) = model else { return };
         let name = model
             .as_ref()
             .map_or("the model of the server".to_string(), ToString::to_string);
-        let key = std::env::var_os("PENT_TEST_JUDGE_KEY_FILE")
+        let key = std::env::var_os("PENT_TEST_ADVISOR_KEY_FILE")
             .map(|f| ApiKey::read(Path::new(&f)))
             .transpose();
-        assert!(key.is_ok(), "PENT_TEST_JUDGE_KEY_FILE: {key:?}");
+        assert!(key.is_ok(), "PENT_TEST_ADVISOR_KEY_FILE: {key:?}");
         let Ok(key) = key else { return };
-        let judge = ServerJudge::new(server, model, key).with_timeout(Duration::from_secs(300));
+        let advisor = ServerAdvisor::new(server, model, key).with_timeout(Duration::from_secs(300));
         let all = cases();
         let annotate = |case: &QualityCase| {
             // The key of a run is its root program: the first word of the
@@ -708,7 +709,7 @@ mod tests {
             let command: Vec<String> = case.command.iter().map(|c| (*c).to_string()).collect();
             let reason = reason_of(case);
             let started = Instant::now();
-            let got = judge.annotate(&crate::judge::advice::Case {
+            let got = advisor.annotate(&crate::advisor::advice::Case {
                 key: &rule_key,
                 command: &command,
                 program: case.program,
@@ -756,7 +757,7 @@ mod tests {
             "\nEach check passed for {passed} of {} cases.\n",
             all.len()
         ));
-        match std::env::var_os("PENT_TEST_JUDGE_REPORT") {
+        match std::env::var_os("PENT_TEST_ADVISOR_REPORT") {
             Some(file) => std::fs::write(file, &table).unwrap(),
             None => eprintln!("{table}"),
         }

@@ -223,7 +223,7 @@ pub(crate) struct Hub {
     classes: std::sync::RwLock<Option<Classes>>,
     /// The source of the classes, which pentd reads again at the start of
     /// each run: `pent run` reads the settings at its start too, so both
-    /// see the same `[judge] protect` and `[judge] ports`. `None` from the
+    /// see the same `[advisor] protect` and `[advisor] ports`. `None` from the
     /// source keeps the classes as they are.
     class_source: std::sync::OnceLock<ClassSource>,
     /// One answer at a time from the queue to the rule file, so the file
@@ -231,20 +231,20 @@ pub(crate) struct Hub {
     writes: tokio::sync::Mutex<()>,
     /// The count of new questions, for the notification hook.
     new_questions: watch::Sender<u64>,
-    /// The judge, when the settings name one. It only advises.
-    judge: std::sync::OnceLock<Arc<dyn crate::judge::Advisor>>,
-    /// The places for a call to the judge: a burst of questions waits
+    /// The advisor, when the settings name one. It only advises.
+    advisor: std::sync::OnceLock<Arc<dyn crate::advisor::Advisor>>,
+    /// The places for a call to the advisor: a burst of questions waits
     /// here, and does not open a connection to the server for each one.
-    judge_slots: tokio::sync::Semaphore,
+    advisor_slots: tokio::sync::Semaphore,
 }
 
 /// A function that gives the classes of the user again, or `None` to keep
 /// them.
 pub(crate) type ClassSource = Box<dyn Fn() -> Option<Classes> + Send + Sync>;
 
-/// The most calls to the judge at one time. A llama.cpp server answers few
+/// The most calls to the advisor at one time. A llama.cpp server answers few
 /// requests at one time; the others only wait at the server.
-pub(crate) const JUDGE_CALLS: usize = 2;
+pub(crate) const ADVISOR_CALLS: usize = 2;
 
 /// The role of one connection.
 #[derive(Debug)]
@@ -303,12 +303,12 @@ impl Hub {
         }
     }
 
-    /// Give the hub the judge, and ask it about each open question that
-    /// came before. A second judge changes nothing. Call it inside the
+    /// Give the hub the advisor, and ask it about each open question that
+    /// came before. A second advisor changes nothing. Call it inside the
     /// runtime of pentd.
-    pub(crate) fn set_judge(self: &Arc<Self>, judge: Arc<dyn crate::judge::Advisor>) {
-        if self.judge.set(judge).is_err() {
-            tracing::debug!("pentd has a judge already");
+    pub(crate) fn set_advisor(self: &Arc<Self>, advisor: Arc<dyn crate::advisor::Advisor>) {
+        if self.advisor.set(advisor).is_err() {
+            tracing::debug!("pentd has an advisor already");
             return;
         }
         type Waiting = (
@@ -337,7 +337,7 @@ impl Hub {
                 .collect()
         };
         // A question with a skip of the agent keeps its reason, so the
-        // judge reads it, as after a skip (see `skip`).
+        // advisor reads it, as after a skip (see `skip`).
         for (question, command, reason) in waiting {
             self.consult(question, command, reason);
         }
@@ -363,8 +363,8 @@ impl Hub {
             class_source: std::sync::OnceLock::new(),
             writes: tokio::sync::Mutex::new(()),
             new_questions: watch::Sender::new(0),
-            judge: std::sync::OnceLock::new(),
-            judge_slots: tokio::sync::Semaphore::new(JUDGE_CALLS),
+            advisor: std::sync::OnceLock::new(),
+            advisor_slots: tokio::sync::Semaphore::new(ADVISOR_CALLS),
         })
     }
 
@@ -646,8 +646,8 @@ impl Hub {
         }
     }
 
-    /// Ask the judge about the new question `question`, in a blocking
-    /// thread, and take its answer (see [`Hub::advised`]). Without a judge
+    /// Ask the advisor about the new question `question`, in a blocking
+    /// thread, and take its answer (see [`Hub::advised`]). Without an advisor
     /// nothing happens: the question waits for the human.
     fn consult(
         self: &Arc<Self>,
@@ -655,21 +655,21 @@ impl Hub {
         command: Vec<String>,
         reason: Option<pent_profile::AgentReason>,
     ) {
-        let Some(judge) = self.judge.get() else {
+        let Some(advisor) = self.advisor.get() else {
             return;
         };
         let Some(ticket) = self.lock().queue.begin_consult(question.id) else {
             return;
         };
-        let advisor = Arc::clone(judge);
+        let advisor = Arc::clone(advisor);
         let store = self.rules.clone();
         let hub = Arc::clone(self);
         tokio::spawn(async move {
-            let Ok(_slot) = hub.judge_slots.acquire().await else {
+            let Ok(_slot) = hub.advisor_slots.acquire().await else {
                 return;
             };
             // The question can close, or get a newer consult, while this one
-            // waits for a place: then the judge has nothing to do.
+            // waits for a place: then the advisor has nothing to do.
             if !hub.lock().queue.is_consult(question.id, ticket) {
                 return;
             }
@@ -680,7 +680,7 @@ impl Hub {
                     .and_then(|s| s.load(&ask.key).ok())
                     .map(|set| set.rules)
                     .unwrap_or_default();
-                let case = crate::judge::advice::Case {
+                let case = crate::advisor::advice::Case {
                     key: &ask.key,
                     command: &command,
                     program: &ask.program,
@@ -695,12 +695,12 @@ impl Hub {
             match answer {
                 Ok(Ok(note)) => hub.advised(&question, note, ticket),
                 Ok(Err(e)) => tracing::warn!("question {}: {e}", question.id),
-                Err(e) => tracing::error!("question {}: the judge failed: {e}", question.id),
+                Err(e) => tracing::error!("question {}: the advisor failed: {e}", question.id),
             }
         });
     }
 
-    /// Take the annotation of the judge for `question`: each watcher gets
+    /// Take the annotation of the advisor for `question`: each watcher gets
     /// it, and the open question keeps it. It decides nothing: the human
     /// answers.
     pub(crate) fn advised(
@@ -776,12 +776,12 @@ impl Hub {
         };
         let batch = Batch::of(&Message::Skip(skip.clone()));
         outbox.send(batch.clone());
-        // A repeat of the same reason goes to no watcher and to no judge.
+        // A repeat of the same reason goes to no watcher and to no advisor.
         if !new {
             return;
         }
         broadcast(&mut state.watchers, &batch);
-        // The judge reads the reason of the agent and gives its advice
+        // The advisor reads the reason of the agent and gives its advice
         // again (at most `MAX_CONSULTS` times). The advice decides nothing.
         let question = state.queue.question(skip.id).cloned();
         let command = state
@@ -1354,18 +1354,18 @@ mod tests {
         );
     }
 
-    /// A judge for the tests: it gives `note` and keeps the reason of the
+    /// An advisor for the tests: it gives `note` and keeps the reason of the
     /// agent of each case.
-    struct FakeJudge {
+    struct FakeAdvisor {
         note: pent_profile::AgentReason,
         seen: std::sync::Mutex<Vec<Option<String>>>,
     }
 
-    impl crate::judge::Advisor for FakeJudge {
+    impl crate::advisor::Advisor for FakeAdvisor {
         fn annotate(
             &self,
-            case: &crate::judge::advice::Case<'_>,
-        ) -> Result<pent_profile::AgentReason, crate::judge::JudgeError> {
+            case: &crate::advisor::advice::Case<'_>,
+        ) -> Result<pent_profile::AgentReason, crate::advisor::AdvisorError> {
             self.seen
                 .lock()
                 .unwrap()
@@ -1374,43 +1374,43 @@ mod tests {
         }
     }
 
-    /// A judge that takes 50 ms for each advice, and counts the calls that
+    /// An advisor that takes 50 ms for each advice, and counts the calls that
     /// run at one time.
     #[derive(Default)]
-    struct SlowJudge {
+    struct SlowAdvisor {
         now: std::sync::atomic::AtomicUsize,
         most: std::sync::atomic::AtomicUsize,
         done: std::sync::atomic::AtomicUsize,
     }
 
-    impl crate::judge::Advisor for SlowJudge {
+    impl crate::advisor::Advisor for SlowAdvisor {
         fn annotate(
             &self,
-            _case: &crate::judge::advice::Case<'_>,
-        ) -> Result<pent_profile::AgentReason, crate::judge::JudgeError> {
+            _case: &crate::advisor::advice::Case<'_>,
+        ) -> Result<pent_profile::AgentReason, crate::advisor::AdvisorError> {
             use std::sync::atomic::Ordering::SeqCst;
             let now = self.now.fetch_add(1, SeqCst) + 1;
             self.most.fetch_max(now, SeqCst);
             std::thread::sleep(std::time::Duration::from_millis(50));
             self.now.fetch_sub(1, SeqCst);
             self.done.fetch_add(1, SeqCst);
-            Err(crate::judge::JudgeError::Infer("slow".into()))
+            Err(crate::advisor::AdvisorError::Infer("slow".into()))
         }
     }
 
-    fn fake(note: &str) -> Arc<FakeJudge> {
-        Arc::new(FakeJudge {
+    fn fake(note: &str) -> Arc<FakeAdvisor> {
+        Arc::new(FakeAdvisor {
             note: reason(note),
             seen: std::sync::Mutex::new(Vec::new()),
         })
     }
 
-    /// A hub with the judge `judge` and a rule store in `state`.
-    fn judged_hub(state: &std::path::Path, judge: Arc<FakeJudge>) -> Arc<Hub> {
+    /// A hub with the advisor `advisor` and a rule store in `state`.
+    fn advised_hub(state: &std::path::Path, advisor: Arc<FakeAdvisor>) -> Arc<Hub> {
         let dirs = pent_settings::PentDirs::from_vars(None, Some(state.into()), Some(state.into()))
             .unwrap();
         let hub = hub_with(Some(RuleStore::new(&dirs)));
-        hub.set_judge(judge);
+        hub.set_advisor(advisor);
         hub
     }
 
@@ -1474,8 +1474,8 @@ mod tests {
         let port = NonZeroU16::new(8012).unwrap();
         // Before the change, the port is a normal question.
         let _first = ask_port(&hub, 8012).await;
-        let judged = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let flag = Arc::clone(&judged);
+        let advised = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = Arc::clone(&advised);
         hub.set_class_source(Box::new(move || {
             flag.load(std::sync::atomic::Ordering::SeqCst).then(|| {
                 Classes::new(std::path::Path::new("/home/u"), &[]).with_pent_ports(&[port])
@@ -1483,7 +1483,7 @@ mod tests {
         }));
         // A source with no answer keeps the classes: still a question.
         let _kept = ask_port(&hub, 8012).await;
-        judged.store(true, std::sync::atomic::Ordering::SeqCst);
+        advised.store(true, std::sync::atomic::Ordering::SeqCst);
         let (session, mut rx, _c) = Outbox::new();
         let mut role = Role::Client;
         let hold = Hold::Run {
@@ -1511,14 +1511,14 @@ mod tests {
         ));
     }
 
-    /// The judge only advises: each watcher gets the advice, the question
+    /// The advisor only advises: each watcher gets the advice, the question
     /// stays open, and `pent questions` and a new watcher get the advice
-    /// too. A skip of the agent asks the judge again, with the reason.
+    /// too. A skip of the agent asks the advisor again, with the reason.
     #[tokio::test]
-    async fn the_judge_only_advises() {
+    async fn the_advisor_only_advises() {
         let state = tempfile::tempdir().unwrap();
-        let judge = fake("The sources of the workspace; the build reads them.");
-        let hub = judged_hub(state.path(), Arc::clone(&judge));
+        let advisor = fake("The sources of the workspace; the build reads them.");
+        let hub = advised_hub(state.path(), Arc::clone(&advisor));
         let (watcher, mut watched, _c) = Outbox::new();
         hub.handle(&mut Role::Client, &watcher, Message::Watch)
             .await;
@@ -1554,17 +1554,17 @@ mod tests {
         };
         hub.handle(&mut role, &session, Message::Skip(skip)).await;
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(2);
-        while judge.seen.lock().unwrap().len() < 2 && tokio::time::Instant::now() < deadline {
+        while advisor.seen.lock().unwrap().len() < 2 && tokio::time::Instant::now() < deadline {
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
         assert_eq!(
-            *judge.seen.lock().unwrap(),
+            *advisor.seen.lock().unwrap(),
             [None, Some("the tests read it".to_string())]
         );
     }
 
     /// A question that came while the model loaded gets its advice when the
-    /// hub gets the judge.
+    /// hub gets the advisor.
     #[tokio::test]
     async fn a_question_during_the_load_gets_its_advice_later() {
         let hub = hub_with(None);
@@ -1573,7 +1573,7 @@ mod tests {
             .await;
         let (_role, _session, _rx, id) = ask_file(&hub, "/home/u/proj/a.rs").await;
         drain(&mut watched);
-        hub.set_judge(fake("A file of the workspace."));
+        hub.set_advisor(fake("A file of the workspace."));
         let got = wait_for(&mut watched, |m| {
             m.iter().any(|m| matches!(m, Message::Advice(_)))
         })
@@ -1585,39 +1585,39 @@ mod tests {
         );
     }
 
-    /// A burst of questions calls the judge at most [`JUDGE_CALLS`] at one
+    /// A burst of questions calls the advisor at most [`ADVISOR_CALLS`] at one
     /// time; each question still gets its call.
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-    async fn a_burst_of_questions_calls_the_judge_a_few_at_a_time() {
+    async fn a_burst_of_questions_calls_the_advisor_a_few_at_a_time() {
         use std::sync::atomic::Ordering::SeqCst;
         let hub = hub_with(None);
         let mut held = Vec::new();
         for i in 0..6 {
             held.push(ask_file(&hub, &format!("/home/u/proj/{i}.rs")).await);
         }
-        let judge = Arc::new(SlowJudge::default());
-        hub.set_judge(judge.clone());
+        let advisor = Arc::new(SlowAdvisor::default());
+        hub.set_advisor(advisor.clone());
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
-        while judge.done.load(SeqCst) < 6 && tokio::time::Instant::now() < deadline {
+        while advisor.done.load(SeqCst) < 6 && tokio::time::Instant::now() < deadline {
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
-        assert_eq!(judge.done.load(SeqCst), 6);
+        assert_eq!(advisor.done.load(SeqCst), 6);
         assert!(
-            judge.most.load(SeqCst) <= JUDGE_CALLS,
+            advisor.most.load(SeqCst) <= ADVISOR_CALLS,
             "{}",
-            judge.most.load(SeqCst)
+            advisor.most.load(SeqCst)
         );
         drop(held);
     }
 
-    /// The judge never decides: an annotation, also one that says "allow"
+    /// The advisor never decides: an annotation, also one that says "allow"
     /// or "deny", leaves the question open, sends no verdict, and writes no
     /// rule.
     #[tokio::test]
-    async fn the_judge_never_decides() {
+    async fn the_advisor_never_decides() {
         let state = tempfile::tempdir().unwrap();
         for choice in ["allow 0 it fits.", "deny 1 a secret."] {
-            let hub = judged_hub(state.path(), fake(choice));
+            let hub = advised_hub(state.path(), fake(choice));
             let (_role, _session, mut rx, id) = ask_file(&hub, "/home/u/proj/a.rs").await;
             tokio::time::sleep(std::time::Duration::from_millis(300)).await;
             assert!(

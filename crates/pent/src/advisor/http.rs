@@ -1,10 +1,10 @@
-//! The reader of an HTTP/1 reply from the server of the judge of pentd
+//! The reader of an HTTP/1 reply from the server of the advisor of pentd
 //! (`docs/design/pent.md`, section 8.1).
 //!
-//! The module needs only `thiserror`, so the fuzz target `judge_reply`
+//! The module needs only `thiserror`, so the fuzz target `advisor_reply`
 //! (`crates/pent/fuzz`) includes this file as it is.
 //!
-//! Another process of the user can serve the port of the judge, so each
+//! Another process of the user can serve the port of the advisor, so each
 //! byte of the reply is untrusted. The reader takes the whole reply of a
 //! connection that the server closes (`Connection: close`), and gives the
 //! status and the body: the body ends at `Content-Length`, at the end of a

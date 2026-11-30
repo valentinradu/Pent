@@ -88,7 +88,7 @@ pub(crate) struct SkipArgs {
 pub(crate) struct QuestionsArgs {
     /// Print each question as one line of JSON (for scripts). Each skip of
     /// the agent is one more line {"skip":{...}}, and each annotation of the
-    /// judge one more line {"advice":{...}}; their texts are untrusted
+    /// advisor one more line {"advice":{...}}; their texts are untrusted
     /// text
     #[arg(long)]
     pub json: bool,

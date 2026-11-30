@@ -44,41 +44,41 @@ impl Classes {
 
     /// The classes of the user for pentd and `pent run`: the directories
     /// of pent ([`super::server::pent_dirs`]), and from the settings of the
-    /// judge:
+    /// advisor:
     ///
-    /// - the port of the server and the ports of `[judge] ports`;
+    /// - the port of the server and the ports of `[advisor] ports`;
     /// - the file of the API key, also before it exists. A key path that is
     ///   a directory or relative adds nothing (pentd refuses a relative key
-    ///   path, [`crate::judge::server::ApiKey::read`]);
-    /// - the paths of `[judge] protect`, a file or a directory, with `~` as
+    ///   path, [`crate::advisor::server::ApiKey::read`]);
+    /// - the paths of `[advisor] protect`, a file or a directory, with `~` as
     ///   `home`. A relative path adds nothing, and neither does a path that
     ///   [`hides_home`] names: `/`, the home directory or a parent of it.
     ///
     /// Each path is also in the class with its links resolved (see
     /// [`Classes::new`]). No setting can hide a whole tree, and pentd and
     /// `pent run` (in other directories) see the same class. The sandbox
-    /// thus never reaches the server of the judge or reads its key.
-    pub(crate) fn of_user(home: &Path, judge: &pent_settings::JudgeSettings) -> Self {
+    /// thus never reaches the server of the advisor or reads its key.
+    pub(crate) fn of_user(home: &Path, advisor: &pent_settings::AdvisorSettings) -> Self {
         let mut dirs = super::server::pent_dirs();
         dirs.extend(
-            judge
+            advisor
                 .api_key_path()
                 .filter(|p| p.is_absolute() && !p.is_dir()),
         );
         // The files of the server and of its models: also a directory, which
         // the user named for this.
         dirs.extend(
-            judge
+            advisor
                 .protect_paths(Some(home))
                 .into_iter()
                 .filter(|p| p.is_absolute() && !hides_home(p, home)),
         );
-        let mut ports: Vec<NonZeroU16> = judge
+        let mut ports: Vec<NonZeroU16> = advisor
             .server
             .iter()
             .filter_map(|s| NonZeroU16::new(s.port()))
             .collect();
-        ports.extend(judge.ports.iter().copied());
+        ports.extend(advisor.ports.iter().copied());
         Self::new(home, &dirs).with_pent_ports(&ports)
     }
 
@@ -257,21 +257,21 @@ mod tests {
         }
     }
 
-    /// The settings of the judge put its port and its key file in the pent
+    /// The settings of the advisor put its port and its key file in the pent
     /// class: also a key file that does not exist yet, and the target of a
     /// link. A key path that is a directory adds nothing.
     #[test]
-    fn the_port_and_the_key_of_the_judge_are_in_the_pent_class() {
+    fn the_port_and_the_key_of_the_advisor_are_in_the_pent_class() {
         let tmp = tempfile::tempdir().unwrap();
         let key = tmp.path().join("api-key");
         std::fs::write(&key, "k\n").unwrap();
-        let judge = pent_settings::PentConfig::parse(&format!(
-            "[judge]\nserver = \"http://127.0.0.1:8012\"\napi_key_file = {:?}\n",
+        let advisor = pent_settings::PentConfig::parse(&format!(
+            "[advisor]\nserver = \"http://127.0.0.1:8012\"\napi_key_file = {:?}\n",
             key.display().to_string()
         ))
         .unwrap()
-        .judge;
-        let classes = Classes::of_user(Path::new("/home/u"), &judge);
+        .advisor;
+        let classes = Classes::of_user(Path::new("/home/u"), &advisor);
         let port = |n| Request::Localhost(NonZeroU16::new(n).unwrap());
         assert_eq!(classes.decide(&port(8012)), (Class::Pent, Vec::new()));
         assert_eq!(classes.decide(&port(8013)).0, Class::Normal);
@@ -283,22 +283,22 @@ mod tests {
         let none = Classes::of_user(Path::new("/home/u"), &Default::default());
         assert_eq!(none.decide(&port(8012)).0, Class::Normal);
         let dir = pent_settings::PentConfig::parse(&format!(
-            "[judge]\napi_key_file = {:?}\n",
+            "[advisor]\napi_key_file = {:?}\n",
             tmp.path().display().to_string()
         ))
         .unwrap()
-        .judge;
+        .advisor;
         let dir = Classes::of_user(Path::new("/home/u"), &dir);
         assert_eq!(dir.decide(&read(&key)).0, Class::Normal);
 
         let with_key = |path: &Path| {
-            let judge = pent_settings::PentConfig::parse(&format!(
-                "[judge]\napi_key_file = {:?}\n",
+            let advisor = pent_settings::PentConfig::parse(&format!(
+                "[advisor]\napi_key_file = {:?}\n",
                 path.display().to_string()
             ))
             .unwrap()
-            .judge;
-            Classes::of_user(Path::new("/home/u"), &judge)
+            .advisor;
+            Classes::of_user(Path::new("/home/u"), &advisor)
         };
         let relative = with_key(Path::new("api-key"));
         assert_eq!(
@@ -316,20 +316,20 @@ mod tests {
         assert_eq!(linked.decide(&read(&key)).0, Class::Pent);
     }
 
-    /// The paths of `[judge] protect` and the ports of `[judge] ports` are in
+    /// The paths of `[advisor] protect` and the ports of `[advisor] ports` are in
     /// the pent class; a relative path adds nothing.
     #[test]
-    fn the_protected_files_and_ports_of_the_judge_are_in_the_pent_class() {
+    fn the_protected_files_and_ports_of_the_advisor_are_in_the_pent_class() {
         let tmp = tempfile::tempdir().unwrap();
         let models = tmp.path().join("models");
         std::fs::create_dir(&models).unwrap();
-        let judge = pent_settings::PentConfig::parse(&format!(
-            "[judge]\nprotect = [{:?}, \"models\"]\nports = [5800]\n",
+        let advisor = pent_settings::PentConfig::parse(&format!(
+            "[advisor]\nprotect = [{:?}, \"models\"]\nports = [5800]\n",
             models.display().to_string()
         ))
         .unwrap()
-        .judge;
-        let classes = Classes::of_user(Path::new("/home/u"), &judge);
+        .advisor;
+        let classes = Classes::of_user(Path::new("/home/u"), &advisor);
         let model = models.join("qwen.gguf");
         assert_eq!(classes.decide(&read(&model)).0, Class::Pent);
         let write = Request::File {
@@ -371,13 +371,13 @@ mod tests {
             real_parent,
         ] {
             assert!(hides_home(&wide, &link_home), "{wide:?}");
-            let judge = pent_settings::PentConfig::parse(&format!(
-                "[judge]\nprotect = [{:?}]\n",
+            let advisor = pent_settings::PentConfig::parse(&format!(
+                "[advisor]\nprotect = [{:?}]\n",
                 wide.display().to_string()
             ))
             .unwrap()
-            .judge;
-            let classes = Classes::of_user(&link_home, &judge);
+            .advisor;
+            let classes = Classes::of_user(&link_home, &advisor);
             for file in [link_home.join("notes"), real_home.join("notes")] {
                 assert_eq!(classes.decide(&read(&file)).0, Class::Normal, "{wide:?}");
             }

@@ -1,4 +1,4 @@
-//! The backend of the judge: a local llama.cpp server (`llama-server`, for
+//! The backend of the advisor: a local llama.cpp server (`llama-server`, for
 //! example under `llama-swap`), reached over loopback with plain HTTP
 //! (`docs/design/pent.md`, section 8.1).
 //!
@@ -16,18 +16,18 @@ use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use pent_settings::{JudgeModel, JudgeServer};
+use pent_settings::{AdvisorModel, AdvisorServer};
 
 use super::advice::{self, Case};
-use super::JudgeError;
+use super::AdvisorError;
 
 /// The most time to connect to the server.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// The most time for one answer, from the connection to the last byte. The
 /// server can load the model first (`llama-swap`): the first answer of
-/// Qwen3.6-35B-A3B took 62 s (`docs/testing/judge-models.md`). The answer
-/// decides nothing, so a long wait only holds a place of the judge.
+/// Qwen3.6-35B-A3B took 62 s (`docs/testing/advisor-models.md`). The answer
+/// decides nothing, so a long wait only holds a place of the advisor.
 pub(crate) const ANSWER_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// The most bytes of a reply of the server.
@@ -64,10 +64,10 @@ impl ApiKey {
     /// cannot add a header.
     ///
     /// # Errors
-    /// Returns `JudgeError::Key` when the file cannot be read, is too large,
+    /// Returns `AdvisorError::Key` when the file cannot be read, is too large,
     /// or holds no key of that form.
-    pub(crate) fn read(path: &Path) -> Result<Self, JudgeError> {
-        let bad = |reason: String| JudgeError::Key {
+    pub(crate) fn read(path: &Path) -> Result<Self, AdvisorError> {
+        let bad = |reason: String| AdvisorError::Key {
             path: path.to_path_buf(),
             reason,
         };
@@ -92,20 +92,20 @@ impl ApiKey {
     }
 }
 
-/// The judge behind a llama.cpp server.
+/// The advisor behind a llama.cpp server.
 #[derive(Debug, Clone)]
-pub(crate) struct ServerJudge {
-    server: JudgeServer,
-    model: Option<JudgeModel>,
+pub(crate) struct ServerAdvisor {
+    server: AdvisorServer,
+    model: Option<AdvisorModel>,
     key: Option<ApiKey>,
     timeout: Duration,
 }
 
-impl ServerJudge {
-    /// A judge on `server`, with the model `model` and the API key `key`.
+impl ServerAdvisor {
+    /// An advisor on `server`, with the model `model` and the API key `key`.
     pub(crate) const fn new(
-        server: JudgeServer,
-        model: Option<JudgeModel>,
+        server: AdvisorServer,
+        model: Option<AdvisorModel>,
         key: Option<ApiKey>,
     ) -> Self {
         Self {
@@ -116,7 +116,7 @@ impl ServerJudge {
         }
     }
 
-    /// The same judge with another limit of time for each answer.
+    /// The same advisor with another limit of time for each answer.
     #[cfg(test)]
     pub(crate) const fn with_timeout(mut self, timeout: Duration) -> Self {
         self.timeout = timeout;
@@ -130,12 +130,12 @@ impl ServerJudge {
     ///
     /// # Errors
     /// Returns the error of the connection or of the reply.
-    pub(crate) fn models(&self) -> Result<Vec<String>, JudgeError> {
+    pub(crate) fn models(&self) -> Result<Vec<String>, AdvisorError> {
         let reply = self.call("GET", "/v1/models", None)?;
         let models = reply
             .get("data")
             .and_then(serde_json::Value::as_array)
-            .ok_or(JudgeError::Reply("no list of models"))?;
+            .ok_or(AdvisorError::Reply("no list of models"))?;
         Ok(models
             .iter()
             .filter_map(|m| m.get("id").and_then(serde_json::Value::as_str))
@@ -150,7 +150,7 @@ impl ServerJudge {
         user: &str,
         grammar: &str,
         max_tokens: u32,
-    ) -> Result<String, JudgeError> {
+    ) -> Result<String, AdvisorError> {
         self.complete_with(system, user, Some(grammar), true, max_tokens)
     }
 
@@ -164,7 +164,7 @@ impl ServerJudge {
         grammar: Option<&str>,
         penalty: bool,
         max_tokens: u32,
-    ) -> Result<String, JudgeError> {
+    ) -> Result<String, AdvisorError> {
         let mut body = serde_json::json!({
             "messages": [
                 { "role": "system", "content": system },
@@ -176,7 +176,7 @@ impl ServerJudge {
             // A model that thinks first (Qwen3) writes the answer at once:
             // the grammar holds no room for the thoughts. Inkling 2 Mini
             // thinks in each case, also with `reasoning_effort` "none", so
-            // it cannot run with this grammar (`docs/testing/judge-models.md`).
+            // it cannot run with this grammar (`docs/testing/advisor-models.md`).
             "chat_template_kwargs": { "enable_thinking": false },
         });
         if let Some(object) = body.as_object_mut() {
@@ -199,7 +199,7 @@ impl ServerJudge {
             .and_then(|m| m.get("content"))
             .and_then(serde_json::Value::as_str)
             .map(str::to_string)
-            .ok_or(JudgeError::Reply("no text in the answer"))
+            .ok_or(AdvisorError::Reply("no text in the answer"))
     }
 
     /// One HTTP request to the server, and its reply as JSON.
@@ -208,14 +208,14 @@ impl ServerJudge {
         method: &str,
         path: &str,
         body: Option<&str>,
-    ) -> Result<serde_json::Value, JudgeError> {
-        let io = |source: std::io::Error| JudgeError::Io {
+    ) -> Result<serde_json::Value, AdvisorError> {
+        let io = |source: std::io::Error| AdvisorError::Io {
             server: self.server.url().to_string(),
             source,
         };
         let deadline = Instant::now()
             .checked_add(self.timeout)
-            .ok_or(JudgeError::Reply("the limit of time is too large"))?;
+            .ok_or(AdvisorError::Reply("the limit of time is too large"))?;
         let (mut stream, addr) = connect(self.server.addrs()).map_err(io)?;
         // The key and the case go only to a server of this user or of root.
         super::peer::check(&stream, pent_settings::current_uid())?;
@@ -231,17 +231,17 @@ impl ServerJudge {
                 .and_then(|e| e.get("message").or(Some(e)))
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or_default();
-            return Err(JudgeError::Status {
+            return Err(AdvisorError::Status {
                 status,
                 message: pent_profile::safe(&advice::cut(message, MAX_ERROR_MESSAGE)).into_owned(),
             });
         }
-        json.ok_or(JudgeError::Reply("the body is not JSON"))
+        json.ok_or(AdvisorError::Reply("the body is not JSON"))
     }
 }
 
-impl super::Advisor for ServerJudge {
-    fn annotate(&self, case: &Case<'_>) -> Result<pent_profile::AgentReason, JudgeError> {
+impl super::Advisor for ServerAdvisor {
+    fn annotate(&self, case: &Case<'_>) -> Result<pent_profile::AgentReason, AdvisorError> {
         let text = self.complete(
             advice::INSTRUCTIONS,
             &advice::case_json(case),
@@ -249,7 +249,7 @@ impl super::Advisor for ServerJudge {
             MAX_ANSWER_TOKENS,
         )?;
         advice::parse(&text)
-            .ok_or_else(|| JudgeError::Infer(pent_profile::safe(&text).into_owned()))
+            .ok_or_else(|| AdvisorError::Infer(pent_profile::safe(&text).into_owned()))
     }
 }
 
@@ -356,13 +356,13 @@ fn read_reply(stream: &mut TcpStream, deadline: Instant) -> std::io::Result<Vec<
     }
 }
 
-/// The judge of `settings`, or `None` when the settings name no server.
+/// The advisor of `settings`, or `None` when the settings name no server.
 ///
 /// # Errors
-/// Returns `JudgeError::Key` when the key file cannot be read.
+/// Returns `AdvisorError::Key` when the key file cannot be read.
 pub(crate) fn from_settings(
-    settings: &pent_settings::JudgeSettings,
-) -> Result<Option<ServerJudge>, JudgeError> {
+    settings: &pent_settings::AdvisorSettings,
+) -> Result<Option<ServerAdvisor>, AdvisorError> {
     let Some(server) = settings.server.clone() else {
         return Ok(None);
     };
@@ -370,23 +370,27 @@ pub(crate) fn from_settings(
         .api_key_path()
         .map(|path: PathBuf| ApiKey::read(&path))
         .transpose()?;
-    Ok(Some(ServerJudge::new(server, settings.model.clone(), key)))
+    Ok(Some(ServerAdvisor::new(
+        server,
+        settings.model.clone(),
+        key,
+    )))
 }
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)] // a test fails on a value that it must not get
 mod tests {
     use super::*;
-    use crate::judge::Advisor;
+    use crate::advisor::Advisor;
     use pent_profile::{Class, FileKind, Request, RuleKey, RulePath};
     use std::net::TcpListener;
 
     /// A fake server: it takes one connection, reads one request, sends
     /// `reply`, waits `hold`, and closes. The thread gives back the request.
-    fn fake(reply: Vec<u8>, hold: Duration) -> (JudgeServer, std::thread::JoinHandle<String>) {
+    fn fake(reply: Vec<u8>, hold: Duration) -> (AdvisorServer, std::thread::JoinHandle<String>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
-        let server = JudgeServer::try_from(format!("http://127.0.0.1:{port}")).unwrap();
+        let server = AdvisorServer::try_from(format!("http://127.0.0.1:{port}")).unwrap();
         let thread = std::thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
             let mut raw = Vec::new();
@@ -435,10 +439,10 @@ mod tests {
             .to_string()
     }
 
-    fn judge(server: JudgeServer) -> ServerJudge {
-        ServerJudge::new(
+    fn advisor(server: AdvisorServer) -> ServerAdvisor {
+        ServerAdvisor::new(
             server,
-            Some(JudgeModel::try_from("qwen".to_string()).unwrap()),
+            Some(AdvisorModel::try_from("qwen".to_string()).unwrap()),
             Some(ApiKey("k3y".to_string())),
         )
         .with_timeout(Duration::from_millis(500))
@@ -463,7 +467,10 @@ mod tests {
         }
     }
 
-    fn advise(judge: &ServerJudge, f: &Fixture) -> Result<pent_profile::AgentReason, JudgeError> {
+    fn advise(
+        advisor: &ServerAdvisor,
+        f: &Fixture,
+    ) -> Result<pent_profile::AgentReason, AdvisorError> {
         let case = Case {
             key: &f.key,
             command: &[],
@@ -473,7 +480,7 @@ mod tests {
             rules: &[],
             reason: None,
         };
-        judge.annotate(&case)
+        advisor.annotate(&case)
     }
 
     #[test]
@@ -482,7 +489,7 @@ mod tests {
             ok(&answer("A file of the workspace; cat reads it.")),
             Duration::ZERO,
         );
-        let got = advise(&judge(server), &fixture()).unwrap();
+        let got = advise(&advisor(server), &fixture()).unwrap();
         assert_eq!(got.as_str(), "A file of the workspace; cat reads it.");
         let request = thread.join().unwrap();
         assert!(
@@ -517,7 +524,7 @@ mod tests {
             tail.len()
         );
         let (server, thread) = fake(reply.into_bytes(), Duration::ZERO);
-        let got = advise(&judge(server), &fixture()).unwrap();
+        let got = advise(&advisor(server), &fixture()).unwrap();
         assert_eq!(got.as_str(), "The command names another file.");
         thread.join().unwrap();
     }
@@ -555,19 +562,19 @@ mod tests {
             let shown = String::from_utf8_lossy(&reply[..reply.len().min(60)]).into_owned();
             let (server, thread) = fake(reply, hold);
             let started = Instant::now();
-            let got = advise(&judge(server), &f);
+            let got = advise(&advisor(server), &f);
             assert!(started.elapsed() < Duration::from_millis(1500), "{shown}");
             let kind = match &got {
-                Err(JudgeError::Reply(_) | JudgeError::Http(_)) => "Reply",
-                Err(JudgeError::Status {
+                Err(AdvisorError::Reply(_) | AdvisorError::Http(_)) => "Reply",
+                Err(AdvisorError::Status {
                     status: 401,
                     message,
                 }) => {
                     assert_eq!(message, "Invalid API Key\\u{1b}[2J");
                     "Status"
                 }
-                Err(JudgeError::Infer(_)) => "Infer",
-                Err(JudgeError::Io { .. }) => "Io",
+                Err(AdvisorError::Infer(_)) => "Infer",
+                Err(AdvisorError::Io { .. }) => "Io",
                 _ => "Other",
             };
             assert_eq!(kind, want, "{shown}: {got:?}");
@@ -581,7 +588,7 @@ mod tests {
     fn a_whole_reply_ends_the_read_on_an_open_connection() {
         let (server, thread) = fake(ok(&answer("It fits.")), Duration::from_secs(2));
         let started = Instant::now();
-        let got = advise(&judge(server), &fixture());
+        let got = advise(&advisor(server), &fixture());
         assert!(got.is_ok(), "{got:?}");
         assert!(
             started.elapsed() < Duration::from_millis(400),
@@ -638,8 +645,8 @@ mod tests {
         });
         // Nothing listens on this port of 127.0.0.1, so the first address
         // refuses, and pent tries `[::1]`.
-        let server = JudgeServer::try_from(format!("http://localhost:{port}")).unwrap();
-        assert_eq!(judge(server).models().unwrap(), ["v6"]);
+        let server = AdvisorServer::try_from(format!("http://localhost:{port}")).unwrap();
+        assert_eq!(advisor(server).models().unwrap(), ["v6"]);
         thread.join().unwrap();
     }
 
@@ -648,9 +655,9 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         drop(listener);
-        let server = JudgeServer::try_from(format!("http://127.0.0.1:{port}")).unwrap();
-        let got = judge(server).models();
-        assert!(matches!(got, Err(JudgeError::Io { .. })), "{got:?}");
+        let server = AdvisorServer::try_from(format!("http://127.0.0.1:{port}")).unwrap();
+        let got = advisor(server).models();
+        assert!(matches!(got, Err(AdvisorError::Io { .. })), "{got:?}");
     }
 
     #[test]
@@ -659,7 +666,10 @@ mod tests {
             ok(r#"{"object":"list","data":[{"id":"qwen"},{"id":"evil\u001b]0;x"},{"x":1}]}"#),
             Duration::ZERO,
         );
-        assert_eq!(judge(server).models().unwrap(), ["qwen", "evil\u{1b}]0;x"]);
+        assert_eq!(
+            advisor(server).models().unwrap(),
+            ["qwen", "evil\u{1b}]0;x"]
+        );
         assert!(thread
             .join()
             .unwrap()
@@ -679,7 +689,7 @@ mod tests {
         for bad in ["", "\n", "a\r\nX-Evil: 1", "a b", "k\u{e9}y"] {
             std::fs::write(&file, bad).unwrap();
             assert!(
-                matches!(ApiKey::read(&file), Err(JudgeError::Key { .. })),
+                matches!(ApiKey::read(&file), Err(AdvisorError::Key { .. })),
                 "{bad:?}"
             );
         }

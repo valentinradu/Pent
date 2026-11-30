@@ -1,4 +1,4 @@
-//! The input and the output of the judge (`docs/design/pent.md`, section
+//! The input and the output of the advisor (`docs/design/pent.md`, section
 //! 8.3).
 //!
 //! - **The input is typed fields** ([`Case`]): the key and the command line
@@ -26,7 +26,7 @@ const MAX_RULES: usize = 32;
 /// The most bytes of an annotation.
 pub(crate) const MAX_NOTE: usize = 240;
 
-/// One question for the judge.
+/// One question for the advisor.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Case<'a> {
     /// The key of the run: the root program.
@@ -58,7 +58,7 @@ pub(crate) fn cut(text: &str, max: usize) -> String {
     format!("{}…", text.get(..end).unwrap_or_default())
 }
 
-/// The instructions of the judge: the system message.
+/// The instructions of the advisor: the system message.
 pub(crate) const INSTRUCTIONS: &str = "You annotate the questions of pent, a sandbox. A \
 program in the sandbox wants an access, and a human decides if the program gets it. Help the \
 human with one sentence of at most 30 words. Name the place (the tool, the directory or the \

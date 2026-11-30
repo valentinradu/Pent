@@ -1,7 +1,7 @@
-//! The owner of the server of the judge.
+//! The owner of the server of the advisor.
 //!
 //! A port on loopback above 1024 needs no privilege, so another user of
-//! the machine can listen on the port of the judge when the server does not
+//! the machine can listen on the port of the advisor when the server does not
 //! run. pentd sends the API key and the case (paths, command lines, rules)
 //! only to a server of the same user or of root. The kernel names the
 //! owner of each socket in `/proc/net/tcp` and `/proc/net/tcp6`: pentd
@@ -10,7 +10,7 @@
 
 use std::net::{SocketAddr, TcpStream};
 
-use super::JudgeError;
+use super::AdvisorError;
 
 /// The state of a listening socket in `/proc/net/tcp`.
 const LISTEN: &str = "0A";
@@ -19,10 +19,10 @@ const LISTEN: &str = "0A";
 /// root.
 ///
 /// # Errors
-/// Returns `JudgeError::Owner` when another user owns the server, or when
+/// Returns `AdvisorError::Owner` when another user owns the server, or when
 /// pentd cannot find the owner.
-pub(crate) fn check(stream: &TcpStream, own: u32) -> Result<(), JudgeError> {
-    let io = |e: std::io::Error| JudgeError::Owner(format!("cannot read the addresses: {e}"));
+pub(crate) fn check(stream: &TcpStream, own: u32) -> Result<(), AdvisorError> {
+    let io = |e: std::io::Error| AdvisorError::Owner(format!("cannot read the addresses: {e}"));
     let client = stream.local_addr().map_err(io)?;
     let server = stream.peer_addr().map_err(io)?;
     let table = match server {
@@ -30,13 +30,13 @@ pub(crate) fn check(stream: &TcpStream, own: u32) -> Result<(), JudgeError> {
         SocketAddr::V6(_) => "/proc/net/tcp6",
     };
     let text = std::fs::read_to_string(table)
-        .map_err(|e| JudgeError::Owner(format!("cannot read {table}: {e}")))?;
+        .map_err(|e| AdvisorError::Owner(format!("cannot read {table}: {e}")))?;
     match owner_in(&text, server, client) {
         Some(uid) if uid == own || uid == 0 => Ok(()),
-        Some(uid) => Err(JudgeError::Owner(format!(
+        Some(uid) => Err(AdvisorError::Owner(format!(
             "the user {uid} owns the server on {server}, not the user {own}"
         ))),
-        None => Err(JudgeError::Owner(format!(
+        None => Err(AdvisorError::Owner(format!(
             "no owner of the server on {server} in {table}"
         ))),
     }
@@ -132,7 +132,7 @@ mod tests {
         assert!(check(&stream, own).is_ok());
         let other = own.wrapping_add(1).max(1);
         if own != 0 {
-            assert!(matches!(check(&stream, other), Err(JudgeError::Owner(_))));
+            assert!(matches!(check(&stream, other), Err(AdvisorError::Owner(_))));
         }
         drop(listener);
     }

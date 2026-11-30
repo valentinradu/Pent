@@ -261,21 +261,21 @@ makes one mutation by hand. The test must fail on the mutant. No
 | 6.1 | An idle connection to `agent.sock` has no time limit. | `agent::tests::an_idle_connection_frees_its_place_and_the_drop_removes_the_socket` |
 | 6.1 | `pent questions --json` writes a skip with no tag. | `pentd::the_agent_can_deny_and_skip_but_never_allow` |
 | 7.1 | The supervisor takes a socket of any device as private. | `containment_supervisor::a_socket_of_the_private_tmp_is_reachable_and_a_host_socket_is_not` |
-| 7.1 | The checks of step 7.1 (the GGUF header, the size limit, the load on demand) went with their code on 2026-11-28: the judge moves to a llama.cpp server (step 7.1b). | — |
-| 7.2 | The judge in the mode `auto` decides a sensitive access: the mode `auto` went in step 7.5. | — |
-| 7.2 | The judge decides. | `hub::tests::the_judge_only_advises`, `hub::tests::the_judge_never_decides` (step 7.5) |
-| 7.2 | The answer of the judge keeps the source `human`: the judge decides nothing since step 7.5. | — |
-| 7.2 | A skip does not ask the judge again. | `hub::tests::the_judge_only_advises` |
-| 7.3 | The checks of step 7.3 (the screen, `Used`, the proposals, the wait of a run) went with their code on 2026-11-29: the judge never decides (step 7.5). | — |
-| 7.1b | A server on a host that is not loopback is taken. | `pent_settings::tests::the_judge_server_is_on_loopback_only` |
-| 7.1b | The classifier does not put the port of the judge in the pent class. | `class::tests::the_port_of_the_judge_is_in_the_pent_class_and_gets_no_menu`, `decide::tests::no_rule_opens_the_port_of_the_judge` |
-| 7.1b | `Classes::of_user` drops the port or the key file of the judge. | `classes::tests::the_port_and_the_key_of_the_judge_are_in_the_pent_class` |
-| 7.1b | A rule on the port of the judge goes into the static ports. | `decide::tests::no_rule_opens_the_port_of_the_judge` |
-| 7.1b | `--localhost` opens the port of the judge. | `run::tests::the_localhost_status_names_the_ports` |
+| 7.1 | The checks of step 7.1 (the GGUF header, the size limit, the load on demand) went with their code on 2026-11-28: the advisor moves to a llama.cpp server (step 7.1b). | — |
+| 7.2 | The advisor in the mode `auto` decides a sensitive access: the mode `auto` went in step 7.5. | — |
+| 7.2 | The advisor decides. | `hub::tests::the_advisor_only_advises`, `hub::tests::the_advisor_never_decides` (step 7.5) |
+| 7.2 | The answer of the advisor keeps the source `human`: the advisor decides nothing since step 7.5. | — |
+| 7.2 | A skip does not ask the advisor again. | `hub::tests::the_advisor_only_advises` |
+| 7.3 | The checks of step 7.3 (the screen, `Used`, the proposals, the wait of a run) went with their code on 2026-11-29: the advisor never decides (step 7.5). | — |
+| 7.1b | A server on a host that is not loopback is taken. | `pent_settings::tests::the_advisor_server_is_on_loopback_only` |
+| 7.1b | The classifier does not put the port of the advisor in the pent class. | `class::tests::the_port_of_the_advisor_is_in_the_pent_class_and_gets_no_menu`, `decide::tests::no_rule_opens_the_port_of_the_advisor` |
+| 7.1b | `Classes::of_user` drops the port or the key file of the advisor. | `classes::tests::the_port_and_the_key_of_the_advisor_are_in_the_pent_class` |
+| 7.1b | A rule on the port of the advisor goes into the static ports. | `decide::tests::no_rule_opens_the_port_of_the_advisor` |
+| 7.1b | `--localhost` opens the port of the advisor. | `run::tests::the_localhost_status_names_the_ports` |
 | 7.1b | The API key takes any byte. | `server::tests::the_api_key_is_one_word_from_an_absolute_file` |
 | 7.1b | The reply has no limit of bytes. | `server::tests::a_bad_server_gives_an_error_and_no_answer` |
 | 7.1b | The read has no limit of time. | `server::tests::a_bad_server_gives_an_error_and_no_answer` |
-| 7.2 | The judge does not see the questions of the load. | `hub::tests::a_question_during_the_load_gets_its_advice_later` |
+| 7.2 | The advisor does not see the questions of the load. | `hub::tests::a_question_during_the_load_gets_its_advice_later` |
 | 7.1 | The supervisor never finds a private socket (the old limit). | `containment_supervisor::a_socket_of_the_private_tmp_is_reachable_and_a_host_socket_is_not`, `security_linux_sandbox::test_python_multiprocessing_works` |
 | 5.4 | A traversal rule above an area gives a listing in it. | `linux_graft::tests::each_kind_asks_and_the_files_of_pent_are_hidden` |
 | 5.4 | The decision sends no event. | `linux_graft::tests::each_kind_asks_and_the_files_of_pent_are_hidden` |

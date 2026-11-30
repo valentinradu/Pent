@@ -14,8 +14,8 @@ arbitrary = { version = "1", features = ["derive"] }
 thiserror = "2"
 
 [[bin]]
-name = "judge_reply"
-path = "fuzz_targets/judge_reply.rs"
+name = "advisor_reply"
+path = "fuzz_targets/advisor_reply.rs"
 test = false
 doc = false
 bench = false

@@ -837,6 +837,21 @@ a choice between keeping and dropping the judge) went with the decision.
     server; there is no other switch. Step 8.1 can warn about text that
     addresses the reader in a name or a reason, without a model.
 
+- [x] **7.8b The name: the judge is the advisor** (decision of the user,
+  2026-11-30: it does not judge any more, it annotates). The module
+  `judge` is `advisor`, `[judge]` in `pent.toml` is `[advisor]` (an old
+  `[judge]` is an error that names the new section; `mode` went), the
+  types and the tests have the new name, `docs/security/judge.md` is
+  `advisor.md` (JU-* are AD-*), `docs/testing/judge-models.md` is
+  `advisor-models.md`, the fuzz target is `advisor_reply`, and the test
+  variables are `PENT_TEST_ADVISOR_*`. The records of the older steps keep
+  the old name. The sandbox type `Judge` of the old watch flow is another
+  thing and keeps its name.
+  - Done (2026-11-30). No Rust toolchain on omen linked (the nixpkgs
+    rustup of the old store path was gone); the session of platform-new
+    makes the lasting fix (mold as the linker, a rustup with no patch).
+    The build and the tests of this step ran with its temporary linker
+    (`CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER`).
 - [ ] **7.9 The audit of the code** (request of the user, 2026-11-29). A
   full audit of the code and the documents, after the removal of step 7.5
   and before phase 8 builds new parts, so that no part does twice what
@@ -912,7 +927,7 @@ The documents grow with each step (see the conditions at the top). This
 phase checks the whole, not the parts.
 
 - [ ] **10.1 The audit.** Audit the new surface as one system: the FUSE
-  server, the grafts, `pentd.sock`, `agent.sock` and the judge. Look for
+  server, the grafts, `pentd.sock`, `agent.sock` and the advisor. Look for
   attacks that cross two steps, and add each finding to its report with a
   test.
 - [ ] **10.2 The long fuzz run.** Run each fuzz target of the new code (the
