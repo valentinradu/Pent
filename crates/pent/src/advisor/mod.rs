@@ -110,6 +110,9 @@ pub(crate) trait Advisor: Send + Sync {
     /// runs it outside the threads of the runtime.
     ///
     /// # Errors
-    /// Returns `AdvisorError::Infer` when the text is no annotation.
+    /// Returns `AdvisorError::Infer` when the text is no annotation. The
+    /// server also returns `Io` (no connection, or no reply in time),
+    /// `Owner` (another user owns the server), `Status` (an HTTP error),
+    /// `Http` and `Reply` (a reply that pent cannot read).
     fn annotate(&self, case: &advice::Case<'_>) -> Result<pent_profile::AgentReason, AdvisorError>;
 }

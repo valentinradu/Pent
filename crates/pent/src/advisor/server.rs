@@ -92,6 +92,17 @@ impl ApiKey {
     }
 }
 
+/// Whether a chat request sends the repeat penalty. pentd always sends it;
+/// only the diagnostic test of a model sends none.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Penalty {
+    /// The repeat penalty of pentd.
+    On,
+    /// No repeat penalty.
+    #[cfg(test)]
+    Off,
+}
+
 /// The advisor behind a llama.cpp server.
 #[derive(Debug, Clone)]
 pub(crate) struct ServerAdvisor {
@@ -151,20 +162,44 @@ impl ServerAdvisor {
         grammar: &str,
         max_tokens: u32,
     ) -> Result<String, AdvisorError> {
-        self.complete_with(system, user, Some(grammar), true, max_tokens)
+        self.send_chat(&self.chat_body(system, user, Some(grammar), Penalty::On, max_tokens))
     }
 
-    /// The text of one answer of the model: with `grammar` when it is set,
-    /// and with the repeat penalty when `penalty` is true. pentd always
-    /// sets both; a diagnostic test varies them.
+    /// The same request with no grammar or no repeat penalty, for the
+    /// diagnostic test of a model. pentd always sends both.
+    #[cfg(test)]
     pub(crate) fn complete_with(
         &self,
         system: &str,
         user: &str,
         grammar: Option<&str>,
-        penalty: bool,
+        penalty: Penalty,
         max_tokens: u32,
     ) -> Result<String, AdvisorError> {
+        self.send_chat(&self.chat_body(system, user, grammar, penalty, max_tokens))
+    }
+
+    /// One request of the diagnostic test: any method and path. pentd uses
+    /// only the paths of [`ServerAdvisor::models`] and of an annotation.
+    #[cfg(test)]
+    pub(crate) fn call_for_test(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<&str>,
+    ) -> Result<serde_json::Value, AdvisorError> {
+        self.call(method, path, body)
+    }
+
+    /// The body of a chat request.
+    fn chat_body(
+        &self,
+        system: &str,
+        user: &str,
+        grammar: Option<&str>,
+        penalty: Penalty,
+        max_tokens: u32,
+    ) -> serde_json::Value {
         let mut body = serde_json::json!({
             "messages": [
                 { "role": "system", "content": system },
@@ -183,7 +218,7 @@ impl ServerAdvisor {
             if let Some(grammar) = grammar {
                 object.insert("grammar".to_string(), grammar.into());
             }
-            if penalty {
+            if matches!(penalty, Penalty::On) {
                 object.insert("repeat_penalty".to_string(), REPEAT_PENALTY.into());
                 object.insert("repeat_last_n".to_string(), REPEAT_LAST.into());
             }
@@ -191,6 +226,11 @@ impl ServerAdvisor {
                 object.insert("model".to_string(), model.as_str().into());
             }
         }
+        body
+    }
+
+    /// Send the chat request `body`, and return the text of the answer.
+    fn send_chat(&self, body: &serde_json::Value) -> Result<String, AdvisorError> {
         let reply = self.call("POST", "/v1/chat/completions", Some(&body.to_string()))?;
         reply
             .get("choices")
@@ -203,7 +243,7 @@ impl ServerAdvisor {
     }
 
     /// One HTTP request to the server, and its reply as JSON.
-    pub(crate) fn call(
+    fn call(
         &self,
         method: &str,
         path: &str,
@@ -321,11 +361,12 @@ fn write_request(
     Ok(())
 }
 
-/// Read the reply until it is whole ([`super::http::is_complete`]) or the
+/// Read the reply until it is whole ([`super::http::ReplyEnd`]) or the
 /// stream ends, at most [`MAX_REPLY`] bytes, until `deadline`.
 fn read_reply(stream: &mut TcpStream, deadline: Instant) -> std::io::Result<Vec<u8>> {
     let mut raw = Vec::new();
     let mut chunk = [0_u8; 8192];
+    let mut end = super::http::ReplyEnd::default();
     loop {
         let left = deadline.saturating_duration_since(Instant::now());
         if left.is_zero() {
@@ -350,7 +391,7 @@ fn read_reply(stream: &mut TcpStream, deadline: Instant) -> std::io::Result<Vec<
         raw.extend_from_slice(chunk.get(..n).unwrap_or_default());
         // A server that keeps the connection open after a whole reply
         // does not hold the read until the deadline.
-        if super::http::is_complete(&raw) {
+        if end.is_complete(&raw) {
             return Ok(raw);
         }
     }

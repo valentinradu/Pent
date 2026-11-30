@@ -14,7 +14,7 @@ use libfuzzer_sys::fuzz_target;
 // The reader is private to the binary of pent; it needs only `thiserror`,
 // so the target includes its file as it is.
 #[path = "../../src/advisor/http.rs"]
-#[allow(dead_code)] // `is_complete` has its own unit test in pent
+#[allow(dead_code)] // `ReplyEnd` has its own unit tests in pent
 mod http;
 
 use http::{parse_reply, HttpReply};

@@ -310,7 +310,7 @@ api_key_file = "~/.config/llama-swap/api-key"   # when the server has a key
   `llama-server`, with its `grammar` field (GBNF), greedy sampling and a
   limit of tokens; `llama-swap` routes by the field `model`. pentd talks
   plain HTTP/1.1 with one connection for each request, and each reply has
-  a limit of 1 MiB and of 60 s. `pent check` asks `/v1/models` and says
+  a limit of 1 MiB and of 120 s. `pent check` asks `/v1/models` and says
   whether the server lists the model.
 - **The API key** comes from a file (`api_key_file`), as
   `llama-server --api-key-file` reads it, so that `pent.toml` holds no

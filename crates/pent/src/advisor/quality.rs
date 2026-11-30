@@ -601,8 +601,13 @@ mod tests {
             reason: None,
         });
         let grammar = crate::advisor::advice::grammar();
-        for (with_grammar, penalty) in [(true, true), (true, false), (false, true), (false, false)]
-        {
+        use crate::advisor::server::Penalty;
+        for (with_grammar, penalty) in [
+            (true, Penalty::On),
+            (true, Penalty::Off),
+            (false, Penalty::On),
+            (false, Penalty::Off),
+        ] {
             let started = Instant::now();
             let got = advisor.complete_with(
                 crate::advisor::advice::INSTRUCTIONS,
@@ -612,7 +617,7 @@ mod tests {
                 200,
             );
             eprintln!(
-                "DIAG grammar={with_grammar} penalty={penalty} {:.1} s: {:?}",
+                "DIAG grammar={with_grammar} penalty={penalty:?} {:.1} s: {:?}",
                 started.elapsed().as_secs_f64(),
                 got.map(|t| pent_profile::safe(&t).into_owned())
             );
@@ -620,7 +625,7 @@ mod tests {
         // The chat template of the model (llama-swap routes `/upstream/`),
         // only the lines that name a switch of the thinking.
         if let Ok(m) = std::env::var("PENT_TEST_ADVISOR_MODEL") {
-            let props = advisor.call("GET", &format!("/upstream/{m}/props"), None);
+            let props = advisor.call_for_test("GET", &format!("/upstream/{m}/props"), None);
             let template = props
                 .ok()
                 .and_then(|p| p["chat_template"].as_str().map(str::to_string))
@@ -649,7 +654,7 @@ mod tests {
         ) {
             object.insert("model".to_string(), m.into());
         }
-        let reply = advisor.call("POST", "/v1/chat/completions", Some(&body.to_string()));
+        let reply = advisor.call_for_test("POST", "/v1/chat/completions", Some(&body.to_string()));
         let message = reply.map(|r| r["choices"][0]["message"].to_string());
         eprintln!(
             "DIAG message: {:?}",
