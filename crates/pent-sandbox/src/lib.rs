@@ -267,7 +267,13 @@ pub fn spawn_sandboxed(
                 .get("HOME")
                 .map(std::path::PathBuf::from)
                 .or_else(dirs::home_dir);
-            for dir in binary_grant_dirs(&found, &canonical, home.as_deref()) {
+            let mut pent_dirs = vec![pent_settings::RuntimeDir::from_env().path().to_path_buf()];
+            if let Some(dirs) = pent_settings::PentDirs::from_env() {
+                pent_dirs.push(dirs.config);
+                pent_dirs.push(dirs.state);
+            }
+            let check = GrantCheck::new(home.as_deref(), &config.cwd, &pent_dirs);
+            for dir in binary_grant_dirs(&found, &canonical, &check) {
                 let s = dir.to_string_lossy().into_owned();
                 if !effective_config.paths.execute.contains(&s) {
                     effective_config.paths.execute.push(s);
@@ -328,28 +334,72 @@ fn find_in_path(cmd: &str, path_env: &str) -> Option<std::path::PathBuf> {
         .find(|p| p.is_file())
 }
 
-/// Return true if an automatic grant on `dir` is too broad.
-///
-/// A grant is too broad if `dir` is `/`, `$HOME`, an ancestor of `$HOME`, a
-/// direct child of `$HOME` (for example `~/.cargo` or `~/.bun`, which can
-/// hold credentials), or a directory that holds a location that the guard
-/// list guards against an exec (and so a read): a credential, a directory
-/// of pent. The grant is an exec grant, so a place that the guard keeps
-/// only from a write (`~/.local/bin`, a file that runs code later) can get
-/// it. The guard list is the one of the classes of pentd
-/// (`Classifier::subtree_holds_guard_for`), so the two cannot disagree.
-fn is_too_broad(dir: &std::path::Path, home: Option<&std::path::Path>) -> bool {
-    if dir.parent().is_none() {
-        return true;
+/// The check of an automatic grant: the home directory and the working
+/// directory of the run, and the classes of pentd with the real directories
+/// of pent. One check serves each candidate directory of one spawn.
+pub(crate) struct GrantCheck {
+    home: Option<std::path::PathBuf>,
+    cwd: std::path::PathBuf,
+    classes: Option<pent_profile::Classifier>,
+}
+
+impl GrantCheck {
+    /// A check for the home directory `home`, the working directory `cwd`
+    /// and the directories of pent `pent_dirs` (as `XDG_CONFIG_HOME`,
+    /// `XDG_STATE_HOME` and the runtime directory place them). The home
+    /// directory is resolved, as each candidate directory is.
+    pub(crate) fn new(
+        home: Option<&std::path::Path>,
+        cwd: &std::path::Path,
+        pent_dirs: &[std::path::PathBuf],
+    ) -> Self {
+        let cwd = cwd.to_path_buf();
+        let home = home.map(|h| resolve_dir(&cwd, h));
+        let dirs: Vec<std::path::PathBuf> =
+            pent_dirs.iter().map(|d| resolve_dir(&cwd, d)).collect();
+        let classes = home
+            .as_deref()
+            .map(|h| pent_profile::Classifier::new(h, &dirs));
+        Self { home, cwd, classes }
     }
-    let Some(home) = home else {
-        return false;
-    };
-    home.starts_with(dir) || dir.parent() == Some(home) || {
-        let classes = pent_profile::Classifier::new(home, &[]);
-        classes.subtree_holds_guard_for(dir, pent_profile::FileKind::Exec)
+
+    /// Return true if an automatic grant on `dir` (resolved) is too broad.
+    ///
+    /// A grant is too broad if `dir` is `/`, `$HOME`, an ancestor of
+    /// `$HOME`, a direct child of `$HOME` (for example `~/.cargo` or
+    /// `~/.bun`, which can hold credentials), or a directory that holds a
+    /// location that the guard list keeps from an exec (and so from a
+    /// read): a credential, a directory of pent. The grant is an exec
+    /// grant, so a place that the guard keeps only from a write
+    /// (`~/.local/bin`, a file that runs code later) can get it. The guard
+    /// list is the one of the classes of pentd
+    /// (`Classifier::subtree_holds_guard_for`), with the same directories
+    /// of pent, so the two cannot disagree.
+    fn is_too_broad(&self, dir: &std::path::Path) -> bool {
+        if dir.parent().is_none() {
+            return true;
+        }
+        let (Some(home), Some(classes)) = (&self.home, &self.classes) else {
+            return false;
+        };
+        home.starts_with(dir)
+            || dir.parent() == Some(home.as_path())
+            || classes.subtree_holds_guard_for(dir, pent_profile::FileKind::Exec)
             || classes.holds_pent_dir(dir)
     }
+}
+
+/// `dir` as an absolute path (against `cwd`) with its links resolved, or
+/// only absolute when it does not exist. A relative directory (`.` for
+/// `pent run ./script`) or a link (`tools` to `~/.ssh`) is checked and
+/// granted as the place that it names.
+fn resolve_dir(cwd: &std::path::Path, dir: &std::path::Path) -> std::path::PathBuf {
+    let absolute = if dir.is_absolute() {
+        dir.to_path_buf()
+    } else {
+        cwd.join(dir)
+    };
+    std::fs::canonicalize(&absolute).unwrap_or(absolute)
 }
 
 /// Return the nearest Node.js package directory that contains `file`.
@@ -381,19 +431,20 @@ fn node_package_dir(file: &std::path::Path) -> Option<std::path::PathBuf> {
 /// 4. Otherwise, if the directory of `canonical` is a `bin/` directory, its
 ///    parent (the package root, for example `/opt/tool/bin` → `/opt/tool`).
 ///
-/// A directory that [`is_too_broad`] rejects (`/`, `$HOME`, `~/.local`, a
+/// A directory that [`GrantCheck::is_too_broad`] rejects (`/`, `$HOME`, `~/.local`, a
 /// direct child of `$HOME`, an ancestor of `~/.ssh`, ...) never receives a
 /// grant.
 #[must_use]
 pub(crate) fn binary_grant_dirs(
     found: &std::path::Path,
     canonical: &std::path::Path,
-    home: Option<&std::path::Path>,
+    check: &GrantCheck,
 ) -> Vec<std::path::PathBuf> {
     let mut dirs: Vec<std::path::PathBuf> = Vec::new();
     let mut push = |d: &std::path::Path| {
-        if !is_too_broad(d, home) && !dirs.iter().any(|x| x == d) {
-            dirs.push(d.to_path_buf());
+        let d = resolve_dir(&check.cwd, d);
+        if !check.is_too_broad(&d) && !dirs.contains(&d) {
+            dirs.push(d);
         }
     };
     if let Some(p) = found.parent() {
@@ -782,11 +833,18 @@ mod tests {
         Ok(())
     }
 
+    /// A check for the home `/home/u`, run from `/home/u/proj`, with the
+    /// directories of pent at their default places.
+    fn check_of(home: &std::path::Path) -> GrantCheck {
+        GrantCheck::new(Some(home), &home.join("proj"), &[])
+    }
+
     /// A directory that holds a location of the guard list gets no grant:
     /// the list is the one of the classes of pentd, not a shorter copy.
     #[test]
     fn a_grant_never_covers_a_location_of_the_guard_list() {
         let home = std::path::Path::new("/home/u");
+        let check = check_of(home);
         for dir in [
             ".config/gh",
             ".aws",
@@ -795,14 +853,44 @@ mod tests {
             ".gnupg",
             ".kube",
         ] {
-            assert!(is_too_broad(&home.join(dir), Some(home)), "{dir}");
+            assert!(check.is_too_broad(&home.join(dir)), "{dir}");
         }
         // `~/.pgpass` and `~/.vault-token` are files of the guard list: the
         // home directory holds them, and it is too broad anyway.
-        assert!(is_too_broad(home, Some(home)));
+        assert!(check.is_too_broad(home));
         for dir in [".cargo/bin", ".local/share/fnm/bin", "proj/bin"] {
-            assert!(!is_too_broad(&home.join(dir), Some(home)), "{dir}");
+            assert!(!check.is_too_broad(&home.join(dir)), "{dir}");
         }
+    }
+
+    /// The check resolves a directory before the test: a relative one (the
+    /// `.` of `pent run ./script.sh` in the home) and a link into `~/.ssh`
+    /// get no grant, and a directory of pent under a moved
+    /// `XDG_CONFIG_HOME` is a directory of pent.
+    #[test]
+    fn a_grant_resolves_a_relative_or_linked_directory() -> TestResult {
+        let temp = tempfile::tempdir()?;
+        let home = std::fs::canonicalize(temp.path())?;
+        std::fs::create_dir_all(home.join(".ssh"))?;
+        std::fs::create_dir_all(home.join("proj"))?;
+        std::os::unix::fs::symlink(home.join(".ssh"), home.join("proj/tools"))?;
+        let check = GrantCheck::new(Some(&home), &home, &[]);
+        let script = std::path::Path::new("./script.sh");
+        assert!(binary_grant_dirs(script, script, &check).is_empty());
+        let linked = std::path::Path::new("proj/tools/missing");
+        let in_proj = GrantCheck::new(Some(&home), &home, &[]);
+        assert!(binary_grant_dirs(linked, linked, &in_proj).is_empty());
+        let pent = home.join("dot/config/pent");
+        std::fs::create_dir_all(&pent)?;
+        std::fs::create_dir_all(home.join("dot/config/bin"))?;
+        let moved = GrantCheck::new(Some(&home), &home, std::slice::from_ref(&pent));
+        let tool = home.join("dot/config/bin/tool");
+        let dirs = binary_grant_dirs(&tool, &tool, &moved);
+        assert!(
+            !dirs.iter().any(|d| pent.starts_with(d)),
+            "a grant covers the directory of pent: {dirs:?}"
+        );
+        Ok(())
     }
 
     #[test]
@@ -810,10 +898,11 @@ mod tests {
         use std::path::Path;
         let home = Path::new("/home/u");
         // ~/.local/bin/tool -> ~/.local/share/tool/bin/tool
+        let check = check_of(home);
         let dirs = binary_grant_dirs(
             Path::new("/home/u/.local/bin/tool"),
             Path::new("/home/u/.local/share/tool/bin/tool"),
-            Some(home),
+            &check,
         );
         for d in &dirs {
             assert_ne!(d, Path::new("/home/u"));
@@ -828,7 +917,7 @@ mod tests {
         let dirs = binary_grant_dirs(
             Path::new("/home/u/bin/x"),
             Path::new("/home/u/bin/x"),
-            Some(home),
+            &check,
         );
         assert!(!dirs.iter().any(|d| d == Path::new("/home/u")));
 
@@ -836,12 +925,13 @@ mod tests {
         let dirs = binary_grant_dirs(
             Path::new("/home/u/.cargo/bin/x"),
             Path::new("/home/u/.cargo/bin/x"),
-            Some(home),
+            &check,
         );
         assert!(!dirs.iter().any(|d| d == Path::new("/home/u/.cargo")));
 
         // /bin/true: `/` is never granted.
-        let dirs = binary_grant_dirs(Path::new("/bin/true"), Path::new("/bin/true"), None);
+        let none = GrantCheck::new(None, Path::new("/"), &[]);
+        let dirs = binary_grant_dirs(Path::new("/bin/true"), Path::new("/bin/true"), &none);
         assert!(!dirs.iter().any(|d| d == Path::new("/")));
     }
 
@@ -854,7 +944,8 @@ mod tests {
         std::fs::write(pkg.join("package.json"), "{}")?;
         std::fs::write(pkg.join("dist/cli.js"), "")?;
         let bin = home.join(".npm-global/bin");
-        let dirs = binary_grant_dirs(&bin.join("tool"), &pkg.join("dist/cli.js"), Some(&home));
+        let check = GrantCheck::new(Some(&home), &home, &[]);
+        let dirs = binary_grant_dirs(&bin.join("tool"), &pkg.join("dist/cli.js"), &check);
         assert!(dirs.contains(&pkg), "package dir must be granted: {dirs:?}");
         assert!(dirs.contains(&bin));
         assert!(!dirs.contains(&home.join(".npm-global")));

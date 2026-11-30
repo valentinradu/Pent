@@ -379,10 +379,12 @@ models that we tested and the size that fits an advisor
   - `pent run` starts pentd when no pentd runs;
   - `pent daemon` runs it by hand, in the foreground;
   - a systemd user unit, with socket activation (`LISTEN_FDS`).
-- **A hold is a live connection.** Each `pent run`, each `pent daemon` and
-  the systemd unit hold pentd. pentd stops a few seconds after the last hold
-  ends, and the unit never ends its hold. A crash closes the connection, so
-  a crash cannot leave a count behind.
+- **A hold is a live connection.** Each live connection holds pentd: each
+  `pent run`, and each client such as `pent monitor`. `pent daemon` in the
+  foreground and the systemd unit keep pentd alive themselves, with no
+  connection. A spawned pentd stops a few seconds after the last connection
+  ends. A crash closes the connection, so a crash cannot leave a count
+  behind.
 - **`pentd.sock`** is in `$XDG_RUNTIME_DIR/pent/`, with the mode `0600`, and
   pentd checks the user ID with `SO_PEERCRED`. The protocol is JSON lines.
   The sandbox hides `/run`, so the program cannot reach this socket.

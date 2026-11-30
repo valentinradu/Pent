@@ -525,10 +525,13 @@ impl From<AdvisorServer> for String {
     }
 }
 
-/// The name of the advisor model is empty, too long, or has a character
-/// that is not printable.
+/// The name of the advisor model is empty, too long, or has a control or a
+/// format character.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
-#[error("the advisor model must be a name of 1 to 256 printable characters")]
+#[error(
+    "the advisor model must be a name of 1 to 256 characters with no control or format \
+     character (a bidi mark or a zero-width space shows a name that is not the name)"
+)]
 pub struct BadAdvisorModel;
 
 /// The name of a model on the server of the advisor: 1 to 256 bytes with no
@@ -877,7 +880,11 @@ mod tests {
         }
         assert!(AdvisorModel::try_from("a\nb".to_string()).is_err());
         // A bidi or zero-width mark would show a name that is not the name.
-        assert!(AdvisorModel::try_from("qw\u{200b}en".to_string()).is_err());
+        let bidi = AdvisorModel::try_from("qw\u{200b}en".to_string());
+        assert!(
+            matches!(&bidi, Err(e) if e.to_string().contains("no control or format character")),
+            "{bidi:?}"
+        );
         assert!(AdvisorModel::try_from("a\u{202e}b".to_string()).is_err());
         assert!(AdvisorModel::try_from("m".repeat(257)).is_err());
     }

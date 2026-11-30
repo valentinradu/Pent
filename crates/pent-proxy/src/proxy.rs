@@ -249,11 +249,22 @@ impl<'a> ConnectRecord<'a> {
     /// The best name that the proxy knows for the destination: the requested
     /// domain, else the SNI or `Host` name, else the cached domain, else the
     /// IP address as text.
+    ///
+    /// A name below `localhost` that the client did not request (an SNI, a
+    /// `Host` header, a cached name) never names a destination that is not
+    /// a loopback address: the event then names the address. Else a
+    /// connection to a public address with the SNI `x.localhost` would read
+    /// as the request of a port on localhost, and an answer to it would
+    /// open the loopback of the host.
     fn host(&self) -> String {
-        self.requested
+        if let Some(requested) = &self.requested {
+            return requested.clone();
+        }
+        let remote = self.ip.filter(|ip| !pent_profile::is_loopback(*ip));
+        self.peeked
             .as_ref()
-            .or(self.peeked.as_ref())
             .or(self.cached.as_ref())
+            .filter(|name| !(remote.is_some() && pent_profile::is_localhost_name(name)))
             .cloned()
             .or_else(|| self.ip.map(|ip| ip.to_string()))
             .unwrap_or_default()
@@ -4389,6 +4400,28 @@ mod tests {
             )
         );
         handle.abort();
+    }
+
+    /// A name below `localhost` from the SNI or the `Host` header of a
+    /// connection to a public address does not name the event: the address
+    /// does. A loopback address may keep the name.
+    #[test]
+    fn a_peeked_localhost_name_never_names_a_public_address() {
+        let (state, _rx) = watched_state(&["allowed.com"], ProxyPolicy::Observe);
+        let public = Target::Ip("203.0.113.5:443".parse().unwrap());
+        let mut record = ConnectRecord::new(&state, Protocol::Socks5, &public);
+        record.peeked = Some("x.localhost".to_string());
+        assert_eq!(record.host(), "203.0.113.5");
+        record.peeked = Some("localhost".to_string());
+        assert_eq!(record.host(), "203.0.113.5");
+        record.peeked = Some("api.example".to_string());
+        assert_eq!(record.host(), "api.example");
+        record.discard();
+        let local = Target::Ip("127.0.0.1:5432".parse().unwrap());
+        let mut record = ConnectRecord::new(&state, Protocol::Socks5, &local);
+        record.peeked = Some("db.localhost".to_string());
+        assert_eq!(record.host(), "db.localhost");
+        record.discard();
     }
 
     #[tokio::test]
