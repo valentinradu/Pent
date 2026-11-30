@@ -4,7 +4,8 @@
 //! Matches domains against a configured allowlist. Supports:
 //! - Exact matches: `api.anthropic.com`
 //! - Wildcard subdomains: `*.github.com` (matches `api.github.com`, `raw.github.com`)
-//! - Multiple wildcards: `*.*.example.com` (matches `a.b.example.com`)
+//! - Any depth: `**.example.com` (matches `a.b.example.com`). A pattern with
+//!   two wildcards (`*.*.example.com`) is refused (FUZZ-3).
 //!
 //! # Matching Rules
 //!

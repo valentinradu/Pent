@@ -2,7 +2,7 @@
 //! sandbox and `pent run` (`docs/design/pent.md`, section 9).
 //!
 //! Each line is one frame, `{"v":1,"msg":{...}}`, and ends with `\n`, as on
-//! `pentd.sock`. A line has at most [`MAX_LINE_LEN`] bytes. The agent sends
+//! `pentd.sock`. A line has at most [`MAX_LINE_LEN`](crate::MAX_LINE_LEN) bytes. The agent sends
 //! an [`AgentRequest`], and `pent run` answers with [`AgentReply`] lines.
 //!
 //! The agent can only read the refusals of its run, deny a question of its
@@ -14,7 +14,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::protocol::{
-    DecidedBy, ProtocolError, QuestionId, RejectReason, Request, Skip, Timestamp, MAX_LINE_LEN,
+    DecidedBy, ProtocolError, QuestionId, RejectReason, Request, Skip, Timestamp,
 };
 
 /// The version of the protocol of `agent.sock`.
@@ -91,55 +91,14 @@ pub enum AgentReply {
     Failed(AgentFailure),
 }
 
-/// The frame of one line, for the encoder.
-#[derive(Serialize)]
-struct FrameOut<'a, T> {
-    v: u32,
-    msg: &'a T,
-}
-
-/// Only the version of a frame.
-#[derive(Deserialize)]
-struct VersionOnly {
-    v: u64,
-}
-
-/// The frame of one line of this version, for the decoder.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct FrameIn<T> {
-    #[serde(rename = "v")]
-    _version: u64,
-    msg: T,
-}
-
+/// The codec of the lines: the one of `pentd.sock`, with the version of
+/// `agent.sock`.
 fn encode<T: Serialize>(msg: &T) -> Result<String, ProtocolError> {
-    let mut line = serde_json::to_string(&FrameOut {
-        v: AGENT_PROTOCOL_VERSION,
-        msg,
-    })?;
-    if line.len() > MAX_LINE_LEN {
-        return Err(ProtocolError::TooLong(line.len()));
-    }
-    line.push('\n');
-    Ok(line)
+    crate::protocol::encode_frame(AGENT_PROTOCOL_VERSION, msg)
 }
 
 fn decode<T: DeserializeOwned>(line: &str) -> Result<T, ProtocolError> {
-    let line = line.strip_suffix('\n').unwrap_or(line);
-    let line = line.strip_suffix('\r').unwrap_or(line);
-    if line.len() > MAX_LINE_LEN {
-        return Err(ProtocolError::TooLong(line.len()));
-    }
-    if line.contains('\n') {
-        return Err(ProtocolError::EmbeddedNewline);
-    }
-    let VersionOnly { v } = serde_json::from_str(line)?;
-    if v != u64::from(AGENT_PROTOCOL_VERSION) {
-        return Err(ProtocolError::Version(v));
-    }
-    let frame: FrameIn<T> = serde_json::from_str(line)?;
-    Ok(frame.msg)
+    crate::protocol::decode_frame(AGENT_PROTOCOL_VERSION, line)
 }
 
 impl AgentRequest {
@@ -147,7 +106,7 @@ impl AgentRequest {
     ///
     /// # Errors
     /// Returns `ProtocolError::TooLong` when the line is longer than
-    /// [`MAX_LINE_LEN`].
+    /// [`MAX_LINE_LEN`](crate::MAX_LINE_LEN).
     pub fn encode_line(&self) -> Result<String, ProtocolError> {
         encode(self)
     }
@@ -168,7 +127,7 @@ impl AgentReply {
     /// # Errors
     /// Returns `ProtocolError::Json` for a value that cannot be JSON, and
     /// `ProtocolError::TooLong` when the line is longer than
-    /// [`MAX_LINE_LEN`].
+    /// [`MAX_LINE_LEN`](crate::MAX_LINE_LEN).
     pub fn encode_line(&self) -> Result<String, ProtocolError> {
         encode(self)
     }

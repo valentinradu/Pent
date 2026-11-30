@@ -118,9 +118,10 @@ overlay, the recorder now also traps the calls that test a path
 only for a path that the overlay hides and that the host has: Landlock
 does not control such a test, so no other path gives the program a wrong
 answer. A normal `pent run` and watch mode do not trap these calls. The
-test `diff_1_a_test_of_a_hidden_path_is_a_recorded_denial` uses the test
-of the shell (`[ -e ]`), so it does not depend on the `cat` of the
-machine.
+test `diff_1_a_test_of_a_hidden_path_is_a_recorded_denial` used the test
+of the shell (`[ -e ]`), so it did not depend on the `cat` of the
+machine. Its place went to `diff_1_a_test_of_a_path_gives_the_truth_and_no_denial`
+and `diff_1_a_hidden_path_is_not_a_recorded_denial`.
 
 **Since step 5.3** (2026-11-25). FUSE covers the home directory, and a run
 with FUSE areas has no overlay. A test of a path gives the truth ("see" is

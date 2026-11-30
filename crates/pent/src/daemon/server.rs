@@ -461,24 +461,12 @@ async fn sleep_until(at: Option<tokio::time::Instant>) {
     }
 }
 
-/// Return true if a peer with the user ID `peer` may talk to pentd.
-const fn peer_allowed(peer: u32, own: u32) -> bool {
-    peer == own
-}
-
 /// Serve one connection: a reader, and a writer task for the messages of
 /// pentd.
 async fn connection(stream: UnixStream, hub: Arc<Hub>, own_uid: u32, live: ConnectionGuard) {
-    match stream.peer_cred() {
-        Ok(cred) if peer_allowed(cred.uid(), own_uid) => {}
-        Ok(cred) => {
-            tracing::warn!("pentd refuses a peer with the user ID {}", cred.uid());
-            return;
-        }
-        Err(e) => {
-            tracing::warn!("pentd cannot read the credentials of a peer: {e}");
-            return;
-        }
+    if !super::is_same_user(&stream, own_uid) {
+        tracing::warn!("pentd refuses a peer of another user, or one with no credentials");
+        return;
     }
     let fd = stream.as_raw_fd();
     let (read, mut write) = stream.into_split();
@@ -560,11 +548,15 @@ mod tests {
         assert_eq!(next_idle(Some(t0), idle, &mut last, true, later), None);
     }
 
-    #[test]
-    fn only_the_same_user_may_talk_to_pentd() {
-        assert!(peer_allowed(1000, 1000));
-        assert!(!peer_allowed(0, 1000));
-        assert!(!peer_allowed(1001, 1000));
+    /// The check of `pentd.sock` and `agent.sock`: a peer of the same user
+    /// passes, and the same peer fails for another user.
+    #[tokio::test]
+    async fn only_the_same_user_may_talk_to_pentd() -> std::io::Result<()> {
+        let (ours, _theirs) = tokio::net::UnixStream::pair()?;
+        let own = pent_settings::current_uid();
+        assert!(super::super::is_same_user(&ours, own));
+        assert!(!super::super::is_same_user(&ours, own.wrapping_add(1)));
+        Ok(())
     }
 
     #[test]

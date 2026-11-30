@@ -110,7 +110,7 @@ commit.
 | 1.2 | `pent-profile` | `rule_file` | The text of a rule file. A file that `RuleSet::from_toml` accepts must give the same rules after `to_toml` and after `update_toml` with no change. With the first rule removed or with a rule added, the file must hold the same rules with the same count of each rule, in any order. | 2,014,385 |
 | 1.4, 2.2, 2.4, 2.5 | `pent-profile` | `protocol_line` | One line of the protocol of `pentd.sock`, with the messages, the reasons and the codes of step 2.5. A line that `Message::decode_line` accepts must encode to one line that decodes to the same message. | 10,132,170 |
 | 7.1b | `pent` | `advisor_reply` | The reply of the server of the advisor (`crates/pent/fuzz`; the target includes `advisor/http.rs` as it is, because the reader is private to the binary). `parse_reply` must not panic, and its body is never longer than the reply. A reply that the target builds, with `Content-Length` or with chunks of any size and bytes after the body, must read back to its status and its body. | 1,413,932 |
-| 7.3, 7.1b | `pent-profile` | `target_text` | The text of a target, as the advisor writes it before a run. A text that `Target::from_str` accepts must write back to a text that reads to the same target. | 6,108,438 |
+| 7.3, 7.1b | `pent-profile` | `target_text` | Removed in step 7.9 with `Target::from_str` (no reader since step 7.5). It read the text of a target, as the judge wrote it before a run. | 6,108,438 |
 
 Each run took 151 seconds (`protocol_line` on 2026-11-23, the others on 2026-11-22) on a NixOS machine with Linux
 7.3.3, with no finding. An earlier run of `rule_file` found that an update
@@ -140,8 +140,8 @@ model.
 
 Step 7.5 removes the messages of the grants before the start (`Predict`,
 `Proposal`, `Accept`, `Granted`, `Used`, `ProposalDone`) and the cause
-`predicted`. `Target::from_str` has no reader in the code now, only the
-tests and `target_text`; step 7.9 decides if it stays.
+`predicted`. `Target::from_str` had no reader in the code after that, only
+its test and `target_text`; step 7.9 removed the three.
 
 Step 7.7 changes the fields of `Advice` (one `note`, no choice and no
 width) and removes `Choice`; `protocol_line` did not run with it.
@@ -190,8 +190,8 @@ the fix of each one.
 
 | ID | Severity | One line | State |
 |----|----------|----------|-------|
-| FUZZ-2 | Low | The DNS server clears the truncation bit of an upstream answer. | Open |
-| FUZZ-3 | Informational | The documentation of the domain filter names a pattern form that the code rejects. | Open |
+| FUZZ-2 | Low | The DNS server cleared the truncation bit of an upstream answer. | Fixed (`918b6db`); the EDNS part is open |
+| FUZZ-3 | Informational | The documentation of the domain filter named a pattern form that the code rejects. | Fixed (step 7.9) |
 
 **No input made any parser panic.** No input made a parser read outside a
 buffer, loop forever, or overflow an integer. The parsers of `pent-proxy`
@@ -333,8 +333,8 @@ seeded generator `Rng` and the function `rounds`.
 
 ### The tests of the findings
 
-- `dns.rs`: `the_server_keeps_the_truncation_bit` (`#[ignore]`, FUZZ-2) and
-  `the_server_clears_the_truncation_bit_today`.
+- `dns.rs`: `the_server_keeps_the_truncation_bit` (FUZZ-2; a plain test
+  since the fix, which removed the test of the old behaviour).
 - `filter.rs`: `a_pattern_with_two_wildcards_is_rejected` (FUZZ-3) and
   `the_catch_all_patterns_allow_everything_below_them`.
 

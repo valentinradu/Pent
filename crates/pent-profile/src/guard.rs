@@ -369,7 +369,9 @@ pub fn guard_rules_with(home: &Path, pent_dirs: &[PathBuf]) -> Vec<GuardRule> {
     }
 
     // ── Pent's own files ─────────────────────────────────────────────────────
-    for subtree in [".config/pent", ".local/state/pent"] {
+    // The same list as the pent class (`class::PENT_HOME_DIRS`), so a menu
+    // never offers a subtree that holds one of them.
+    for subtree in crate::class::PENT_HOME_DIRS {
         add(PentFiles, Write, GuardTarget::Subtree(h(subtree)));
     }
     for dir in pent_dirs {

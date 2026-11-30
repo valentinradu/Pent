@@ -813,13 +813,20 @@ enum TraceLine {
     },
 }
 
-/// Format a trace line as the text for the log file.
+/// Format a trace line as the text for the log file. Each text goes
+/// through [`pent_profile::safe`]: a program name, a path or a domain comes
+/// from the program, and a user reads the log on a terminal.
 fn format_trace_line(line: &TraceLine) -> String {
+    use pent_profile::safe;
     match line {
-        TraceLine::Allowed(msg) => format!("pent: [allowed] {msg}\n\n"),
+        TraceLine::Allowed(msg) => format!("pent: [allowed] {}\n\n", safe(msg)),
         TraceLine::Denied { message, fix } => match fix {
-            Some(fix) => format!("pent: [denied] {message}\npent: fix: {fix}\n\n"),
-            None => format!("pent: [denied] {message}\n\n"),
+            Some(fix) => format!(
+                "pent: [denied] {}\npent: fix: {}\n\n",
+                safe(message),
+                safe(fix)
+            ),
+            None => format!("pent: [denied] {}\n\n", safe(message)),
         },
     }
 }
@@ -1196,6 +1203,24 @@ mod tests {
             )
         );
         assert_eq!(access_trace_line(&event(Outcome::Allowed)), None);
+    }
+
+    /// A program name or a path with a control character cannot change
+    /// the terminal of a user who reads the trace log.
+    #[test]
+    fn a_trace_line_escapes_the_text_of_the_program() {
+        let line = TraceLine::Denied {
+            message: "filesystem: \"evil\u{1b}[2J\" was denied read on \"/a\u{7}\"".to_string(),
+            fix: Some("allow it with --read \"/a\u{7}\"".to_string()),
+        };
+        let text = format_trace_line(&line);
+        assert!(
+            !text.contains('\u{1b}') && !text.contains('\u{7}'),
+            "{text:?}"
+        );
+        assert!(text.contains("\\u{1b}"), "{text:?}");
+        let allowed = format_trace_line(&TraceLine::Allowed("ok \u{9b}".to_string()));
+        assert!(!allowed.contains('\u{9b}'), "{allowed:?}");
     }
 
     #[test]

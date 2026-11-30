@@ -57,9 +57,6 @@ pub enum RuleError {
     /// A wildcard would cover a public suffix or a shared hosting domain.
     #[error("the wildcard {0:?} is too wide: it covers a public suffix")]
     WildcardTooWide(String),
-    /// The text of a target has no known kind or no value.
-    #[error("the target {0:?} is not `KIND VALUE` with a known kind")]
-    InvalidTarget(String),
 }
 
 // ── The key ─────────────────────────────────────────────────────────────────
@@ -245,7 +242,10 @@ impl FromStr for DomainName {
                 && l.len() <= 63
                 && !l.starts_with('-')
                 && !l.ends_with('-')
-                && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+                // DNS allows `_` (`_dmarc`, the labels of a service), and the
+                // proxy takes it: a name with it must get a question, not a
+                // silent refusal.
+                && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
         };
         if name.is_empty() || name.len() > MAX_DOMAIN_LEN || !name.split('.').all(label_ok) {
             return Err(RuleError::InvalidDomain(s.to_string()));
@@ -275,6 +275,19 @@ pub enum FileKind {
     Write,
     /// Run a program.
     Exec,
+}
+
+/// The kind of a rule that an operation of the sandbox needs: a create and
+/// a delete are writes.
+impl From<crate::FsOp> for FileKind {
+    fn from(op: crate::FsOp) -> Self {
+        match op {
+            crate::FsOp::List => Self::List,
+            crate::FsOp::Read => Self::Read,
+            crate::FsOp::Write | crate::FsOp::Create | crate::FsOp::Delete => Self::Write,
+            crate::FsOp::Exec => Self::Exec,
+        }
+    }
 }
 
 impl FileKind {
@@ -451,50 +464,6 @@ impl fmt::Display for Target {
             Self::Domain(width) => write!(f, "domain {width}"),
             Self::UnixSocket(p) => write!(f, "unix-socket {}", p.as_path().display()),
             Self::Localhost(port) => write!(f, "localhost {port}"),
-        }
-    }
-}
-
-impl FromStr for Target {
-    type Err = RuleError;
-
-    /// Parse the form of [`fmt::Display`]: `read /a/b`, `read /a/**`,
-    /// `domain *.example.com`, `unix-socket /run/x.sock`,
-    /// `localhost 5432`. The checks are those of a rule file: an absolute
-    /// normal path, a valid domain, no wildcard over a public suffix.
-    ///
-    /// The value is not trimmed: a name in a path can start or end with a
-    /// space. An exact path whose last name is `**` (from `/a/**/`) is
-    /// refused, because its text reads back as a subtree.
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        let invalid = || RuleError::InvalidTarget(s.to_string());
-        let (kind, value) = s.split_once(' ').ok_or_else(invalid)?;
-        let file = |kind: FileKind| -> Result<Self, RuleError> {
-            let width = match value.strip_suffix("/**") {
-                Some("") => PathWidth::Subtree(RulePath::new("/")?),
-                Some(base) => PathWidth::Subtree(RulePath::new(base)?),
-                None => {
-                    let path = RulePath::new(value)?;
-                    if path.as_path().file_name() == Some(std::ffi::OsStr::new("**")) {
-                        return Err(invalid());
-                    }
-                    PathWidth::Exact(path)
-                }
-            };
-            Ok(Self::File { kind, width })
-        };
-        match kind {
-            "list" => file(FileKind::List),
-            "read" => file(FileKind::Read),
-            "write" => file(FileKind::Write),
-            "exec" => file(FileKind::Exec),
-            "domain" => value.parse().map(Self::Domain),
-            "unix-socket" => RulePath::new(value).map(Self::UnixSocket),
-            "localhost" => value
-                .parse::<NonZeroU16>()
-                .map(Self::Localhost)
-                .map_err(|_| invalid()),
-            _ => Err(invalid()),
         }
     }
 }
@@ -681,22 +650,11 @@ impl RuleSet {
             .map(|(_, decision)| decision)
     }
 
-    /// Return the allow rules that hold on their whole width: no deny rule
-    /// of the set refuses an access inside the width.
-    ///
-    /// A static layer (Landlock, the list of the proxy) cannot make a hole
-    /// in a grant. Thus a caller that gives the rules to such a layer gives
-    /// only these rules, and the other allow rules wait for a question.
-    #[must_use]
-    pub fn whole_allows(&self) -> Vec<&Rule> {
-        self.rules
-            .iter()
-            .filter(|rule| self.is_whole(rule))
-            .collect()
-    }
-
     /// Return true if `rule` is an allow rule that holds on its whole width
-    /// against the deny rules of the set. `rule` need not be in the set: a
+    /// against the deny rules of the set. A static layer (Landlock, the
+    /// list of the proxy) cannot make a hole in a grant, so a caller that
+    /// gives the rules to such a layer gives only the whole rules, and the
+    /// other allow rules wait for a question. `rule` need not be in the set: a
     /// caller can ask this of a rule of another kind on the same width.
     #[must_use]
     pub fn is_whole(&self, rule: &Rule) -> bool {
@@ -772,39 +730,6 @@ fn domain_points(width: &DomainWidth) -> Vec<DomainName> {
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn a_target_reads_back_from_its_text() {
-        for text in [
-            "read /home/u/a.txt",
-            "write /home/u/proj/**",
-            "list /**",
-            "exec /usr/local/bin/tool",
-            "domain crates.io",
-            "domain *.crates.io",
-            "unix-socket /run/user/1000/bus",
-            "localhost 5432",
-            "write / / ",
-            "read /a/ b",
-        ] {
-            let target = text.parse::<Target>().map(|t| t.to_string());
-            assert_eq!(target.as_deref(), Ok(text), "{text}");
-        }
-        for bad in [
-            "read",
-            "read relative/path",
-            "read /home/u/../x",
-            "domain *.com",
-            "domain not a domain",
-            "localhost 0",
-            "localhost x",
-            "delete /home/u",
-            "read /a/**/",
-            "",
-        ] {
-            assert!(bad.parse::<Target>().is_err(), "{bad}");
-        }
-    }
-
     use super::*;
 
     type TestResult = Result<(), RuleError>;
@@ -931,11 +856,16 @@ mod tests {
             "API.Example.COM.".parse::<DomainName>()?.as_str(),
             "api.example.com"
         );
-        for bad in ["", "a..b", "-a.com", "a-.com", "a_b.com", "a b.com"] {
+        for bad in ["", "a..b", "-a.com", "a-.com", "a b.com", "a!b.com"] {
             assert!(
                 bad.parse::<DomainName>().is_err(),
                 "{bad:?} must be refused"
             );
+        }
+        // DNS allows `_`, and the proxy takes it: a question, not a silent
+        // refusal.
+        for good in ["a_b.com", "_dmarc.example.com"] {
+            assert_eq!(good.parse::<DomainName>()?.as_str(), good);
         }
         Ok(())
     }
@@ -1190,6 +1120,11 @@ mod tests {
         Ok(())
     }
 
+    /// The allow rules of `set` that hold on their whole width.
+    fn whole_allows(set: &RuleSet) -> Vec<&Rule> {
+        set.rules.iter().filter(|rule| set.is_whole(rule)).collect()
+    }
+
     #[test]
     fn a_deny_inside_an_allow_takes_the_allow_out_of_the_whole_allows() -> TestResult {
         let home = path("/home/u")?;
@@ -1213,7 +1148,7 @@ mod tests {
             Decision::Allow,
         );
         let rules = set(vec![wide.clone(), hole, top.clone()])?;
-        assert_eq!(rules.whole_allows(), vec![&top]);
+        assert_eq!(whole_allows(&rules), vec![&top]);
         assert_eq!(rules.decide(&read(&key)), Some(Decision::Deny));
 
         // A deny of a write leaves a read grant whole, and a deny of a read
@@ -1224,12 +1159,12 @@ mod tests {
             Decision::Deny,
         );
         assert_eq!(
-            set(vec![wide.clone(), no_write])?.whole_allows(),
+            whole_allows(&set(vec![wide.clone(), no_write])?),
             vec![&wide]
         );
         let write = file(FileKind::Write, PathWidth::Subtree(home), Decision::Allow);
         let no_read = file(FileKind::Read, PathWidth::Exact(key), Decision::Deny);
-        assert!(set(vec![write, no_read])?.whole_allows().is_empty());
+        assert!(whole_allows(&set(vec![write, no_read])?).is_empty());
 
         // A wider deny loses to a deeper allow, so the allow stays whole.
         let deep = file(FileKind::Read, PathWidth::Subtree(ssh), Decision::Allow);
@@ -1239,7 +1174,7 @@ mod tests {
             Decision::Deny,
         );
         assert_eq!(
-            set(vec![deep.clone(), wide_deny])?.whole_allows(),
+            whole_allows(&set(vec![deep.clone(), wide_deny])?),
             vec![&deep]
         );
         Ok(())
@@ -1256,25 +1191,25 @@ mod tests {
         // The deny covers names two labels below the base: only `**` reaches
         // them.
         let rules = set(vec![any, one.clone(), api.clone(), deeper])?;
-        assert_eq!(rules.whole_allows(), vec![&one, &api]);
+        assert_eq!(whole_allows(&rules), vec![&one, &api]);
         let no_api = domain("api.example.com", Decision::Deny)?;
-        assert!(set(vec![api, no_api])?.whole_allows().is_empty());
+        assert!(whole_allows(&set(vec![api, no_api])?).is_empty());
         let other = domain("other.org", Decision::Allow)?;
         let no_one = domain("*.example.com", Decision::Deny)?;
         assert_eq!(
-            set(vec![other.clone(), no_one])?.whole_allows(),
+            whole_allows(&set(vec![other.clone(), no_one])?),
             vec![&other]
         );
 
         let sock = path("/run/x.sock")?;
         let allow = rule(Target::UnixSocket(sock.clone()), Decision::Allow);
         let deny = rule(Target::UnixSocket(sock), Decision::Deny);
-        assert!(set(vec![allow.clone(), deny])?.whole_allows().is_empty());
+        assert!(whole_allows(&set(vec![allow.clone(), deny])?).is_empty());
         let port = |n| NonZeroU16::new(n).ok_or(RuleError::EmptyKey);
         let open = rule(Target::Localhost(port(5432)?), Decision::Allow);
         let closed = rule(Target::Localhost(port(6379)?), Decision::Deny);
         assert_eq!(
-            set(vec![allow.clone(), open.clone(), closed])?.whole_allows(),
+            whole_allows(&set(vec![allow.clone(), open.clone(), closed])?),
             vec![&allow, &open]
         );
         Ok(())

@@ -91,7 +91,8 @@ pub const fn note_label(note: &ItemNote) -> &'static str {
 /// The list follows the Unicode character database (the ranges of the
 /// category Cf), plus `U+2028` and `U+2029`, which move the cursor in some
 /// programs.
-pub(crate) const fn is_format_char(c: char) -> bool {
+#[must_use]
+pub const fn is_format_char(c: char) -> bool {
     matches!(c,
         '\u{00ad}'                  // soft hyphen
         | '\u{0600}'..='\u{0605}'   // Arabic number signs
@@ -122,7 +123,8 @@ pub(crate) const fn is_format_char(c: char) -> bool {
 /// The function is not `const`: `char::is_control` became usable in a
 /// constant only after the Rust that the end-to-end image pins, and each
 /// caller gives the function to `escape_with`, where `const` buys nothing.
-pub(crate) fn is_unsafe_char(c: char) -> bool {
+#[must_use]
+pub fn is_unsafe_char(c: char) -> bool {
     c.is_control() || is_format_char(c)
 }
 

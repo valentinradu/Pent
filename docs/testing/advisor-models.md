@@ -14,17 +14,10 @@ old advice and predictions, which pent does not have now.
 
 ## The command
 
-The test `advisor::server::tests::measure_the_advisor_of_the_environment` sends
-5 cases (each in the modes `recommend` and `auto`, 3 times) and 4
-predictions (3 times each) to the server of the environment, and prints
-the time and the answer of each call. It is ignored by default.
-
-```sh
-PENT_TEST_ADVISOR_SERVER=http://127.0.0.1:8012 \
-PENT_TEST_ADVISOR_MODEL=qwen3.6-35b-a3b \
-PENT_TEST_ADVISOR_KEY_FILE=$HOME/.config/llama-swap/api-key \
-cargo test -p pent --bin pent -- --ignored --nocapture measure_the_advisor
-```
+The current measurement is the quality set of step 7.8: see "The
+annotations" below for its command. The measurement of step 7.4 (5 cases
+in the old modes `recommend` and `auto`, and 4 predictions) went with
+those modes in step 7.5.
 
 ## The machine
 
@@ -49,9 +42,9 @@ cargo test -p pent --bin pent -- --ignored --nocapture measure_the_advisor
 
 A run waits for its prediction (step 7.3), so the first run of a new key
 starts about 7 s later, and about 70 s later when `llama-swap` must load the
-model first. The limit of 60 s for one answer (`ANSWER_TIMEOUT`) is shorter
-than the first load: the first question after a load can get no advice,
-and goes to the human.
+model first. The limit of 60 s for one answer (`ANSWER_TIMEOUT`) was shorter
+than the first load: the first question after a load could get no advice.
+Step 7.7 raised the limit to 120 s.
 
 ### The answers
 

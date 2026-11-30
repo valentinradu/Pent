@@ -21,10 +21,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use pent_profile::{
-    AgentDenial, AgentReply, AgentRequest, DecidedBy, Request, Timestamp, MAX_LINE_LEN,
-};
-use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
+use pent_profile::{AgentDenial, AgentReply, AgentRequest, DecidedBy, Request, Timestamp};
+use tokio::io::{AsyncWriteExt as _, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 
 use crate::commands::decide::Decider;
@@ -197,9 +195,7 @@ impl AgentServer {
                 return Err(e);
             }
         };
-        // SAFETY: getuid has no preconditions.
-        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
-        let own_uid = unsafe { libc::getuid() };
+        let own_uid = pent_settings::current_uid();
         let task = tokio::spawn(accept_loop(listener, decider, own_uid, idle));
         Ok(Self { dir, path, task })
     }
@@ -221,7 +217,7 @@ async fn accept_loop(listener: UnixListener, decider: Arc<Decider>, own_uid: u32
                 continue;
             }
         };
-        if !stream.peer_cred().is_ok_and(|c| c.uid() == own_uid) {
+        if !crate::daemon::is_same_user(&stream, own_uid) {
             tracing::debug!("agent.sock refuses a peer of another user");
             continue;
         }
@@ -242,21 +238,14 @@ async fn accept_loop(listener: UnixListener, decider: Arc<Decider>, own_uid: u32
 async fn connection(stream: UnixStream, decider: &Decider, idle: Duration) {
     let (read, mut write) = stream.into_split();
     let mut reader = BufReader::new(read);
-    // The limit counts the newline too: `MAX_LINE_LEN` bytes and `\r\n`.
-    let limit = u64::try_from(MAX_LINE_LEN.saturating_add(2)).unwrap_or(u64::MAX);
     loop {
-        let mut line = Vec::new();
-        let mut limited = (&mut reader).take(limit);
-        let read = limited.read_until(b'\n', &mut line);
-        match tokio::time::timeout(idle, read).await {
-            Ok(Ok(0)) | Err(_) => return,
-            Ok(Ok(_)) if line.last() == Some(&b'\n') => {}
-            Ok(Ok(_) | Err(_)) => return,
-        }
-        let Ok(text) = std::str::from_utf8(&line) else {
-            return;
+        // The shared bounded reader; the end, a bad line or a long wait
+        // closes the connection.
+        let text = match tokio::time::timeout(idle, crate::daemon::read_line(&mut reader)).await {
+            Ok(Ok(Some(text))) => text,
+            Ok(Ok(None) | Err(_)) | Err(_) => return,
         };
-        let request = match AgentRequest::decode_line(text) {
+        let request = match AgentRequest::decode_line(&text) {
             Ok(request) => request,
             Err(e) => {
                 tracing::debug!("agent.sock closes a connection: {e}");
@@ -329,11 +318,13 @@ pub(crate) async fn call(
     let mut reader = BufReader::new(stream);
     let mut replies = Vec::new();
     loop {
-        let mut text = String::new();
-        let read = reader.read_line(&mut text).await.map_err(|e| failed(&e))?;
-        if read == 0 {
+        // A bounded line, as each reader of a socket of pent.
+        let Some(text) = crate::daemon::read_line(&mut reader)
+            .await
+            .map_err(|e| failed(&e))?
+        else {
             return Err(failed(&"the connection ended before the reply"));
-        }
+        };
         let reply = AgentReply::decode_line(&text).map_err(|e| failed(&e))?;
         let last = matches!(
             reply,

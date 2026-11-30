@@ -7,19 +7,12 @@
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
-/// The policy for destinations in address ranges that are not public.
-///
-/// These ranges are loopback, RFC 1918 private, CGNAT shared space
-/// (`100.64.0.0/10`), link-local, IPv6 unique local (`fc00::/7`), unspecified,
-/// multicast, reserved, and the IPv4-mapped and NAT64 forms of these.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum PrivateDestinations {
-    /// Reject connections to these ranges. This is the default.
-    #[default]
-    Deny,
-    /// Permit connections to these ranges, if the other rules permit them.
-    Allow,
-}
+/// The policy for destinations in address ranges that are not public:
+/// loopback, RFC 1918 private, CGNAT shared space (`100.64.0.0/10`),
+/// link-local, IPv6 unique local (`fc00::/7`), unspecified, multicast,
+/// reserved, and the IPv4-mapped and NAT64 forms of these. It is the type of
+/// the setting (`[proxy] private_destinations`), so the two cannot differ.
+pub use pent_settings::PrivateDestinations;
 
 /// The reason why an address is not a public destination.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

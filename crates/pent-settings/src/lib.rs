@@ -70,10 +70,6 @@ pub enum SettingsError {
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
 
-    /// A trust store operation failed.
-    #[error(transparent)]
-    Trust(#[from] TrustError),
-
     /// The config file has a key that pent does not use now. The message
     /// tells the user where the setting went.
     #[error("{}: {message}", path.display())]
@@ -559,7 +555,7 @@ impl TryFrom<String> for AdvisorModel {
     type Error = BadAdvisorModel;
 
     fn try_from(name: String) -> Result<Self, Self::Error> {
-        if name.is_empty() || name.len() > 256 || name.chars().any(char::is_control) {
+        if name.is_empty() || name.len() > 256 || name.chars().any(pent_profile::is_unsafe_char) {
             return Err(BadAdvisorModel);
         }
         Ok(Self(name))
@@ -777,20 +773,6 @@ impl PentConfig {
     pub fn to_toml(&self) -> Result<String, SettingsError> {
         toml::to_string_pretty(self).map_err(SettingsError::SerializeError)
     }
-
-    /// Save this config to a file, creating parent directories as needed.
-    ///
-    /// # Errors
-    /// Returns `SettingsError::Io` on write failure, or
-    /// `SettingsError::SerializeError` if serialization fails.
-    pub fn save(&self, path: &Path) -> Result<(), SettingsError> {
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        let contents = self.to_toml()?;
-        std::fs::write(path, contents)?;
-        Ok(())
-    }
 }
 
 /// Remove duplicates from a `Vec<String>` while preserving insertion order.
@@ -894,6 +876,9 @@ mod tests {
             assert!(AdvisorServer::try_from(url.to_string()).is_err(), "{url}");
         }
         assert!(AdvisorModel::try_from("a\nb".to_string()).is_err());
+        // A bidi or zero-width mark would show a name that is not the name.
+        assert!(AdvisorModel::try_from("qw\u{200b}en".to_string()).is_err());
+        assert!(AdvisorModel::try_from("a\u{202e}b".to_string()).is_err());
         assert!(AdvisorModel::try_from("m".repeat(257)).is_err());
     }
 
@@ -1001,14 +986,14 @@ mod tests {
     }
 
     #[test]
-    fn test_save_and_load() {
+    fn test_render_and_load() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("pent.toml");
 
         let mut config = PentConfig::default();
         config.proxy.dns_ttl_seconds = Some(42);
 
-        config.save(&path).unwrap();
+        std::fs::write(&path, config.to_toml().unwrap()).unwrap();
 
         let loaded = PentConfig::load(&path).unwrap();
         assert_eq!(loaded.proxy.dns_ttl_seconds, Some(42));

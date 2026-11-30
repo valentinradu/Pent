@@ -448,8 +448,11 @@ canonical target is inside a system path (`SYSTEM_PATHS`: `/usr/bin`,
 does not stay. The summary of `pent watch` uses the same list.
 
 The directory of the command itself still gets read and execute
-(`binary_grant_dirs`), so `pent run claude` starts with no rule. Phase 5
-removes this grant, when the exec of a file asks.
+(`binary_grant_dirs`), so `pent run claude` starts with no rule; phase 5
+kept this grant. Since step 7.9 the grant never covers a directory of pent
+or a location that the guard list keeps from an exec (a credential): the
+check is the one of the classes of pentd (`Classifier::subtree_holds_guard_for`),
+not a shorter list of its own (`tests::a_grant_never_covers_a_location_of_the_guard_list`).
 
 **The evidence.** `test_a_path_dir_outside_the_system_paths_is_not_in_the_base`,
 `a_path_directory_below_a_private_directory_stays_hidden` and

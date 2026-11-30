@@ -1909,6 +1909,9 @@ impl Tree {
 
     fn open(&self, caller: Caller, ino: INodeNo, flags: OpenFlags) -> Result<FileHandle, Errno> {
         let needed = open_rights(flags.0);
+        // The operation of an open: an open for a listing reads the
+        // directory, so a list right is a read here (the reverse of
+        // `FileKind::from(FsOp)` loses this on purpose).
         let op = match file_kind_of(needed) {
             pent_profile::FileKind::Exec => pent_profile::FsOp::Exec,
             pent_profile::FileKind::Write => pent_profile::FsOp::Write,

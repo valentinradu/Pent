@@ -119,7 +119,9 @@ pub(crate) fn grammar() -> String {
 /// [`MAX_NOTE`] bytes, also from a server that ignores the grammar.
 pub(crate) fn parse(text: &str) -> Option<AgentReason> {
     let text = text.trim();
-    if text.is_empty() || text.len() > MAX_NOTE || text.chars().any(char::is_control) {
+    // The same check as `safe`: a note that the screen would show changed
+    // (a control or a format character, a bidi mark) is no note.
+    if text.is_empty() || text.len() > MAX_NOTE || text.chars().any(pent_profile::is_unsafe_char) {
         return None;
     }
     AgentReason::try_from(text.to_string()).ok()
@@ -165,6 +167,7 @@ mod tests {
             "   ".to_string(),
             "two\nlines.".to_string(),
             "a bell \u{7}.".to_string(),
+            "a bidi \u{202e}mark.".to_string(),
             "x".repeat(MAX_NOTE + 1),
         ] {
             assert!(parse(&bad).is_none(), "{bad:?}");
@@ -210,7 +213,10 @@ mod tests {
         assert!(object["command"].as_str().unwrap().len() <= MAX_FIELD + "…".len());
         // With rules, the field is there.
         let rule = Rule {
-            target: "read /home/u/.cargo/**".parse().unwrap(),
+            target: pent_profile::Target::File {
+                kind: FileKind::Read,
+                width: pent_profile::PathWidth::Subtree(RulePath::new("/home/u/.cargo").unwrap()),
+            },
             decision: pent_profile::Decision::Allow,
             source: pent_profile::Source::Human,
             created: std::time::SystemTime::UNIX_EPOCH,
