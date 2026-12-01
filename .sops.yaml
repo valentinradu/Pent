@@ -1,0 +1,10 @@
+keys:
+  - &admin age1a8v4gchgysee4thek0xsknxdrtc007rlvjyy5ajrgnshjrkhu32qyfpgt8
+
+creation_rules:
+  # The read-write key of the S3 store, for `devkit sweep`
+  # (platform-new: hosts/thinkcentre/garage-projects.nix).
+  - path_regex: secrets/s3\.yaml$
+    key_groups:
+      - age:
+          - *admin
