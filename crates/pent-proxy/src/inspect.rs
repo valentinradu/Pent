@@ -568,6 +568,8 @@ pub(crate) mod tests {
                     let tx = tx.clone();
                     tokio::spawn(async move {
                         let mut got = Vec::new();
+                        // A fake peer: the other side can be gone, and the test checks
+                        // what arrives, not this result.
                         let _ = socket.read_to_end(&mut got).await;
                         let _ = tx.send(got);
                     });

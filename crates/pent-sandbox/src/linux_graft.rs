@@ -1591,6 +1591,8 @@ cat "$H/graft/file"
             Ok(())
         })();
         if result.is_err() {
+            // Unblock the program, so that the wait below ends. A failure means
+            // that the program ended already.
             let _ = std::fs::write(ws.join("grafted"), "");
             let _ = child.kill();
         }

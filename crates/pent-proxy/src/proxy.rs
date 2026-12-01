@@ -261,10 +261,13 @@ impl<'a> ConnectRecord<'a> {
             return requested.clone();
         }
         let remote = self.ip.filter(|ip| !pent_profile::is_loopback(*ip));
+        // Each name gets the filter on its own: a localhost name that the
+        // program sent must not hide the name of the cache.
+        let fits = |name: &&String| !(remote.is_some() && pent_profile::is_localhost_name(name));
         self.peeked
             .as_ref()
-            .or(self.cached.as_ref())
-            .filter(|name| !(remote.is_some() && pent_profile::is_localhost_name(name)))
+            .filter(fits)
+            .or(self.cached.as_ref().filter(fits))
             .cloned()
             .or_else(|| self.ip.map(|ip| ip.to_string()))
             .unwrap_or_default()
@@ -2163,6 +2166,8 @@ mod tests {
             .unwrap();
 
         let mut response = [0u8; 10];
+        // A fake peer: the other side can be gone, and the test checks
+        // what arrives, not this result.
         let _ = client.read(&mut response).await;
 
         // Should get an error response (reply field != 0x00)
@@ -2216,6 +2221,7 @@ mod tests {
             .unwrap();
 
         let mut response = [0u8; 10];
+        // The test measures the time of the read; its result does not matter.
         let _ = tokio::time::timeout(
             std::time::Duration::from_secs(5),
             client.read(&mut response),
@@ -2271,6 +2277,8 @@ mod tests {
             .unwrap();
 
         let mut response = [0u8; 10];
+        // A fake peer: the other side can be gone, and the test checks
+        // what arrives, not this result.
         let _ = client.read(&mut response).await;
 
         // Should get connection refused error
@@ -2661,6 +2669,8 @@ mod tests {
             let (mut socket, _) = listener.accept().await.unwrap();
             // Just keep connection open, don't send anything
             let mut buf = [0u8; 1024];
+            // A fake peer: the other side can be gone, and the test checks
+            // what arrives, not this result.
             let _ = socket.read(&mut buf).await;
         });
 
@@ -3006,6 +3016,7 @@ mod tests {
         );
 
         handle.abort();
+        // The task ends with the test; its result does not matter here.
         let _ = handle.await;
     }
 
@@ -3042,6 +3053,7 @@ mod tests {
         );
 
         handle.abort();
+        // The task ends with the test; its result does not matter here.
         let _ = handle.await;
     }
 
@@ -3077,6 +3089,7 @@ mod tests {
         );
 
         handle.abort();
+        // The task ends with the test; its result does not matter here.
         let _ = handle.await;
     }
 
@@ -3124,6 +3137,8 @@ mod tests {
         let mut streams = Vec::new();
         for _ in 0..5 {
             if let Ok(mut stream) = TcpStream::connect(config.bind_addr).await {
+                // A fake peer: the other side can be gone, and the test checks
+                // what arrives, not this result.
                 let _ = stream.write_all(&[0x05, 0x01, 0x00]).await;
                 streams.push(stream);
             }
@@ -3140,6 +3155,7 @@ mod tests {
         // task. Every guard gives its entry back, and the counter is still
         // readable: each task holds its own `Arc`.
         handle.abort();
+        // The task ends with the test; its result does not matter here.
         let _ = handle.await;
         wait_for_count(&counter, 0).await;
         assert_eq!(
@@ -3149,6 +3165,8 @@ mod tests {
         );
 
         for mut stream in streams {
+            // A fake peer: the other side can be gone, and the test checks
+            // what arrives, not this result.
             let _ = stream.shutdown().await;
         }
     }
@@ -4416,6 +4434,10 @@ mod tests {
         assert_eq!(record.host(), "203.0.113.5");
         record.peeked = Some("api.example".to_string());
         assert_eq!(record.host(), "api.example");
+        // A localhost name does not hide the name of the cache.
+        record.peeked = Some("x.localhost".to_string());
+        record.cached = Some("api.example.com".to_string());
+        assert_eq!(record.host(), "api.example.com");
         record.discard();
         let local = Target::Ip("127.0.0.1:5432".parse().unwrap());
         let mut record = ConnectRecord::new(&state, Protocol::Socks5, &local);

@@ -145,7 +145,11 @@ pub(crate) async fn run(args: RunArgs, cwd: PathBuf) -> Result<(), CliError> {
         written_workspace.as_deref(),
         classes,
         rules,
-        hold_pentd(&key, &args.command, run_home.as_deref()),
+        hold_pentd(
+            &key,
+            &args.command,
+            other_home(dirs::home_dir().as_deref(), run_home.as_deref()),
+        ),
     ));
     // `agent.sock` (design, section 9): the agent reads the refusals of the
     // run, and it can deny or skip a question of the run. Without a sandbox
@@ -607,6 +611,14 @@ fn merge_domains(rules: &[String], allow: &[String]) -> Vec<String> {
     domains
 }
 
+/// The home directory of the run for its hold on pentd: only when it is
+/// not the real home directory of the user (`pent run --env HOME=...`).
+/// pentd classifies with the real home already, and a hold with no home
+/// has the form of a line that a pentd of before this field also takes.
+fn other_home<'a>(real: Option<&Path>, run: Option<&'a Path>) -> Option<&'a Path> {
+    run.filter(|run| Some(*run) != real)
+}
+
 /// The classes of a run: the real home directory of the user (`real`) and
 /// the home directory of the environment of the program (`run`, the FUSE
 /// area). Both keep their guards, and the strictest class wins. `None`
@@ -1025,6 +1037,16 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// The hold names the home of the run only when it is another home.
+    #[test]
+    fn the_hold_names_only_another_home() {
+        let (real, alt) = (Path::new("/home/u"), Path::new("/srv/alt"));
+        assert_eq!(other_home(Some(real), Some(real)), None);
+        assert_eq!(other_home(Some(real), None), None);
+        assert_eq!(other_home(Some(real), Some(alt)), Some(alt));
+        assert_eq!(other_home(None, Some(alt)), Some(alt));
     }
 
     /// The classes of a run guard the home of its environment (the FUSE

@@ -541,20 +541,22 @@ impl AccessPolicy {
             .fold(0, |acc, (_, a)| acc | a)
     }
 
-    /// The rights at `path` in the FUSE area `area`: without the rules on
+    /// The rights at `path` in a FUSE area: without the rules on
     /// the paths of `skip`, and without a rule that only lists
-    /// ([`access::TRAVERSAL`]) on the area or a parent of it. The default
-    /// paths list each directory from `/`, and a rule below the area lists
-    /// each of its parents, the area root too, only so that Landlock lets
-    /// the program walk to it. In an area a lookup needs no right, and such
-    /// a listing right would cover each directory of the area (`~/.ssh`,
-    /// `~/.password-store`): a listing asks instead, and an explicit `list`
-    /// rule still decides through the rules of the chain.
-    pub(crate) fn rights_in_area(&self, path: &Path, area: &Path, skip: &[PathBuf]) -> u64 {
+    /// ([`access::TRAVERSAL`]). The default paths list each directory from
+    /// `/`, and a rule on a path lists each of its parents (the area root
+    /// and each directory between it and the path) only so that Landlock
+    /// lets the program walk to it. Landlock gives a right beneath its
+    /// path, so such a right would list each directory below
+    /// (`~/.ssh`, `~/.local/share/keyrings`, `~/.config/gh`). In an area a
+    /// lookup needs no right: a listing asks instead, and an explicit
+    /// `list` rule still decides through the rules of the chain, with no
+    /// question.
+    pub(crate) fn rights_in_area(&self, path: &Path, skip: &[PathBuf]) -> u64 {
         self.rules
             .iter()
             .filter(|(p, _)| path.starts_with(p) && !skip.contains(p))
-            .filter(|(p, a)| !(*a == access::TRAVERSAL && area.starts_with(p)))
+            .filter(|(_, a)| *a != access::TRAVERSAL)
             .fold(0, |acc, (_, a)| acc | a)
     }
 
@@ -4032,7 +4034,8 @@ mod tests {
 
     /// A rule below the home area lists each parent, the area root too, so
     /// that Landlock lets the program walk to it. In the area such a right
-    /// covers no listing: not of `~/.ssh`, and not of the home directory.
+    /// covers no listing: not of `~/.ssh`, not of the home directory, and
+    /// not below a parent deeper in the area or a `list` rule.
     #[test]
     fn a_listing_right_on_the_area_root_lists_nothing_in_the_area() {
         let home = Path::new("/home/u");
@@ -4041,19 +4044,31 @@ mod tests {
         policy.add_rule(home, access::TRAVERSAL);
         policy.add_rule(&home.join("proj/file"), access::READ_FILE);
         for dir in [
+            ".local",
+            ".local/share",
+            ".local/share/foo",
+            ".config",
+            ".config/x",
+        ] {
+            policy.add_rule(&home.join(dir), access::TRAVERSAL);
+        }
+        for dir in [
             home.join(".ssh"),
             home.join(".password-store"),
             home.to_path_buf(),
+            home.join(".local/share/keyrings"),
+            home.join(".local/share/password-store"),
+            home.join(".config/gh"),
         ] {
             assert_eq!(
-                policy.rights_in_area(&dir, home, &[]) & access::READ_DIR,
+                policy.rights_in_area(&dir, &[]) & access::READ_DIR,
                 0,
                 "{dir:?}"
             );
         }
         // The rule of the file itself stays.
         assert_ne!(
-            policy.rights_in_area(&home.join("proj/file"), home, &[]) & access::READ_FILE,
+            policy.rights_in_area(&home.join("proj/file"), &[]) & access::READ_FILE,
             0
         );
     }

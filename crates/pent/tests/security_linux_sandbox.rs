@@ -59,6 +59,7 @@ impl Harness {
         let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
         let n = SEQ.fetch_add(1, Ordering::Relaxed);
         let base = root.join(format!("sec-{}-{n}", std::process::id()));
+        // A cleanup: a path that is not there needs nothing.
         let _ = std::fs::remove_dir_all(&base);
         let h = Self {
             config: base.join("config"),
@@ -113,6 +114,7 @@ impl Harness {
 
 impl Drop for Harness {
     fn drop(&mut self) {
+        // A cleanup: a path that is not there needs nothing.
         let _ = std::fs::remove_dir_all(&self.base);
     }
 }
@@ -497,6 +499,7 @@ fn test_tmp_not_shared_with_host() -> TestResult {
     let out = h.run(&["sh", script.to_str().unwrap()])?;
     assert_child_ran(&combined(&out));
     let after = std::fs::read_to_string(&victim).unwrap_or_default();
+    // A cleanup: a path that is not there needs nothing.
     let _ = std::fs::remove_file(&victim);
     let text = combined(&out);
     assert!(
@@ -525,10 +528,13 @@ fn test_tmp_unix_socket_unreachable() -> TestResult {
     };
     let h = Harness::new("python3")?;
     let sock = std::env::temp_dir().join(format!("pent-victim-{}.sock", std::process::id()));
+    // A cleanup: a path that is not there needs nothing.
     let _ = std::fs::remove_file(&sock);
     let listener = UnixListener::bind(&sock)?;
     let handle = std::thread::spawn(move || {
         if let Ok((mut stream, _)) = listener.accept() {
+            // A fake peer: the other side can be gone, and the test checks
+            // what arrives, not this result.
             let _ = stream.write_all(b"TMUX_SECRET");
         }
     });
@@ -549,6 +555,7 @@ fn test_tmp_unix_socket_unreachable() -> TestResult {
         drop(s);
     }
     handle.join().ok();
+    // A cleanup: a path that is not there needs nothing.
     let _ = std::fs::remove_file(&sock);
     let text = combined(&out);
     assert!(
@@ -633,6 +640,7 @@ fn test_workspace_under_tmp_still_works() -> TestResult {
     }
     let h = Harness::new("sh")?;
     let ws = std::env::temp_dir().join(format!("pent-ws-{}", std::process::id()));
+    // A cleanup: a path that is not there needs nothing.
     let _ = std::fs::remove_dir_all(&ws);
     std::fs::create_dir_all(&ws)?;
     std::fs::write(ws.join("input"), "WORKSPACE_DATA")?;
@@ -648,6 +656,7 @@ fn test_workspace_under_tmp_still_works() -> TestResult {
     cmd.current_dir(&ws);
     let out = cmd.output()?;
     let written = std::fs::read_to_string(ws.join("output")).unwrap_or_default();
+    // A cleanup: a path that is not there needs nothing.
     let _ = std::fs::remove_dir_all(&ws);
     let text = combined(&out);
     assert!(
@@ -792,10 +801,13 @@ fn test_unix_socket_connect_outside_the_rules() -> TestResult {
     let h = Harness::new("python3")?;
     // The victim socket is in `outside/`: no rule names it, not under /tmp.
     let sock = h.outside.join("victim.sock");
+    // A cleanup: a path that is not there needs nothing.
     let _ = std::fs::remove_file(&sock);
     let listener = UnixListener::bind(&sock)?;
     let handle = std::thread::spawn(move || {
         if let Ok((mut stream, _)) = listener.accept() {
+            // A fake peer: the other side can be gone, and the test checks
+            // what arrives, not this result.
             let _ = stream.write_all(b"VICTIM_SECRET");
         }
     });
@@ -897,6 +909,7 @@ fn test_dev_shm_is_private() -> TestResult {
     let out = h.run(&["sh", script.to_str().unwrap()])?;
     let after = std::fs::read_to_string(&victim).unwrap_or_default();
     let leaked = made.exists();
+    // A cleanup: a path that is not there needs nothing.
     let _ = std::fs::remove_file(&victim);
     let _ = std::fs::remove_file(&made);
     let text = combined(&out);

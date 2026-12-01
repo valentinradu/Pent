@@ -49,6 +49,12 @@ and the corpus of `http_reply`, the old name of `advisor_reply` (119
 inputs). The corpus and the one finding of `target_text`, which step 7.9
 removed, are in `~/.fuzz/pent/retired/`, out of the way of devkit.
 
+The review of step 7.9b found that `advisor_reply` built replies with a
+1xx status, which the reader skips as interim replies since step 7.9: a
+correct reader failed the target. It builds the statuses 200 to 999 now.
+`http::tests::an_interim_reply_is_skipped` holds the two facts; the target
+did not run after the change.
+
 ### The property tests
 
 The property tests need no nightly toolchain. They run with the normal test

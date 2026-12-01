@@ -311,13 +311,21 @@ pub(crate) fn child_listens(tid: u32, dest: SocketAddr) -> bool {
     })
 }
 
-/// How long [`HostTables`] keeps one read of the tables of the host.
+/// How long [`HostTables`] keeps one read of the tables of the host for a
+/// port that a socket of the host serves.
 const HOST_TABLE_AGE: Duration = Duration::from_secs(1);
+
+/// How long [`HostTables`] keeps one read for a port that no socket of the
+/// host served at the read. A server that a script starts just before the
+/// program must not stay hidden for the full [`HOST_TABLE_AGE`].
+const HOST_TABLE_MISS_AGE: Duration = Duration::from_millis(100);
 
 /// The listening sockets of the network of the host, from
 /// `/proc/self/net/tcp` and `tcp6` of the process of pent. The supervisor
-/// reads them at most one time in [`HOST_TABLE_AGE`], so a program that
-/// connects many times pays one read in that time.
+/// reads them at most one time in [`HOST_TABLE_AGE`] for a served port, so
+/// a program that connects many times pays one read in that time. For a
+/// port that the last read did not show, it reads again after
+/// [`HOST_TABLE_MISS_AGE`].
 #[derive(Debug, Default)]
 pub(crate) struct HostTables {
     read_at: Option<Instant>,
@@ -327,17 +335,21 @@ pub(crate) struct HostTables {
 impl HostTables {
     /// Return true if a socket of the host listens on an address that takes
     /// a connection to `dest`. A server that started less than
-    /// [`HOST_TABLE_AGE`] ago can be missing.
+    /// [`HOST_TABLE_MISS_AGE`] ago can be missing.
     pub(crate) fn listens(&mut self, dest: SocketAddr) -> bool {
-        let fresh = self.read_at.is_some_and(|at| at.elapsed() < HOST_TABLE_AGE);
-        if !fresh {
-            self.text = ["tcp", "tcp6"]
-                .iter()
-                .filter_map(|t| std::fs::read_to_string(format!("/proc/self/net/{t}")).ok())
-                .collect::<Vec<_>>()
-                .join("\n");
-            self.read_at = Some(Instant::now());
+        let age = self.read_at.map(|at| at.elapsed());
+        if age.is_some_and(|age| age < HOST_TABLE_AGE) && table_listens(&self.text, dest) {
+            return true;
         }
+        if age.is_some_and(|age| age < HOST_TABLE_MISS_AGE) {
+            return false;
+        }
+        self.text = ["tcp", "tcp6"]
+            .iter()
+            .filter_map(|t| std::fs::read_to_string(format!("/proc/self/net/{t}")).ok())
+            .collect::<Vec<_>>()
+            .join("\n");
+        self.read_at = Some(Instant::now());
         table_listens(&self.text, dest)
     }
 }
@@ -737,6 +749,22 @@ mod tests {
         Ok(())
     }
 
+    /// A server that starts just after a read shows after the short age of
+    /// a miss, not after the full age of a read.
+    #[test]
+    fn a_new_server_of_the_host_shows_soon() -> TestResult {
+        let free = std::net::TcpListener::bind("127.0.0.1:0")?.local_addr()?;
+        let mut tables = HostTables::default();
+        assert!(!tables.listens(free));
+        let Ok(_server) = std::net::TcpListener::bind(free) else {
+            eprintln!("skip: another process took the port {free}");
+            return Ok(());
+        };
+        std::thread::sleep(HOST_TABLE_MISS_AGE + Duration::from_millis(50));
+        assert!(tables.listens(free), "the new server stays hidden");
+        Ok(())
+    }
+
     #[test]
     fn a_server_of_the_child_has_priority() {
         let port = NonZeroU16::MIN.saturating_add(5431);
@@ -845,6 +873,8 @@ mod tests {
         let addr = listener.local_addr()?;
         let server = std::thread::spawn(move || {
             if let Ok((mut stream, _)) = listener.accept() {
+                // A fake peer: the other side can be gone, and the test checks
+                // what arrives, not this result.
                 let _ = stream.write_all(b"HELLO");
             }
         });

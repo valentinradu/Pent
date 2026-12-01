@@ -139,3 +139,28 @@ The second review (2026-12-01) gave 9 findings, each with a fix:
   (RN-10).
 - Six `let _ =` in the FUSE server had no reason, and one in `lib.rs`;
   each has a comment now. A comment has no test.
+
+## The review of step 7.9b
+
+The review of step 7.9b (2026-12-01) gave 9 findings, each with a fix:
+
+- The fix of KC-7 dropped the traversal only on the area root and above.
+  The traversal of each parent inside the area (`~/.local/share` for a
+  rule on `~/.local/share/foo/file`) still listed `~/.local/share/keyrings`.
+  In an area no rule that only lists gives a right now (KC-7).
+- The fuzz target `advisor_reply` built 1xx replies, which the reader
+  skips: it builds only final statuses now.
+- `pent run` sent `home` in each hold, and a pentd of before the field
+  refuses it. It sends `home` only for another home now (QU-16).
+- The supervisor resolved a relative Unix socket path against the
+  directory of pent: it joins it to the directory of the task now (RN-20).
+- A localhost name in the SNI hid a good name of the DNS cache (RN-30).
+- A snapshot of the host ports of up to 1 s refused a port that an answer
+  allowed: a known allow does not wait for it now, and a miss is read
+  again after 100 ms (RN-21).
+- pentd built the classes of a session again for each question: one time
+  at the hold now (QU-16).
+- The list of the directories of pent was in two places: one function in
+  `pent-settings` now (D2).
+- 87 `let _ =` in the code and the tests had no reason: each has one now.
+  A comment has no test.

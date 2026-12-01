@@ -463,7 +463,10 @@ the home directory of the environment of the program and the real one, so
 `--env HOME=...` keeps the guards of both
 (`tests::a_grant_checks_each_home_directory`). With no home directory, a
 directory of pent, a parent of one or a directory inside one still gets no
-grant (`tests::a_grant_without_a_home_never_covers_a_directory_of_pent`).
+grant (`tests::a_grant_without_a_home_never_covers_a_directory_of_pent`). The
+list of the directories of pent is the one of the pent class of pentd
+(`PentDirs::all_from_env`,
+`store::tests::the_list_of_pent_dirs_holds_the_runtime_config_and_state`).
 
 **The evidence.** `test_a_path_dir_outside_the_system_paths_is_not_in_the_base`,
 `a_path_directory_below_a_private_directory_stays_hidden` and

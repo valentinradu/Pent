@@ -1083,6 +1083,7 @@ mod tests {
         let completed_clone = completed.clone();
 
         let handle = tokio::spawn(async move {
+            // The task ends with the test; its result does not matter here.
             let _ = server.run().await;
             completed_clone.store(true, Ordering::SeqCst);
         });
@@ -1589,8 +1590,12 @@ mod tests {
             tasks.push(tokio::spawn(async move {
                 let result = TcpStream::connect(proxy_addr).await;
                 if let Ok(mut stream) = result {
+                    // A fake peer: the other side can be gone, and the test checks
+                    // what arrives, not this result.
                     let _ = stream.write_all(&[0x05, 0x01, 0x00]).await;
                     let mut buf = [0u8; 2];
+                    // A fake peer: the other side can be gone, and the test checks
+                    // what arrives, not this result.
                     let _ = stream.read(&mut buf).await;
                     true
                 } else {
@@ -1676,6 +1681,8 @@ mod tests {
                     continue;
                 };
                 if let Some(answer) = fake_answer(query) {
+                    // A fake peer: the other side can be gone, and the test checks
+                    // what arrives, not this result.
                     let _ = socket.send_to(&answer, src);
                 }
             }

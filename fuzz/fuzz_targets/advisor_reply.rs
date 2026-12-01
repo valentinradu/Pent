@@ -44,7 +44,10 @@ fuzz_target!(|input: Input| {
             }
         }
         Input::Built(built) => {
-            let status = 100 + built.status % 900;
+            // A final reply: the reader skips each 1xx reply except 101 as
+            // an interim reply, so a built 1xx reply with a body does not
+            // read back.
+            let status = 200 + built.status % 800;
             let mut raw = format!("HTTP/1.1 {status} X\r\n").into_bytes();
             match &built.chunks {
                 None => {

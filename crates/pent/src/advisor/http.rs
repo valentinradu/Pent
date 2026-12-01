@@ -366,6 +366,22 @@ mod tests {
             "{:?}",
             started.elapsed()
         );
+        // A 1xx reply with a body is no final reply, so the fuzz target
+        // `advisor_reply` builds only the statuses 200 to 999.
+        assert_eq!(
+            parse_reply(b"HTTP/1.1 100 X\r\nContent-Length: 3\r\n\r\nabc"),
+            Err(HttpReplyError::NoHeaderEnd)
+        );
+        for status in [200, 999] {
+            let raw = format!("HTTP/1.1 {status} X\r\nContent-Length: 3\r\n\r\nabc");
+            assert_eq!(
+                parse_reply(raw.as_bytes()),
+                Ok(HttpReply {
+                    status,
+                    body: b"abc".to_vec()
+                })
+            );
+        }
         // `101` is a final reply.
         assert_eq!(
             parse_reply(b"HTTP/1.1 101 Switching\r\n\r\n").map(|r| r.status),

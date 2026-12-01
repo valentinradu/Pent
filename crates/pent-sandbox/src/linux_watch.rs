@@ -2263,6 +2263,7 @@ impl Supervisor {
             self.record_unix_event(tid, &target, UnixDecision::Child.outcome());
             return;
         }
+        let target = target.seen_from(tid);
         let decision = self.unix.policy().decide(&target);
         if self.unix.enforces() {
             // The address must belong to a task that still runs: a dead
@@ -2563,10 +2564,19 @@ impl Supervisor {
         }
         // A closed port asks only when the host serves it. Nothing serves
         // it: the call stays in the namespace of the child, with no
-        // question and no look at the sockets of the child.
+        // question and no look at the sockets of the child. A port that an
+        // answer or a rule allows already needs no look at the tables,
+        // which can miss a server that started a moment ago.
+        let allowed = policy == PortPolicy::Closed
+            && std::num::NonZeroU16::new(port).is_some_and(|p| {
+                self.decider.as_ref().is_some_and(|d| {
+                    d.known(&pent_profile::Request::Localhost(p))
+                        == Some(pent_profile::Decision::Allow)
+                })
+            });
         let host_serves = self.decider.is_some()
             && policy == PortPolicy::Closed
-            && self.host_tables.listens(dest);
+            && (allowed || self.host_tables.listens(dest));
         if policy == PortPolicy::Closed && !record && !host_serves {
             return;
         }
@@ -2935,7 +2945,7 @@ impl Supervisor {
             let target = match self.read_unix_addr(tid, msg.name, msg.namelen).kind {
                 AddrKind::Raw => continue,
                 AddrKind::Unreadable => return self.fail_if_enforced(libc::EFAULT),
-                AddrKind::Unix(target) => target,
+                AddrKind::Unix(target) => target.seen_from(tid),
             };
             let decision = self.unix.policy().decide_many(&target);
             refuse = refuse || decision == UnixDecision::Refuse;
@@ -2974,6 +2984,7 @@ impl Supervisor {
             self.record_unix_event(send.tid, &target, UnixDecision::Child.outcome());
             return;
         }
+        let target = target.seen_from(send.tid);
         let decision = self.unix.policy().decide(&target);
         if self.unix.enforces() {
             // The call must belong to a task that still runs: its
@@ -4333,6 +4344,7 @@ mod tests {
         script: &str,
     ) -> Result<String, Box<dyn std::error::Error>> {
         let out = s.dir.join("out");
+        // A cleanup: a path that is not there needs nothing.
         let _ = std::fs::remove_file(&out);
         let file = s.dir.join("probe.py");
         std::fs::write(&file, script)?;
@@ -4379,6 +4391,8 @@ mod tests {
         let server = std::thread::spawn(move || {
             if let Ok((mut stream, _)) = listener.accept() {
                 let mut buf = [0u8; 4];
+                // A fake peer: the other side can be gone, and the test checks
+                // what arrives, not this result.
                 let _ = std::io::Read::read_exact(&mut stream, &mut buf);
                 let _ = std::io::Write::write_all(&mut stream, b"PONG");
             }
@@ -4408,6 +4422,8 @@ mod tests {
             // The child must not reach this socket. The accept ends with
             // the connection of the test below.
             if let Ok((mut stream, _)) = victim.accept() {
+                // A fake peer: the other side can be gone, and the test checks
+                // what arrives, not this result.
                 let _ = std::io::Write::write_all(&mut stream, b"SECRET");
             }
         });
@@ -4476,6 +4492,8 @@ mod tests {
         let port = listener.local_addr()?.port();
         let server = std::thread::spawn(move || {
             if let Ok((mut stream, _)) = listener.accept() {
+                // A fake peer: the other side can be gone, and the test checks
+                // what arrives, not this result.
                 let _ = std::io::Write::write_all(&mut stream, b"TCPOK");
             }
         });

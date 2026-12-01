@@ -1913,6 +1913,8 @@ mod tests {
                         tokio::time::sleep(Duration::from_secs(1)).await;
                     }
                     if let Some(answer) = fake_answer(&query) {
+                        // A fake peer: the other side can be gone, and the test checks
+                        // what arrives, not this result.
                         let _ = socket.send_to(&answer, src).await;
                     }
                 });
@@ -2048,6 +2050,8 @@ mod tests {
             while let Ok((len, src)) = socket.recv_from(&mut buf).await {
                 seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 if let Some(answer) = fake_answer(&buf[..len]) {
+                    // A fake peer: the other side can be gone, and the test checks
+                    // what arrives, not this result.
                     let _ = socket.send_to(&answer, src).await;
                 }
             }
@@ -2575,6 +2579,8 @@ mod tests {
                 reply.extend_from_slice(&[0x81, 0x80 | rcode::SERVFAIL]);
                 reply.extend_from_slice(&[0, 1, 0, 0, 0, 0, 0, 0]);
                 reply.extend_from_slice(&query[HEADER_LEN..question.end]);
+                // A fake peer: the other side can be gone, and the test checks
+                // what arrives, not this result.
                 let _ = socket.send_to(&reply, src).await;
             }
         });
@@ -2875,6 +2881,8 @@ mod tests {
                 answer.extend_from_slice(&[0x81, 0x80 | 5]); // REFUSED
                 answer.extend_from_slice(&[0, 1, 0, 0, 0, 0, 0, 0]);
                 answer.extend_from_slice(&query[HEADER_LEN..question.end]);
+                // A fake peer: the other side can be gone, and the test checks
+                // what arrives, not this result.
                 let _ = refusing.send_to(&answer, src).await;
             }
         });
@@ -2931,6 +2939,7 @@ mod tests {
             panic!("DnsServer::new must accept the configuration");
         };
         let run = tokio::spawn(async move {
+            // The task ends with the test; its result does not matter here.
             let _ = server.run_tcp_on(listener).await;
         });
 
@@ -3131,10 +3140,14 @@ mod tests {
             spoof[0] ^= 0xFF;
             spoof[2] = FLAG_QR;
             spoof[3] = 0;
+            // A fake peer: the other side can be gone, and the test checks
+            // what arrives, not this result.
             let _ = socket.send_to(&spoof, src).await;
             let Some(answer) = fake_answer(&query) else {
                 return;
             };
+            // A fake peer: the other side can be gone, and the test checks
+            // what arrives, not this result.
             let _ = socket.send_to(&answer, src).await;
         });
         let (server, _state, _rx) = server_with_upstream(upstream, &["example.com"]);
@@ -3160,6 +3173,7 @@ mod tests {
         };
         let (server, _state, _rx) = server_with_upstream(upstream, &["example.com"]);
         let run = tokio::spawn(async move {
+            // The task ends with the test; its result does not matter here.
             let _ = server.run_on(socket).await;
         });
         let Some(client) = udp_bind_or_skip("127.0.0.1:0").await else {
@@ -3169,6 +3183,8 @@ mod tests {
         // A message with the QR bit: the server must stay silent.
         let mut message = build_test_dns_query("example.com", rtype::A);
         message[2] = FLAG_QR;
+        // A fake peer: the other side can be gone, and the test checks
+        // what arrives, not this result.
         let _ = client.send_to(&message, bound).await;
         let mut buf = [0u8; 512];
         let answer =
@@ -3177,6 +3193,8 @@ mod tests {
         // The same server still answers a real query, so the test proves
         // the rule and not a dead server.
         let query = build_test_dns_query("example.com", rtype::A);
+        // A fake peer: the other side can be gone, and the test checks
+        // what arrives, not this result.
         let _ = client.send_to(&query, bound).await;
         let (len, _) = tokio::time::timeout(Duration::from_secs(2), client.recv_from(&mut buf))
             .await
@@ -3207,6 +3225,7 @@ mod tests {
         };
         let (server, _state, _rx) = server_with_upstream(upstream, &["example.com"]);
         let run = tokio::spawn(async move {
+            // The task ends with the test; its result does not matter here.
             let _ = server.run_tcp_on(listener).await;
         });
 
@@ -3266,6 +3285,7 @@ mod tests {
         };
         let server = DnsServer::new(config, state).unwrap();
         let task = tokio::spawn(async move {
+            // The task ends with the test; its result does not matter here.
             let _ = server.run_tcp_on(listener).await;
         });
 

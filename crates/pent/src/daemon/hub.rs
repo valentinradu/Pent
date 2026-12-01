@@ -260,9 +260,10 @@ pub(crate) enum Role {
         id: SessionId,
         /// The key of the run.
         key: RuleKey,
-        /// The home directory of the run, for the classes of its
-        /// questions (see [`Hold::Run`]).
-        home: Option<std::path::PathBuf>,
+        /// The classes of the run when it has another home directory (see
+        /// [`Hold::Run`]): the classes of pentd with the views of that
+        /// home, built one time at the hold. `None`: the classes of pentd.
+        classes: Option<Box<Classes>>,
     },
 }
 
@@ -427,11 +428,11 @@ impl Hub {
         match message {
             Message::Hold(hold) => self.hold(role, outbox, hold),
             Message::Ask(ask) => {
-                let Role::Session { id, key, home } = role else {
+                let Role::Session { id, key, classes } = role else {
                     reject(outbox, None, RejectReason::NotPermitted);
                     return;
                 };
-                self.ask(*id, key, home.as_deref(), outbox, ask);
+                self.ask(*id, key, classes.as_deref(), outbox, ask);
             }
             Message::Answer(answer) => {
                 if matches!(role, Role::Session { .. }) {
@@ -565,6 +566,15 @@ impl Hub {
             Hold::Run { key, command, home } => {
                 // The run read the settings at its start: so does pentd.
                 self.reload_classes();
+                // A run with another home gets its classes one time here,
+                // not again for each question.
+                let classes = home.and_then(|home| {
+                    self.classes
+                        .read()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .clone()
+                        .map(|classes| Box::new(classes.with_home(home.as_path())))
+                });
                 let mut state = self.lock();
                 // A code that no live session and no list of refusals has.
                 let id = SessionId(random::fresh(|v| {
@@ -576,36 +586,32 @@ impl Hub {
                 if let Some(info) = state.denials.info(id) {
                     broadcast(&mut state.watchers, &Batch::of(&Message::Session(info)));
                 }
-                Role::Session {
-                    id,
-                    key,
-                    home: home.map(|h| h.as_path().to_path_buf()),
-                }
+                Role::Session { id, key, classes }
             }
         };
     }
 
     /// Queue the question `ask` of the session `session`. pentd replaces
-    /// the class and the menu of the ask with its own, from its classes and
-    /// the home directory of the run (`home`). An access in the pent class
-    /// gets `NoAnswer`: nobody answers it.
+    /// the class and the menu of the ask with its own, from the classes of
+    /// the session (`session_classes`) or else its own classes. An access
+    /// in the pent class gets `NoAnswer`: nobody answers it.
     fn ask(
         self: &Arc<Self>,
         session: SessionId,
         key: &RuleKey,
-        home: Option<&std::path::Path>,
+        session_classes: Option<&Classes>,
         outbox: &Outbox,
         mut ask: pent_profile::Ask,
     ) {
-        let classes = self
-            .classes
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone();
-        let decided = classes.map(|classes| match home {
-            Some(home) => classes.with_home(home).decide(&ask.request),
-            None => classes.decide(&ask.request),
-        });
+        let decided = match session_classes {
+            Some(classes) => Some(classes.decide(&ask.request)),
+            None => self
+                .classes
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .as_ref()
+                .map(|classes| classes.decide(&ask.request)),
+        };
         let Some(decided) = decided else {
             reject(outbox, None, RejectReason::NoAnswer);
             return;
@@ -1522,6 +1528,27 @@ mod tests {
                 ..
             })]
         ));
+    }
+
+    /// The classes of a session with another home are built one time, at
+    /// the hold; a session with no home uses the classes of pentd.
+    #[tokio::test]
+    async fn a_session_gets_its_classes_at_the_hold() {
+        let hub = hub_with(None);
+        for (home, own) in [(None, false), (Some("/srv/alt"), true)] {
+            let (session, _rx, _c) = Outbox::new();
+            let mut role = Role::Client;
+            let hold = Hold::Run {
+                key: "cargo".parse().unwrap(),
+                command: vec![],
+                home: home.map(|h| pent_profile::RulePath::new(h).unwrap()),
+            };
+            hub.handle(&mut role, &session, Message::Hold(hold)).await;
+            assert!(
+                matches!(&role, Role::Session { classes, .. } if classes.is_some() == own),
+                "{home:?}: {role:?}"
+            );
+        }
     }
 
     /// A session with another home directory (`pent run --env HOME=...`)
