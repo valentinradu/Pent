@@ -81,10 +81,15 @@ fn generic_key_warning(key: &RuleKey, flag: Option<&str>) -> Option<String> {
 /// A failure does not stop the run: without pentd, the rules still apply
 /// (`docs/design/pent.md`, section 2), and each question gets the error of
 /// a refusal.
-fn hold_pentd(key: &RuleKey, command: &[String]) -> Option<crate::daemon::client::Session> {
+fn hold_pentd(
+    key: &RuleKey,
+    command: &[String],
+    home: Option<&Path>,
+) -> Option<crate::daemon::client::Session> {
     let hold = pent_profile::Hold::Run {
         key: key.clone(),
         command: command.to_vec(),
+        home: home.and_then(|h| pent_profile::RulePath::new(h.to_path_buf()).ok()),
     };
     let runtime = pent_settings::RuntimeDir::from_env();
     match crate::daemon::client::Session::connect(&runtime, hold) {
@@ -112,10 +117,20 @@ pub(crate) async fn run(args: RunArgs, cwd: PathBuf) -> Result<(), CliError> {
         .transpose()?;
     let rules = RuleStore::open_default()?.load(&key)?;
     let settings = ConfigLoader::load(&cwd, pent_settings::PentDirs::from_env().as_ref())?;
+    let mut env_map = build_run_env(&args.env);
+    // The home directory of the environment of the program: the FUSE area,
+    // the classes and the questions in pentd use it.
+    let run_home = env_map
+        .get("HOME")
+        .map(PathBuf::from)
+        .or_else(dirs::home_dir);
     // After the settings and the rules: a run that fails on them starts no
     // pentd.
-    let classes = dirs::home_dir()
-        .map(|home| crate::daemon::classes::Classes::of_user(&home, &settings.advisor));
+    let classes = run_classes(
+        dirs::home_dir().as_deref(),
+        run_home.as_deref(),
+        &settings.advisor,
+    );
     let grants = Grants::of(&rules, classes.as_ref(), Path::is_dir);
     let flag_ports = open_flag_ports(&args.localhost, classes.as_ref());
     // The flag layer takes the workspace as the user wrote it, and the
@@ -130,9 +145,8 @@ pub(crate) async fn run(args: RunArgs, cwd: PathBuf) -> Result<(), CliError> {
         written_workspace.as_deref(),
         classes,
         rules,
-        hold_pentd(&key, &args.command),
+        hold_pentd(&key, &args.command, run_home.as_deref()),
     ));
-    let mut env_map = build_run_env(&args.env);
     // `agent.sock` (design, section 9): the agent reads the refusals of the
     // run, and it can deny or skip a question of the run. Without a sandbox
     // the program reaches pentd anyway, so it gets no socket.
@@ -154,11 +168,7 @@ pub(crate) async fn run(args: RunArgs, cwd: PathBuf) -> Result<(), CliError> {
     let areas = if args.no_sandbox {
         Vec::new()
     } else {
-        let home = env_map
-            .get("HOME")
-            .map(PathBuf::from)
-            .or_else(dirs::home_dir);
-        pent_sandbox::default_fuse_areas(home.as_deref())
+        pent_sandbox::default_fuse_areas(run_home.as_deref())
     };
     let in_area = |target: &pent_profile::Target| match target {
         pent_profile::Target::File { width, .. } => {
@@ -597,6 +607,22 @@ fn merge_domains(rules: &[String], allow: &[String]) -> Vec<String> {
     domains
 }
 
+/// The classes of a run: the real home directory of the user (`real`) and
+/// the home directory of the environment of the program (`run`, the FUSE
+/// area). Both keep their guards, and the strictest class wins. `None`
+/// when no home directory is known.
+fn run_classes(
+    real: Option<&Path>,
+    run: Option<&Path>,
+    advisor: &pent_settings::AdvisorSettings,
+) -> Option<crate::daemon::classes::Classes> {
+    let classes = crate::daemon::classes::Classes::of_user(real.or(run)?, advisor);
+    Some(match run {
+        Some(run) => classes.with_home(run),
+        None => classes,
+    })
+}
+
 /// Parse `KEY=VALUE` and bare `KEY` env entries; return a merged env map.
 fn build_run_env(args_env: &[String]) -> HashMap<String, String> {
     let mut allowlist_keys: Vec<String> = Vec::new();
@@ -999,6 +1025,34 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// The classes of a run guard the home of its environment (the FUSE
+    /// area) and the real home directory of the user.
+    #[test]
+    fn the_classes_of_a_run_guard_both_homes() -> Result<(), Box<dyn std::error::Error>> {
+        let advisor = pent_settings::AdvisorSettings::default();
+        let classes = run_classes(
+            Some(Path::new("/home/u")),
+            Some(Path::new("/srv/alt")),
+            &advisor,
+        )
+        .ok_or("no classes")?;
+        for path in ["/srv/alt/.ssh/id_ed25519", "/home/u/.ssh/id_ed25519"] {
+            let request = pent_profile::Request::File {
+                kind: pent_profile::FileKind::Read,
+                path: pent_profile::RulePath::new(path)?,
+            };
+            assert!(
+                matches!(
+                    classes.decide(&request).0,
+                    pent_profile::Class::Sensitive(_)
+                ),
+                "{path} is not sensitive"
+            );
+        }
+        assert!(run_classes(None, None, &advisor).is_none());
+        Ok(())
     }
 
     #[test]

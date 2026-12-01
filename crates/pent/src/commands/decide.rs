@@ -33,12 +33,14 @@ use crate::daemon::client::{self, Session};
 struct Answers {
     rules: RuleSet,
     questions: Vec<QuestionId>,
+    /// The same questions, for a quick check of a verdict that came before.
+    kept: std::collections::HashSet<QuestionId>,
 }
 
 impl Answers {
     /// Keep the verdict `verdict`, one time for each question.
     fn keep(&mut self, verdict: &pent_profile::Verdict) {
-        if self.questions.contains(&verdict.id) {
+        if !self.kept.insert(verdict.id) {
             return;
         }
         self.rules.rules.push(Rule {
@@ -106,6 +108,7 @@ impl Decider {
             answers: Mutex::new(Answers {
                 rules: answers,
                 questions: Vec::new(),
+                kept: std::collections::HashSet::new(),
             }),
             classes,
             session,
@@ -189,7 +192,8 @@ impl Decider {
             }
         }
         let decision = decide_in(&answers.rules, &access, sensitive)?;
-        // The event names one answer that alone gives the same decision.
+        // The event names one answer that alone gives the same decision:
+        // the first that covers the access with that decision, in one pass.
         // For a sensitive access, only an exact answer allows, but a deny
         // of any width refuses (see `decide_in`).
         answers
@@ -198,11 +202,9 @@ impl Decider {
             .iter()
             .zip(&answers.questions)
             .find(|(rule, _)| {
-                (decision == Decision::Deny || !sensitive || is_exact(&rule.target))
-                    && answers
-                        .rules
-                        .decide_where(&access, |r| std::ptr::eq(r, *rule))
-                        == Some(decision)
+                rule.decision == decision
+                    && (decision == Decision::Deny || !sensitive || is_exact(&rule.target))
+                    && rule.covers(&access)
             })
             .map(|(_, question)| DecidedBy::Answer {
                 question: *question,
@@ -1433,6 +1435,75 @@ mod tests {
                 question: QuestionId(3),
                 decision: Decision::Allow
             })
+        );
+    }
+
+    /// The answers keep each question one time, and the cause of a
+    /// decision is the first answer that covers the access with that
+    /// decision. Many answers stay quick: no step is quadratic.
+    #[test]
+    fn many_answers_keep_each_question_once_and_name_the_cause() {
+        let chain = Decider::new(set(vec![]), set(vec![]), classes(), None);
+        let verdict = |id: u64, width: PathWidth, decision: Decision| Verdict {
+            id: QuestionId(id),
+            decision,
+            target: Target::File {
+                kind: FileKind::Read,
+                width,
+            },
+            scope: Scope::Run,
+            source: Source::Human,
+        };
+        let started = std::time::Instant::now();
+        {
+            let mut answers = chain.answers.lock().unwrap();
+            answers.keep(&verdict(
+                1,
+                PathWidth::Subtree(path("/home/u/p")),
+                Decision::Allow,
+            ));
+            answers.keep(&verdict(
+                2,
+                PathWidth::Exact(path("/home/u/p/x")),
+                Decision::Deny,
+            ));
+            for id in 3..5_003 {
+                let width = PathWidth::Exact(path(&format!("/home/u/many/{id}")));
+                answers.keep(&verdict(id, width.clone(), Decision::Allow));
+                // A verdict that comes again is no new answer.
+                answers.keep(&verdict(id, width, Decision::Allow));
+            }
+            assert_eq!(answers.questions.len(), 5_002);
+            assert_eq!(answers.rules.rules.len(), 5_002);
+        }
+        // The exact deny wins, and it is the cause.
+        assert_eq!(
+            chain.known(&read("/home/u/p/x")),
+            Some(DecidedBy::Answer {
+                question: QuestionId(2),
+                decision: Decision::Deny
+            })
+        );
+        assert_eq!(
+            chain.known(&read("/home/u/p/y")),
+            Some(DecidedBy::Answer {
+                question: QuestionId(1),
+                decision: Decision::Allow
+            })
+        );
+        for id in (3..5_003).step_by(97) {
+            assert_eq!(
+                chain.known(&read(&format!("/home/u/many/{id}"))),
+                Some(DecidedBy::Answer {
+                    question: QuestionId(id),
+                    decision: Decision::Allow
+                })
+            );
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "{:?}",
+            started.elapsed()
         );
     }
 

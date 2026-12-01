@@ -460,6 +460,13 @@ impl AccessPolicy {
         }
     }
 
+    /// The policy with one more rule: `access` beneath `path`.
+    #[cfg(test)]
+    pub(crate) fn with_rule(mut self, path: &Path, access: u64) -> Self {
+        self.add_rule(path, access);
+        self
+    }
+
     /// Tell the policy which paths the overlay shows.
     ///
     /// `roots` are the mount points and `shown` is the accessible set that
@@ -536,13 +543,18 @@ impl AccessPolicy {
 
     /// The rights at `path` in the FUSE area `area`: without the rules on
     /// the paths of `skip`, and without a rule that only lists
-    /// ([`access::TRAVERSAL`]) on a parent of the area. The default paths
-    /// list each directory from `/`; in an area a listing asks instead.
+    /// ([`access::TRAVERSAL`]) on the area or a parent of it. The default
+    /// paths list each directory from `/`, and a rule below the area lists
+    /// each of its parents, the area root too, only so that Landlock lets
+    /// the program walk to it. In an area a lookup needs no right, and such
+    /// a listing right would cover each directory of the area (`~/.ssh`,
+    /// `~/.password-store`): a listing asks instead, and an explicit `list`
+    /// rule still decides through the rules of the chain.
     pub(crate) fn rights_in_area(&self, path: &Path, area: &Path, skip: &[PathBuf]) -> u64 {
         self.rules
             .iter()
             .filter(|(p, _)| path.starts_with(p) && !skip.contains(p))
-            .filter(|(p, a)| !(*a == access::TRAVERSAL && area.starts_with(p) && area != p))
+            .filter(|(p, a)| !(*a == access::TRAVERSAL && area.starts_with(p)))
             .fold(0, |acc, (_, a)| acc | a)
     }
 
@@ -4017,6 +4029,34 @@ pub(crate) fn spawn_linux(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A rule below the home area lists each parent, the area root too, so
+    /// that Landlock lets the program walk to it. In the area such a right
+    /// covers no listing: not of `~/.ssh`, and not of the home directory.
+    #[test]
+    fn a_listing_right_on_the_area_root_lists_nothing_in_the_area() {
+        let home = Path::new("/home/u");
+        let mut policy = AccessPolicy::for_fuse();
+        policy.add_rule(Path::new("/home"), access::TRAVERSAL);
+        policy.add_rule(home, access::TRAVERSAL);
+        policy.add_rule(&home.join("proj/file"), access::READ_FILE);
+        for dir in [
+            home.join(".ssh"),
+            home.join(".password-store"),
+            home.to_path_buf(),
+        ] {
+            assert_eq!(
+                policy.rights_in_area(&dir, home, &[]) & access::READ_DIR,
+                0,
+                "{dir:?}"
+            );
+        }
+        // The rule of the file itself stays.
+        assert_ne!(
+            policy.rights_in_area(&home.join("proj/file"), home, &[]) & access::READ_FILE,
+            0
+        );
+    }
     use crate::SandboxPaths;
     use serial_test::serial;
     use tempfile::TempDir;

@@ -146,6 +146,9 @@ its test and `target_text`; step 7.9 removed the three.
 Step 7.7 changes the fields of `Advice` (one `note`, no choice and no
 width) and removes `Choice`; `protocol_line` did not run with it.
 
+The second review of step 7.9 adds the field `home` to `Hold::Run`;
+`protocol_line` did not run with it.
+
 The third review of step 7.1b moved the reader of the reply from
 `pent-proxy` into `pent` (`advisor/http.rs`), with its target, and added
 `is_complete` (now `ReplyEnd`), which `advisor_reply` does not read yet: the record of

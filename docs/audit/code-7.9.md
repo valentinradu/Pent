@@ -113,3 +113,29 @@ The review of step 7.9 (2026-11-30) gave 9 findings, each with a fix:
   does.
 - This report said that D2 was fixed with no true test; the test above is
   that test.
+
+## The second review of step 7.9
+
+The second review (2026-12-01) gave 9 findings, each with a fix:
+
+- A traversal rule on the root of a FUSE area (a rule on a file in the
+  home gives one to the home) listed `~/.ssh` with no question. The rule
+  now lists nothing in the area (KC-7).
+- A create that found a file of the host, or failed, kept the stand-in of
+  a sibling; a rename kept the stand-in of the destination, of an
+  exchange and of the children of a moved directory. A stand-in now holds
+  only for the file that the program made under its name (KC-5).
+- `agent.sock` wrote a reply with no limit, so a peer that did not read
+  kept its place. The write has the idle limit now (AG-7).
+- With no home directory, the grant check did not check the directories
+  of pent (D2).
+- The classes of `pent run` and of pentd used the real home, and the FUSE
+  area the home of the environment. Both now use both homes (QU-16): the
+  hold of a run carries its home.
+- The end of the read of an advisor reply parsed each interim reply
+  again at each read; it keeps its place now (AD-4).
+- The answers of a run checked a question again in a list, and they found
+  the cause of a decision in quadratic time; a set and one pass now
+  (RN-10).
+- Six `let _ =` in the FUSE server had no reason, and one in `lib.rs`;
+  each has a comment now. A comment has no test.

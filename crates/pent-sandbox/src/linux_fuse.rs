@@ -1228,6 +1228,44 @@ impl Tree {
         lock(&self.stand_ins).remove(path);
     }
 
+    /// Fix the stand-ins after a rename of `from` to `to`. A stand-in
+    /// holds only for the file that the program made under its name:
+    ///
+    /// - A failed rename gives `to` back its stand-in of before the call
+    ///   (`before`), so the check of the rename leaves no new stand-in.
+    /// - After a rename, `from`, `to` and each path below them hold other
+    ///   files, so their stand-ins go.
+    /// - `to` keeps the stand-in of the check of the rename only when the
+    ///   moved file had that answer already (`answer`: the target of the
+    ///   stand-in of `from`, or `from` itself). Else a file that the
+    ///   program can only delete gets the answer of another name.
+    fn move_stand_ins(
+        &self,
+        from: &Path,
+        to: &Path,
+        answer: &Path,
+        before: Option<PathBuf>,
+        done: bool,
+        exchange: bool,
+    ) {
+        let mut stand_ins = lock(&self.stand_ins);
+        if !done {
+            match before {
+                Some(target) => stand_ins.insert(to.to_path_buf(), target),
+                None => stand_ins.remove(to),
+            };
+            return;
+        }
+        let kept = stand_ins
+            .get(to)
+            .filter(|target| !exchange && target.as_path() == answer)
+            .cloned();
+        stand_ins.retain(|path, _| !path.starts_with(from) && !path.starts_with(to));
+        if let Some(target) = kept {
+            stand_ins.insert(to.to_path_buf(), target);
+        }
+    }
+
     /// The file whose answer the new name `name` in the directory `dir`
     /// gets: the longest candidate (see [`sibling_candidates`]) that is a
     /// regular file in the directory, or that a grant lets the program
@@ -1427,11 +1465,11 @@ impl Tree {
         let (Some(dir), Some(notifier)) = (node, self.notifier.get()) else {
             return;
         };
-        // The kernel may know no entry and no cache for the name; an error
-        // of a notification then means nothing.
         if name.is_empty() {
             // An event of the directory itself.
             if mask & CHANGE != 0 {
+                // The kernel may have no cache of the directory; the error
+                // then means nothing.
                 let _ = notifier.inval_inode(INodeNo(dir), 0, 0);
             }
             return;
@@ -1439,6 +1477,8 @@ impl Tree {
         if mask & (APPEAR | GONE) != 0 {
             drop_entry(notifier, dir, name);
             // The directory changed too (its times, its links, its list).
+            // The kernel may have no cache of it; the error then means
+            // nothing.
             let _ = notifier.inval_inode(INodeNo(dir), 0, 0);
         }
         if mask & (CHANGE | GONE) != 0 {
@@ -1447,7 +1487,8 @@ impl Tree {
                 .get(&(dir, name.to_owned()))
                 .copied();
             if let Some(file) = file {
-                // The attributes and each page of the file.
+                // The attributes and each page of the file. The kernel may
+                // have no cache of the file; the error then means nothing.
                 let _ = notifier.inval_inode(INodeNo(file), 0, 0);
             }
         }
@@ -1471,10 +1512,12 @@ impl Tree {
         // a notification then means nothing.
         for ((dir, name), file) in &entries {
             drop_entry(notifier, *dir, name);
+            // No cache of the node: the error means nothing.
             let _ = notifier.inval_inode(INodeNo(*file), 0, 0);
         }
         let dirs: Vec<u64> = lock(&watches.maps).by_node.keys().copied().collect();
         for dir in dirs {
+            // No cache of the directory: the error means nothing.
             let _ = notifier.inval_inode(INodeNo(dir), 0, 0);
             let Ok(fd) = self.fd(INodeNo(dir)) else {
                 continue;
@@ -1846,8 +1889,23 @@ impl Tree {
         } else {
             None
         };
+        // The answer of the moved file, and the stand-in of the destination
+        // before this call (see `move_stand_ins`).
+        let mut paths = None;
         if self.policy.is_some() {
             use crate::linux_landlock::access;
+            let (from_path, to_path) = (
+                self.path(parent)?.join(name),
+                self.path(newparent)?.join(newname),
+            );
+            let stand_ins = lock(&self.stand_ins);
+            let answer = stand_ins
+                .get(&from_path)
+                .cloned()
+                .unwrap_or_else(|| from_path.clone());
+            let before = stand_ins.get(&to_path).cloned();
+            drop(stand_ins);
+            paths = Some((from_path, to_path, answer, before));
             let (make, remove) = entry_rights(source.st_mode);
             let (mut on_from, mut on_to) = (remove, make);
             if let Some(target) = &target {
@@ -1890,14 +1948,18 @@ impl Tree {
                 flags.bits(),
             )
         };
-        if ret != 0 {
-            return Err(last_errno());
+        let moved = if ret == 0 { Ok(()) } else { Err(last_errno()) };
+        if let Some((from_path, to_path, answer, before)) = paths {
+            self.move_stand_ins(
+                &from_path,
+                &to_path,
+                &answer,
+                before,
+                moved.is_ok(),
+                exchange,
+            );
         }
-        if self.policy.is_some() {
-            if let Ok(dir_path) = self.path(parent) {
-                self.drop_stand_in(&dir_path.join(name));
-            }
-        }
+        moved?;
         // The paths below the moved node change.
         lock(&self.static_opens).clear();
         self.moved(key_of(&source), newparent, newname);
@@ -1980,6 +2042,8 @@ impl Tree {
         umask: u32,
         flags: i32,
     ) -> Result<(FileAttr, FileHandle), Errno> {
+        let path = self.path(parent)?.join(name);
+        let had_stand_in = lock(&self.stand_ins).contains_key(&path);
         self.require(
             caller,
             parent,
@@ -1987,6 +2051,33 @@ impl Tree {
             crate::linux_landlock::access::MAKE_REG | open_rights(flags),
             pent_profile::FsOp::Create,
         )?;
+        // A stand-in that this create made holds only for a file that the
+        // create makes: a file of the host never takes the answer of another
+        // name, and a failed create leaves no stand-in behind.
+        let made_stand_in = !had_stand_in && lock(&self.stand_ins).contains_key(&path);
+        let result = self.create_checked(caller, parent, name, mode, umask, flags, made_stand_in);
+        if made_stand_in && !matches!(result, Ok((_, _, true))) {
+            self.drop_stand_in(&path);
+        }
+        result.map(|(attr, fh, _)| (attr, fh))
+    }
+
+    /// The open of `create`, after its check. On `EEXIST` with no
+    /// `O_EXCL` it opens the file of the host, after a check of that open
+    /// as the open of an existing file when the check of the create used
+    /// a stand-in (`made_stand_in`). Returns the attributes, the handle,
+    /// and true when the call made the file.
+    #[allow(clippy::too_many_arguments)] // the arguments of `create`, and one flag
+    fn create_checked(
+        &self,
+        caller: Caller,
+        parent: INodeNo,
+        name: &OsStr,
+        mode: u32,
+        umask: u32,
+        flags: i32,
+        made_stand_in: bool,
+    ) -> Result<(FileAttr, FileHandle, bool), Errno> {
         let cname = component(name)?;
         let dir = self.fd(parent)?;
         let mode = mode & !umask & 0o7777;
@@ -2007,6 +2098,18 @@ impl Tree {
             Ok(file) => (file, true),
             // A host process made the name after the lookup of the kernel.
             Err(e) if e == Errno::EEXIST && flags & libc::O_EXCL == 0 => {
+                if made_stand_in {
+                    // The file of the host gets its own answer, not the one
+                    // of the sibling.
+                    self.drop_stand_in(&self.path(parent)?.join(name));
+                    self.require(
+                        caller,
+                        parent,
+                        Some(name),
+                        open_rights(flags),
+                        pent_profile::FsOp::Write,
+                    )?;
+                }
                 // SAFETY: `name` is NUL-terminated.
                 // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
                 let file = owned(unsafe { libc::openat(dir.as_raw_fd(), cname.as_ptr(), base) })?;
@@ -2021,7 +2124,7 @@ impl Tree {
         }
         let node = open_path(dir.as_fd(), &cname)?;
         let attr = self.entry(node, parent, name)?;
-        Ok((attr, self.add_file(File::from(file))))
+        Ok((attr, self.add_file(File::from(file)), created))
     }
 
     fn read(&self, fh: FileHandle, offset: u64, size: u32) -> Result<Vec<u8>, Errno> {
@@ -2305,6 +2408,7 @@ impl Filesystem for FuseTree {
             .capabilities()
             .contains(InitFlags::FUSE_HAS_EXPIRE_ONLY)
         {
+            // The kernel offers the flag, so the call cannot fail.
             let _ = config.add_capabilities(InitFlags::FUSE_HAS_EXPIRE_ONLY);
         }
         Ok(())
@@ -2985,6 +3089,171 @@ pub(crate) mod tests {
         assert_eq!(stdout(&out), "refused\nwritten\n");
         assert!(!t.real.join("early").exists());
         assert_eq!(std::fs::read_to_string(t.real.join("late"))?, "b");
+        Ok(())
+    }
+
+    /// A tree of the area `area` with the grants `grants`, no decider and
+    /// no mount: a test calls its operations directly.
+    fn policy_tree(
+        area: &Path,
+        grants: crate::linux::AccessPolicy,
+    ) -> Result<Tree, Box<dyn std::error::Error>> {
+        let policy = AreaPolicy {
+            area: area.to_path_buf(),
+            grants: Arc::new(grants),
+            private_above: Vec::new(),
+            shared: Arc::new(FileContext {
+                decider: None,
+                events: None,
+                proc_dir: None,
+                grafter: Arc::new(crate::linux_graft::Grafter::for_test()?),
+                grafted: Mutex::new(std::collections::HashSet::new()),
+            }),
+        };
+        let root = OwnedFd::from(std::fs::File::open(area)?);
+        Ok(Tree::new(root, Some(policy))?)
+    }
+
+    /// A rename keeps a stand-in only for the file that had its answer
+    /// already: a moved file, an exchange and the children of a moved
+    /// directory lose theirs, and a failed rename leaves none.
+    #[test]
+    fn a_rename_keeps_no_stand_in_for_another_file() -> TestResult {
+        use crate::linux_landlock::access;
+        let tmp = tempfile::tempdir()?;
+        let area = std::fs::canonicalize(tmp.path())?;
+        for file in ["notes.txt", "secret", "secret2", "notes.txt.bak", "other"] {
+            std::fs::write(area.join(file), format!("{file}\n"))?;
+        }
+        std::fs::create_dir(area.join("d"))?;
+        let grants = crate::linux::AccessPolicy::for_fuse()
+            .with_rule(&area.join("notes.txt"), access::ALL_NO_EXECUTE)
+            .with_rule(&area.join("other"), access::ALL_NO_EXECUTE)
+            .with_rule(&area.join("d"), access::ALL_NO_EXECUTE)
+            .with_rule(&area.join("e"), access::ALL_NO_EXECUTE)
+            .with_rule(&area.join("secret"), access::REMOVE_FILE)
+            .with_rule(&area.join("secret2"), access::REMOVE_FILE);
+        let tree = policy_tree(&area, grants)?;
+        let root = INodeNo::ROOT;
+        let none = RenameFlags::empty();
+        let stand_in = |name: &str| lock(&tree.stand_ins).get(&area.join(name)).cloned();
+        let name = OsStr::new;
+        let rename = |from: &str, to: &str, flags: RenameFlags| {
+            tree.rename(Caller(0), root, name(from), root, name(to), flags)
+                .map_err(|e| format!("the rename of {from} to {to}: {e:?}"))
+        };
+
+        // A file that the program may only delete, moved to a sibling
+        // name: the sibling does not get the answer of `notes.txt`.
+        rename("secret", "notes.txt~", none)?;
+        assert_eq!(stand_in("notes.txt~"), None);
+        let read = tree.require(
+            Caller(0),
+            root,
+            Some(name("notes.txt~")),
+            access::READ_FILE,
+            pent_profile::FsOp::Read,
+        );
+        assert!(
+            matches!(read, Err(e) if e == Errno::EACCES),
+            "the moved file got the answer of its sibling"
+        );
+
+        // The backup of an editor: `notes.txt` itself keeps its answer.
+        rename("notes.txt", "notes.txt~", none)?;
+        assert_eq!(stand_in("notes.txt~"), Some(area.join("notes.txt")));
+
+        // An exchange: both paths hold other files now.
+        rename("notes.txt~", "other", RenameFlags::RENAME_EXCHANGE)?;
+        assert_eq!((stand_in("notes.txt~"), stand_in("other")), (None, None));
+
+        // A failed rename leaves no stand-in.
+        let failed = tree.rename(
+            Caller(0),
+            root,
+            name("secret2"),
+            root,
+            name("notes.txt.bak"),
+            RenameFlags::RENAME_NOREPLACE,
+        );
+        assert!(
+            matches!(failed, Err(e) if e == Errno::EEXIST),
+            "the rename did not fail"
+        );
+        assert_eq!(stand_in("notes.txt.bak"), None);
+
+        // The children of a moved directory.
+        lock(&tree.stand_ins).insert(area.join("d/x.tmp"), area.join("d/x"));
+        rename("d", "e", none)?;
+        assert!(
+            lock(&tree.stand_ins).is_empty(),
+            "{:?}",
+            lock(&tree.stand_ins)
+        );
+        Ok(())
+    }
+
+    /// A stand-in holds only for a file that the create makes. A file
+    /// that the host makes between the lookup and the create gets its own
+    /// answer, and a create that fails keeps no stand-in.
+    #[test]
+    fn a_file_of_the_host_never_takes_the_answer_of_its_sibling() -> TestResult {
+        use crate::linux_landlock::access;
+        let tmp = tempfile::tempdir()?;
+        let area = std::fs::canonicalize(tmp.path())?;
+        std::fs::write(area.join("notes.txt"), "notes\n")?;
+        // The host makes the sibling after the lookup of the program.
+        std::fs::write(area.join("notes.txt~"), "host\n")?;
+        let grants = crate::linux::AccessPolicy::for_fuse()
+            .with_rule(&area.join("notes.txt"), access::ALL_NO_EXECUTE);
+        let tree = policy_tree(&area, grants)?;
+        let flags = libc::O_CREAT | libc::O_WRONLY | libc::O_TRUNC;
+        let made = tree.create(
+            Caller(0),
+            INodeNo::ROOT,
+            OsStr::new("notes.txt~"),
+            0o644,
+            0,
+            flags,
+        );
+        assert!(
+            matches!(made, Err(e) if e == Errno::EACCES),
+            "the file of the host opened"
+        );
+        assert!(lock(&tree.stand_ins).is_empty());
+        assert_eq!(std::fs::read_to_string(area.join("notes.txt~"))?, "host\n");
+
+        // The host refuses the create: no stand-in stays.
+        std::fs::set_permissions(&area, std::fs::Permissions::from_mode(0o555))?;
+        let made = tree.create(
+            Caller(0),
+            INodeNo::ROOT,
+            OsStr::new("notes.txt.tmp"),
+            0o644,
+            0,
+            flags,
+        );
+        std::fs::set_permissions(&area, std::fs::Permissions::from_mode(0o755))?;
+        if made.is_ok() {
+            eprintln!("skip: the host lets this user write in a read-only directory");
+            return Ok(());
+        }
+        assert!(lock(&tree.stand_ins).is_empty());
+
+        // A create that makes the file keeps its stand-in.
+        let made = tree.create(
+            Caller(0),
+            INodeNo::ROOT,
+            OsStr::new("notes.txt.tmp"),
+            0o644,
+            0,
+            flags,
+        );
+        assert!(made.is_ok(), "the create of the sibling failed");
+        assert_eq!(
+            lock(&tree.stand_ins).get(&area.join("notes.txt.tmp")),
+            Some(&area.join("notes.txt"))
+        );
         Ok(())
     }
 

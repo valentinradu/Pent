@@ -537,6 +537,12 @@ struct Rank {
 }
 
 impl Rule {
+    /// Return true if this rule covers `access`, at any rank.
+    #[must_use]
+    pub fn covers(&self, access: &Access<'_>) -> bool {
+        self.matches(access).is_some()
+    }
+
     /// Return the rank of the match if this rule covers `access`.
     fn matches(&self, access: &Access<'_>) -> Option<Rank> {
         match (&self.target, access) {

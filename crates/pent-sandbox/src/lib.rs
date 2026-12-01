@@ -174,6 +174,7 @@ pub fn spawn_watched(
     }
     #[cfg(not(target_os = "linux"))]
     {
+        // Pent runs on Linux only: the arguments have no use here.
         let _ = (config, options, cmd, args);
         Err(SandboxError::UnsupportedPlatform)
     }
@@ -262,17 +263,21 @@ pub fn spawn_sandboxed(
         let path_env = config.env.get("PATH").map_or("", String::as_str);
         if let Some(found) = find_in_path(cmd, path_env) {
             let canonical = std::fs::canonicalize(&found).unwrap_or_else(|_| found.clone());
-            let home = config
+            // The home directory of the environment of the program (its
+            // FUSE area) and the real one: both keep their guards.
+            let homes: Vec<std::path::PathBuf> = config
                 .env
                 .get("HOME")
                 .map(std::path::PathBuf::from)
-                .or_else(dirs::home_dir);
+                .into_iter()
+                .chain(dirs::home_dir())
+                .collect();
             let mut pent_dirs = vec![pent_settings::RuntimeDir::from_env().path().to_path_buf()];
             if let Some(dirs) = pent_settings::PentDirs::from_env() {
                 pent_dirs.push(dirs.config);
                 pent_dirs.push(dirs.state);
             }
-            let check = GrantCheck::new(home.as_deref(), &config.cwd, &pent_dirs);
+            let check = GrantCheck::new(&homes, &config.cwd, &pent_dirs);
             for dir in binary_grant_dirs(&found, &canonical, &check) {
                 let s = dir.to_string_lossy().into_owned();
                 if !effective_config.paths.execute.contains(&s) {
@@ -334,39 +339,55 @@ fn find_in_path(cmd: &str, path_env: &str) -> Option<std::path::PathBuf> {
         .find(|p| p.is_file())
 }
 
-/// The check of an automatic grant: the home directory and the working
+/// The check of an automatic grant: the home directories and the working
 /// directory of the run, and the classes of pentd with the real directories
 /// of pent. One check serves each candidate directory of one spawn.
 pub(crate) struct GrantCheck {
-    home: Option<std::path::PathBuf>,
+    homes: Vec<std::path::PathBuf>,
     cwd: std::path::PathBuf,
-    classes: Option<pent_profile::Classifier>,
+    /// The resolved directories of pent. The check uses them also when no
+    /// home directory is known.
+    pent_dirs: Vec<std::path::PathBuf>,
+    /// The classes of each home directory.
+    classes: Vec<pent_profile::Classifier>,
 }
 
 impl GrantCheck {
-    /// A check for the home directory `home`, the working directory `cwd`
-    /// and the directories of pent `pent_dirs` (as `XDG_CONFIG_HOME`,
-    /// `XDG_STATE_HOME` and the runtime directory place them). The home
+    /// A check for the home directories `homes` (the one of the
+    /// environment of the program and the real one), the working directory
+    /// `cwd` and the directories of pent `pent_dirs` (as `XDG_CONFIG_HOME`,
+    /// `XDG_STATE_HOME` and the runtime directory place them). Each home
     /// directory is resolved, as each candidate directory is.
     pub(crate) fn new(
-        home: Option<&std::path::Path>,
+        homes: &[std::path::PathBuf],
         cwd: &std::path::Path,
         pent_dirs: &[std::path::PathBuf],
     ) -> Self {
         let cwd = cwd.to_path_buf();
-        let home = home.map(|h| resolve_dir(&cwd, h));
+        let mut resolved: Vec<std::path::PathBuf> = Vec::new();
+        for home in homes.iter().map(|h| resolve_dir(&cwd, h)) {
+            if !resolved.contains(&home) {
+                resolved.push(home);
+            }
+        }
         let dirs: Vec<std::path::PathBuf> =
             pent_dirs.iter().map(|d| resolve_dir(&cwd, d)).collect();
-        let classes = home
-            .as_deref()
-            .map(|h| pent_profile::Classifier::new(h, &dirs));
-        Self { home, cwd, classes }
+        let classes = resolved
+            .iter()
+            .map(|h| pent_profile::Classifier::new(h, &dirs))
+            .collect();
+        Self {
+            homes: resolved,
+            cwd,
+            pent_dirs: dirs,
+            classes,
+        }
     }
 
     /// Return true if an automatic grant on `dir` (resolved) is too broad.
     ///
-    /// A grant is too broad if `dir` is `/`, `$HOME`, an ancestor of
-    /// `$HOME`, a direct child of `$HOME` (for example `~/.cargo` or
+    /// A grant is too broad if `dir` is `/`, or, for each home directory,
+    /// `$HOME`, an ancestor of `$HOME`, a direct child of `$HOME` (for example `~/.cargo` or
     /// `~/.bun`, which can hold credentials), or a directory that holds a
     /// location that the guard list keeps from an exec (and so from a
     /// read): a credential, a directory of pent. The grant is an exec
@@ -374,18 +395,20 @@ impl GrantCheck {
     /// (`~/.local/bin`, a file that runs code later) can get it. The guard
     /// list is the one of the classes of pentd
     /// (`Classifier::subtree_holds_guard_for`), with the same directories
-    /// of pent, so the two cannot disagree.
+    /// of pent, so the two cannot disagree. A directory of pent, a parent
+    /// of one or a directory inside one is too broad also when no home
+    /// directory is known.
     fn is_too_broad(&self, dir: &std::path::Path) -> bool {
-        if dir.parent().is_none() {
+        let pent = |d: &std::path::PathBuf| d.starts_with(dir) || dir.starts_with(d);
+        if dir.parent().is_none() || self.pent_dirs.iter().any(pent) {
             return true;
         }
-        let (Some(home), Some(classes)) = (&self.home, &self.classes) else {
-            return false;
-        };
-        home.starts_with(dir)
-            || dir.parent() == Some(home.as_path())
-            || classes.subtree_holds_guard_for(dir, pent_profile::FileKind::Exec)
-            || classes.holds_pent_dir(dir)
+        self.homes.iter().zip(&self.classes).any(|(home, classes)| {
+            home.starts_with(dir)
+                || dir.parent() == Some(home.as_path())
+                || classes.subtree_holds_guard_for(dir, pent_profile::FileKind::Exec)
+                || classes.holds_pent_dir(dir)
+        })
     }
 }
 
@@ -836,7 +859,7 @@ mod tests {
     /// A check for the home `/home/u`, run from `/home/u/proj`, with the
     /// directories of pent at their default places.
     fn check_of(home: &std::path::Path) -> GrantCheck {
-        GrantCheck::new(Some(home), &home.join("proj"), &[])
+        GrantCheck::new(&[home.to_path_buf()], &home.join("proj"), &[])
     }
 
     /// A directory that holds a location of the guard list gets no grant:
@@ -874,21 +897,74 @@ mod tests {
         std::fs::create_dir_all(home.join(".ssh"))?;
         std::fs::create_dir_all(home.join("proj"))?;
         std::os::unix::fs::symlink(home.join(".ssh"), home.join("proj/tools"))?;
-        let check = GrantCheck::new(Some(&home), &home, &[]);
+        let check = GrantCheck::new(std::slice::from_ref(&home), &home, &[]);
         let script = std::path::Path::new("./script.sh");
         assert!(binary_grant_dirs(script, script, &check).is_empty());
         let linked = std::path::Path::new("proj/tools/missing");
-        let in_proj = GrantCheck::new(Some(&home), &home, &[]);
+        let in_proj = GrantCheck::new(std::slice::from_ref(&home), &home, &[]);
         assert!(binary_grant_dirs(linked, linked, &in_proj).is_empty());
         let pent = home.join("dot/config/pent");
         std::fs::create_dir_all(&pent)?;
         std::fs::create_dir_all(home.join("dot/config/bin"))?;
-        let moved = GrantCheck::new(Some(&home), &home, std::slice::from_ref(&pent));
+        let moved = GrantCheck::new(
+            std::slice::from_ref(&home),
+            &home,
+            std::slice::from_ref(&pent),
+        );
         let tool = home.join("dot/config/bin/tool");
         let dirs = binary_grant_dirs(&tool, &tool, &moved);
         assert!(
             !dirs.iter().any(|d| pent.starts_with(d)),
             "a grant covers the directory of pent: {dirs:?}"
+        );
+        Ok(())
+    }
+
+    /// With `--env HOME=...`, the real home directory keeps its guards
+    /// too: the check knows both homes.
+    #[test]
+    fn a_grant_checks_each_home_directory() {
+        let (run, real) = (
+            std::path::Path::new("/srv/alt"),
+            std::path::Path::new("/home/u"),
+        );
+        let check = GrantCheck::new(&[run.to_path_buf(), real.to_path_buf()], real, &[]);
+        for home in [run, real] {
+            for dir in [".ssh", ".config/gh", ""] {
+                let tool = home.join(dir).join("tool");
+                assert!(
+                    binary_grant_dirs(&tool, &tool, &check).is_empty(),
+                    "{} got a grant",
+                    tool.display()
+                );
+            }
+        }
+    }
+
+    /// With no home directory, the directories of pent still get no
+    /// grant.
+    #[test]
+    fn a_grant_without_a_home_never_covers_a_directory_of_pent() -> TestResult {
+        let temp = tempfile::tempdir()?;
+        let base = std::fs::canonicalize(temp.path())?;
+        let pent = base.join("run/pent");
+        std::fs::create_dir_all(pent.join("bin"))?;
+        std::fs::create_dir_all(base.join("tools"))?;
+        let check = GrantCheck::new(&[], &base, std::slice::from_ref(&pent));
+        for tool in [pent.join("bin/tool"), pent.join("tool")] {
+            let dirs = binary_grant_dirs(&tool, &tool, &check);
+            assert!(
+                !dirs
+                    .iter()
+                    .any(|d| pent.starts_with(d) || d.starts_with(&pent)),
+                "a grant covers the directory of pent: {dirs:?}"
+            );
+        }
+        // Another directory still gets its grant.
+        let other = base.join("tools/tool");
+        assert_eq!(
+            binary_grant_dirs(&other, &other, &check),
+            [base.join("tools")]
         );
         Ok(())
     }
@@ -930,7 +1006,7 @@ mod tests {
         assert!(!dirs.iter().any(|d| d == Path::new("/home/u/.cargo")));
 
         // /bin/true: `/` is never granted.
-        let none = GrantCheck::new(None, Path::new("/"), &[]);
+        let none = GrantCheck::new(&[], Path::new("/"), &[]);
         let dirs = binary_grant_dirs(Path::new("/bin/true"), Path::new("/bin/true"), &none);
         assert!(!dirs.iter().any(|d| d == Path::new("/")));
     }
@@ -944,7 +1020,7 @@ mod tests {
         std::fs::write(pkg.join("package.json"), "{}")?;
         std::fs::write(pkg.join("dist/cli.js"), "")?;
         let bin = home.join(".npm-global/bin");
-        let check = GrantCheck::new(Some(&home), &home, &[]);
+        let check = GrantCheck::new(std::slice::from_ref(&home), &home, &[]);
         let dirs = binary_grant_dirs(&bin.join("tool"), &pkg.join("dist/cli.js"), &check);
         assert!(dirs.contains(&pkg), "package dir must be granted: {dirs:?}");
         assert!(dirs.contains(&bin));
