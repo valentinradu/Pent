@@ -10,7 +10,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph, Tabs, Wrap};
 use ratatui::Frame;
 
-use super::model::{KindFilter, Model, Tab};
+use super::model::{KindFilter, Model, Row, Tab};
 use crate::commands::answer::{context_lines, time_text, why_text};
 use crate::commands::rules::{count_text, rule_text};
 
@@ -42,7 +42,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, model: &Model) {
     frame.render_widget(Paragraph::new(text.to_string()), status);
     let keys = match model.tab() {
         Tab::Questions => {
-            "a allow  d deny  ←→ width  s scope  enter details  ↑↓ select  tab next  q quit"
+            "a allow  d deny  A/D group  ←→ width  s scope  enter details  ↑↓ select  tab next  q quit"
         }
         Tab::Events => "f session  r refusals  tab next  q quit",
         Tab::Rules => "↑↓ key  tab next  q quit",
@@ -78,14 +78,25 @@ fn draw_questions(frame: &mut Frame<'_>, area: Rect, model: &Model) {
     let selected = model.selected().map(|q| q.id);
     let mut lines = Vec::new();
     let mut selected_line = 0_usize;
-    for (key, questions) in model.groups() {
+    for (key, rows) in model.by_key() {
         lines.push(Line::styled(key.to_string(), GROUP));
-        for question in questions {
+        for row in rows {
+            let (question, in_group) = match row {
+                Row::Group(group) => {
+                    lines.push(Line::styled(
+                        format!("  [{}]  {} questions", group.title(), group.members.len()),
+                        GROUP,
+                    ));
+                    continue;
+                }
+                Row::Question(question, in_group) => (question, in_group),
+            };
             if Some(question.id) == selected {
                 selected_line = lines.len();
             }
+            let indent = if in_group { "    " } else { "  " };
             let mut spans = vec![Span::raw(format!(
-                "  {}  {}",
+                "{indent}{}  {}",
                 question.id,
                 safe(&question.ask.request.to_string())
             ))];
@@ -174,6 +185,13 @@ fn detail_lines(model: &Model) -> Vec<Line<'static>> {
             format!("the agent says (untrusted): {}", safe(reason.as_str())),
             WARN,
         ));
+    }
+    if let Some(group) = model.selected_group() {
+        lines.push(Line::raw(format!(
+            "group: {}; A allows, D denies {} open questions",
+            group.title(),
+            model.group_covered(&group)
+        )));
     }
     lines.extend(width_lines(model, question));
     let scope = match model.scope() {
@@ -382,6 +400,24 @@ mod tests {
         // The command line of the session is escaped.
         assert!(text.contains("(claude \\u{1b}[2J)"), "{text}");
         assert!(!text.contains('\u{1b}'), "{text}");
+    }
+
+    #[test]
+    fn a_group_shows_its_title_and_its_questions_below_it() {
+        let mut model = Model::default();
+        model.apply(Message::Question(read(1, "cargo", "/h/r/a", "/h/r")));
+        model.apply(Message::Question(read(2, "cargo", "/h/r/b", "/h/r")));
+        let text = screen(&model, 100, 24);
+        assert!(
+            text.contains("  [tree: read /h/r/**]  2 questions"),
+            "{text}"
+        );
+        assert!(text.contains("    222223  read /h/r/a"), "{text}");
+        assert!(text.contains("    222224  read /h/r/b"), "{text}");
+        assert!(
+            text.contains("group: tree: read /h/r/**; A allows, D denies 2 open questions"),
+            "{text}"
+        );
     }
 
     #[test]

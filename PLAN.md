@@ -1,6 +1,6 @@
 # Plan: the new pent
 
-**Cursor: step 8.2 (groups and bulk answers).** Steps with `[x]` are done. Work on the branch `next`,
+**Cursor: step 8.3 (profiles).** Steps with `[x]` are done. Work on the branch `next`,
 one commit for each step, and move this cursor when a step is done.
 
 **The way of work.** One commit for each step. Then the user runs
@@ -955,7 +955,7 @@ the user, 2026-11-29).
     PR-15. The record of `protocol_line` stays stale (the new field).
   - Open: the facts do not go to the advisor yet; the design (section 8.3)
     lets the human read them first.
-- [ ] **8.2 Groups and bulk answers.** (Audit 7.9: reuse `Classifier::widths`
+- [x] **8.2 Groups and bulk answers.** (Audit 7.9: reuse `Classifier::widths`
   for the width of a group, the resolution of many questions in
   `queue.rs`, `psl.rs`, and the grouping rules of `summary.rs`, taken out
   before step 9.1; extend the groups of `pent monitor`, no second UI.)
@@ -963,8 +963,19 @@ the user, 2026-11-29).
   groups: one directory tree, the known places of a tool (for example
   `~/.cargo`, `~/.npm`, `~/.cache/NAME`), one base domain, one program.
   One answer decides a group, with the narrowest width that covers it.
-  - Open: a small trained model for the groups, if one exists, only after
-    the heuristics and with a measurement.
+  - Fixed rules only (decision of the user, 2026-12-01): no model makes or
+    suggests a group. A group sets how far one answer reaches, and a
+    model reads text that the program chose.
+  - Done (2026-12-01): `pent/src/monitor/group.rs` makes the groups, in
+    this order: one tool place (`tool_root` in `place.rs`), one directory
+    or the directories of one parent, one base domain (`psl`), one
+    program. A group never holds a sensitive question, and it has one key
+    and one session. A width group answers its first question with the
+    narrowest place of its menu that resolves each question
+    (`queue::Resolving`, the rule of pentd); a program group sends an
+    exact answer for each question. `A` and `D` in `pent monitor`; no new
+    message. The grouping rules of `summary.rs` (thresholds of entries)
+    did not fit questions and stay for step 9.1. Claims: MO-7, MO-8.
 - [ ] **8.3 Profiles.** (Audit 7.9: a profile is a `RuleSet` with a name in
   the form of `RuleKey`, in a store like `RuleStore`; `ProfileName`,
   `ProfileStore` and the trust store do not fit and go in step 9.1; the

@@ -81,6 +81,48 @@ const HOME_TOOL_PLACES: &[(&str, &str)] = &[
     (".local/state", "the state of"),
 ];
 
+/// The roots of the places where one tool keeps its own files (a cache, a
+/// toolchain, a package store), below the home directory. A group of
+/// questions (`PLAN.md`, step 8.2) can cover such a root. A root of
+/// settings is not here: settings can hold a secret.
+const TOOL_ROOTS: &[&str] = &[
+    ".cargo/registry",
+    ".cargo/git",
+    ".rustup",
+    ".npm",
+    ".yarn",
+    ".bun",
+    ".deno",
+    ".cache/pip",
+    ".cache/go-build",
+    "go/pkg/mod",
+    ".m2",
+    ".gradle",
+    ".ccache",
+];
+
+/// The directory below the home directory whose next part names a tool
+/// with its own cache: `~/.cache/NAME`.
+const TOOL_CACHE_DIR: &str = ".cache";
+
+/// The root of the tool place of `path`: a root of [`TOOL_ROOTS`], or
+/// `~/.cache/NAME`, below the home directory `home`. `None` for a path
+/// outside a tool place.
+#[must_use]
+pub fn tool_root(path: &Path, home: &Path) -> Option<std::path::PathBuf> {
+    let rest = path.strip_prefix(home).ok()?;
+    if let Some(root) = TOOL_ROOTS
+        .iter()
+        .filter(|root| rest.starts_with(root))
+        .max_by_key(|root| root.len())
+    {
+        return Some(home.join(root));
+    }
+    let below = rest.strip_prefix(TOOL_CACHE_DIR).ok()?;
+    let tool = below.components().next()?;
+    Some(home.join(TOOL_CACHE_DIR).join(tool))
+}
+
 /// The known places outside the home directory. The longest match wins.
 const SYSTEM_PLACES: &[(&str, &str)] = &[
     ("/nix/store", "the Nix store: installed software, read-only"),
@@ -391,6 +433,29 @@ mod tests {
             describe(&read("/home/u/.config/gh/config.yml")).as_deref(),
             Some("the settings of gh")
         );
+    }
+
+    #[test]
+    fn a_tool_place_has_its_root() {
+        let home = Path::new(HOME);
+        let root = |p: &str| tool_root(Path::new(p), home);
+        assert_eq!(
+            root("/home/u/.cargo/registry/index/x/config.json"),
+            Some(home.join(".cargo/registry"))
+        );
+        assert_eq!(
+            root("/home/u/.cache/nvim/x/y"),
+            Some(home.join(".cache/nvim"))
+        );
+        assert_eq!(
+            root("/home/u/.cache/pip/http/a"),
+            Some(home.join(".cache/pip"))
+        );
+        // The home of cargo holds its credentials: no tool place.
+        assert_eq!(root("/home/u/.cargo/config.toml"), None);
+        assert_eq!(root("/home/u/.config/nvim/init.lua"), None);
+        assert_eq!(root("/home/u/.cache"), None);
+        assert_eq!(root("/srv/.cargo/registry/x"), None);
     }
 
     #[test]

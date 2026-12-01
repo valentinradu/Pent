@@ -1,6 +1,6 @@
 # pentd
 
-Status: the branch `next`, steps 2.1 to 2.5 of `PLAN.md` (2026-11-23).
+Status: the branch `next`, steps 2.1 to 2.5 of `PLAN.md` (2026-11-23), and step 8.2 (2026-12-01).
 This report lists the security properties of the daemon, its socket, its
 lock, its queue, its notification hook, the clients of the CLI, the event
 stream and `pent monitor`, the test of each property, and the properties
@@ -17,8 +17,8 @@ question for each access that no rule, flag or answer decides. A failure of pent
   (`notify.rs`), the refusals of each session (`denials.rs`), the session of
   `pent run` (`client.rs`), the request of a command of the CLI (`call.rs`)
   and the line reader (`mod.rs`).
-- `crates/pent/src/monitor/`: `pent monitor` (the model, the view and the
-  loop).
+- `crates/pent/src/monitor/`: `pent monitor` (the model, the view, the
+  loop, and the groups of the questions in `group.rs`, step 8.2).
 - `crates/pent/src/commands/answer.rs` (`pent allow`, `pent deny`,
   `pent questions`, `pent denials`) and `crates/pent/src/commands/rules.rs`
   (`pent rules list`, `show`, `forget`).
@@ -149,6 +149,8 @@ soon after the last hold.
 | MO-4 | The monitor shows each loss of events (ES-3), and a sensitive question shows its warning in the list and in the details. | `view::tests::the_events_tab_names_each_loss_and_escapes_the_program`, `a_sensitive_question_shows_its_warning_in_the_details` |
 | MO-5 | The rules tab reads the rule files, as `pent rules show`, when it opens and after each answer with `remember`. A file that pent cannot read shows its error, and the other keys stay. The tab does not change a rule. | `model::tests::the_rules_tab_loads_the_rules_when_it_opens_and_after_a_kept_answer`, `tests::the_rules_of_each_key_load_and_a_bad_file_keeps_its_error`, `pent_monitor_answers_with_a_width_and_shows_the_new_rule` |
 | MO-6 | A terminal of any size, also 1 x 1, does not make the monitor panic. | `view::tests::a_small_terminal_does_not_panic` |
+| MO-7 | Fixed rules make the groups of the open questions (step 8.2); no model makes or suggests a group. The rules, in order: one tool place (`tool_root`), one directory or the directories of one parent, one base domain (`psl`), one program. A group never holds a sensitive question, and its questions have one key and one session. | `group::tests::a_tool_place_is_one_group_with_the_narrowest_common_width`, `a_tree_groups_one_directory_or_the_directories_of_one_parent`, `a_tree_of_two_directories_takes_their_parent`, `a_base_domain_is_one_group_with_the_narrowest_wildcard`, `a_group_never_holds_a_sensitive_question_or_two_kinds_or_two_keys` |
+| MO-8 | A group answer (`A`, `D`) is ordinary answers of the human, so pentd checks each one (QU-3, QU-16), and the protocol has no new message. A group of a tool place, a tree or a domain sends one answer to its first question, with the narrowest place of its menu that resolves each question of the group by the rule of pentd (`queue::Resolving`): the menu of pentd limits the width, so a group never makes a width that a single answer cannot make. A group of a program sends an exact answer for each question. The group takes each open question that its target resolves, and the details show how many open questions the answer resolves with the selected scope, also in other runs with `remember`. | `model::tests::a_group_answer_sends_one_answer_with_the_target_of_the_group`, `a_program_group_answer_sends_an_exact_answer_for_each_question`, `view::tests::a_group_shows_its_title_and_its_questions_below_it` |
 
 The end-to-end test of the monitor runs it on a pseudo-terminal and reads
 the screen with the `vt100` crate (a dev-dependency): `ratatui` writes only

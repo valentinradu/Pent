@@ -399,7 +399,13 @@ models that we tested and the size that fits an advisor
   `~/.cargo/registry`), the chain of the processes from the program up to
   the root of the sandbox with their command lines, the program file, the
   working directory, and the earlier accesses of the program in the run.
-  The facts come from the program, so they are untrusted text. A second tab shows the
+  The facts come from the program, so they are untrusted text. Fixed
+  rules put the open questions of one run into groups: one tool place
+  (`~/.cargo/registry`, `~/.cache/NAME`), one directory or the directories
+  of one parent, one base domain, one program. No model makes a group. A
+  group never holds a sensitive question. One key (`A` or `D`) answers a
+  group: with the narrowest width of the menu that covers each question,
+  or, for a group of a program, with the exact target of each question. A second tab shows the
   events of each session, with a filter by session and by kind, and a
   third tab shows the saved rules of each key.
 - **The notification is a command hook.** pentd runs a command that the user

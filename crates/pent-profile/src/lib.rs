@@ -57,7 +57,7 @@ pub use guard::{
 };
 pub use localhost::{control_port, is_localhost_name, is_loopback, CONTROL_PORTS};
 pub use name::{ProfileName, ProfileNameError};
-pub use place::describe_place;
+pub use place::{describe_place, tool_root};
 pub use protocol::{
     Advice, AgentReason, Answer, Ask, BadCode, BadReason, Deadline, DeadlineTooLong, DecidedBy,
     Denial, Event, EventsDropped, Forget, Forgotten, Hold, MenuIndex, Message, ProtocolError,

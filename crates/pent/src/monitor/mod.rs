@@ -7,6 +7,7 @@
 //!   reads the keys in a thread, and it reads the rule files for the rules
 //!   tab. It never starts pentd: without pentd, no question waits.
 
+pub(crate) mod group;
 pub(crate) mod model;
 pub(crate) mod view;
 
