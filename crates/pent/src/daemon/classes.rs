@@ -21,6 +21,13 @@ use pent_profile::{
 #[derive(Debug, Clone)]
 pub(crate) struct Classes {
     views: Vec<Classifier>,
+    /// The home directories of the views, each in the form that it has.
+    homes: Vec<PathBuf>,
+    /// The directories of pent in both forms, for the views of another
+    /// home ([`Classes::with_home`]).
+    dirs: Vec<PathBuf>,
+    /// The ports of the pent class.
+    ports: Vec<NonZeroU16>,
 }
 
 impl Classes {
@@ -34,12 +41,37 @@ impl Classes {
                 dirs.push(real);
             }
         }
-        let mut views = vec![Classifier::new(home, &dirs)];
-        let real_home = resolve(home);
-        if real_home != home {
-            views.push(Classifier::new(&real_home, &dirs));
+        let mut classes = Self {
+            views: Vec::new(),
+            homes: Vec::new(),
+            dirs,
+            ports: Vec::new(),
+        };
+        classes.add_home(home);
+        classes
+    }
+
+    /// The same classes, with the views of the home directory `home` too,
+    /// in both forms. The strictest class of all views wins, so another
+    /// home can only make a class stricter. `pent run --env HOME=...` and
+    /// its session in pentd use this: the FUSE area of that home and the
+    /// real home both keep their guards. A relative `home` adds nothing.
+    pub(crate) fn with_home(mut self, home: &Path) -> Self {
+        if home.is_absolute() {
+            self.add_home(home);
         }
-        Self { views }
+        self
+    }
+
+    /// Add the views of `home` and of its resolved form, each one time.
+    fn add_home(&mut self, home: &Path) {
+        for form in [home.to_path_buf(), resolve(home)] {
+            if !self.homes.contains(&form) {
+                self.views
+                    .push(Classifier::new(&form, &self.dirs).with_pent_ports(&self.ports));
+                self.homes.push(form);
+            }
+        }
     }
 
     /// The classes of the user for pentd and `pent run`: the directories
@@ -84,6 +116,7 @@ impl Classes {
 
     /// The same classes, with `ports` on localhost in the pent class.
     pub(crate) fn with_pent_ports(mut self, ports: &[NonZeroU16]) -> Self {
+        self.ports.extend_from_slice(ports);
         self.views = self
             .views
             .into_iter()

@@ -59,26 +59,42 @@ enum Framing {
 fn head(mut raw: &[u8]) -> Result<(u16, Framing, &[u8]), HttpReplyError> {
     // An interim reply (`100 Continue`, `103 Early Hints`) comes before the
     // final one, with no body: skip it. A loop, not a recursion, so a
-    // server that sends many of them cannot use up the stack. `101`
-    // switches the protocol and is the final reply.
-    let (head, body, status) = loop {
-        let end = find(raw, b"\r\n\r\n").ok_or(HttpReplyError::NoHeaderEnd)?;
-        let head = std::str::from_utf8(raw.get(..end).unwrap_or_default())
-            .map_err(|_| HttpReplyError::HeaderNotUtf8)?;
-        let body = raw.get(end.saturating_add(4)..).unwrap_or_default();
-        let mut parts = head.split("\r\n").next().unwrap_or_default().splitn(3, ' ');
-        let status = match (parts.next(), parts.next()) {
-            (Some(version), Some(code)) if version.starts_with("HTTP/1.") && code.len() == 3 => {
-                code.parse::<u16>().map_err(|_| HttpReplyError::NotHttp1)?
-            }
-            _ => return Err(HttpReplyError::NotHttp1),
-        };
-        if (100..200).contains(&status) && status != 101 {
-            raw = body;
+    // server that sends many of them cannot use up the stack.
+    loop {
+        let (status, head, next) = one_head(raw)?;
+        let rest = raw.get(next..).unwrap_or_default();
+        if is_interim(status) {
+            raw = rest;
             continue;
         }
-        break (head, body, status);
+        return Ok((status, framing_of(head)?, rest));
+    }
+}
+
+/// The first head of `raw`: its status, its text and the offset of the
+/// bytes after it.
+fn one_head(raw: &[u8]) -> Result<(u16, &str, usize), HttpReplyError> {
+    let end = find(raw, b"\r\n\r\n").ok_or(HttpReplyError::NoHeaderEnd)?;
+    let head = std::str::from_utf8(raw.get(..end).unwrap_or_default())
+        .map_err(|_| HttpReplyError::HeaderNotUtf8)?;
+    let mut parts = head.split("\r\n").next().unwrap_or_default().splitn(3, ' ');
+    let status = match (parts.next(), parts.next()) {
+        (Some(version), Some(code)) if version.starts_with("HTTP/1.") && code.len() == 3 => {
+            code.parse::<u16>().map_err(|_| HttpReplyError::NotHttp1)?
+        }
+        _ => return Err(HttpReplyError::NotHttp1),
     };
+    Ok((status, head, end.saturating_add(4)))
+}
+
+/// Return true for the status of an interim reply. `101` switches the
+/// protocol and is a final reply.
+fn is_interim(status: u16) -> bool {
+    (100..200).contains(&status) && status != 101
+}
+
+/// The framing of the body of the final reply with the head `head`.
+fn framing_of(head: &str) -> Result<Framing, HttpReplyError> {
     let mut lines = head.split("\r\n");
     lines.next();
     let mut chunked = false;
@@ -94,12 +110,11 @@ fn head(mut raw: &[u8]) -> Result<(u16, Framing, &[u8]), HttpReplyError> {
             length = Some(value.parse().map_err(|_| HttpReplyError::BadLength)?);
         }
     }
-    let framing = match (chunked, length) {
+    Ok(match (chunked, length) {
         (true, _) => Framing::Chunked,
         (false, Some(n)) => Framing::Length(n),
         (false, None) => Framing::Close,
-    };
-    Ok((status, framing, body))
+    })
 }
 
 /// Read the whole reply `raw`.
@@ -123,6 +138,9 @@ pub(crate) fn parse_reply(raw: &[u8]) -> Result<HttpReply, HttpReplyError> {
 pub(crate) struct ReplyEnd {
     /// The headers end at no place before this offset (less three bytes).
     scanned: usize,
+    /// The offset of the next head: each interim reply before it is read
+    /// one time only.
+    head_start: usize,
     /// The framing and the offset of the body, once the headers ended.
     body: Option<(Framing, usize)>,
     /// For a chunked body: the offset of the next chunk header.
@@ -137,26 +155,26 @@ impl ReplyEnd {
     /// connection open, and [`parse_reply`] gives the result or the error.
     /// A reply with neither framing ends only at the end of the connection.
     pub(crate) fn is_complete(&mut self, raw: &[u8]) -> bool {
-        if self.body.is_none() {
-            let from = self.scanned.saturating_sub(3);
+        while self.body.is_none() {
+            let from = self.scanned.saturating_sub(3).max(self.head_start);
             if raw.get(from..).and_then(|r| find(r, b"\r\n\r\n")).is_none() {
                 self.scanned = raw.len();
                 return false;
             }
-            match head(raw) {
-                Ok((_, framing, body)) => {
-                    // The body is the end of `raw`, after each interim reply.
-                    let start = raw.len().saturating_sub(body.len());
-                    self.body = Some((framing, start));
-                    self.chunk = start;
-                }
-                // An interim reply ended, and the final one did not come yet.
-                Err(HttpReplyError::NoHeaderEnd) => {
-                    self.scanned = raw.len();
-                    return false;
-                }
-                Err(_) => return true,
+            let rest = raw.get(self.head_start..).unwrap_or_default();
+            let Ok((status, head, next)) = one_head(rest) else {
+                return true;
+            };
+            let next = self.head_start.saturating_add(next);
+            if is_interim(status) {
+                self.head_start = next;
+                continue;
             }
+            let Ok(framing) = framing_of(head) else {
+                return true;
+            };
+            self.body = Some((framing, next));
+            self.chunk = next;
         }
         match self.body {
             Some((Framing::Length(n), start)) => raw.len() >= start.saturating_add(n),
@@ -329,6 +347,25 @@ mod tests {
         let mut many = b"HTTP/1.1 103 Early Hints\r\n\r\n".repeat(50_000);
         many.extend_from_slice(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
         assert_eq!(parse_reply(&many).map(|r| r.status), Ok(200));
+        // In small reads, each interim reply is read one time. A parse of
+        // each earlier reply at each read is quadratic here, and much
+        // slower than the limit.
+        let started = std::time::Instant::now();
+        let mut end = ReplyEnd::default();
+        let complete: Vec<bool> = many
+            .chunks(7)
+            .scan(0, |len, chunk| {
+                *len += chunk.len();
+                Some(end.is_complete(&many[..*len]))
+            })
+            .collect();
+        assert_eq!(complete.iter().filter(|c| **c).count(), 1);
+        assert_eq!(complete.last(), Some(&true));
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(5),
+            "{:?}",
+            started.elapsed()
+        );
         // `101` is a final reply.
         assert_eq!(
             parse_reply(b"HTTP/1.1 101 Switching\r\n\r\n").map(|r| r.status),

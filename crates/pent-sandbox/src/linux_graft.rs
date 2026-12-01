@@ -208,6 +208,19 @@ pub(crate) struct Grafter {
 }
 
 impl Grafter {
+    /// A grafter with no helper, for a test that grafts nothing: each
+    /// graft fails.
+    ///
+    /// # Errors
+    /// Returns the error of the open of `/dev/null`.
+    #[cfg(test)]
+    pub(crate) fn for_test() -> std::io::Result<Self> {
+        let null = std::fs::File::open("/dev/null")?;
+        Ok(Self {
+            ctl: Mutex::new(OwnedFd::from(null)),
+        })
+    }
+
     /// Graft `rel` of the area `area`, whose real directory is `source`.
     /// Each path of `holes` (relative to `rel`) keeps its FUSE node; in a
     /// graft that can write, each hole goes up to its first component

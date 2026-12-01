@@ -1484,6 +1484,7 @@ mod queue {
             client.send(Message::Hold(Hold::Run {
                 key: key.parse()?,
                 command: vec![key.to_string()],
+                home: None,
             }))?;
             Ok(client)
         }
@@ -1631,6 +1632,7 @@ mod queue {
         let hold = Message::Hold(Hold::Run {
             key: "cargo".parse()?,
             command: vec![],
+            home: None,
         });
         let r = rejected(&mut watcher, hold)?;
         assert_eq!(r.reason, RejectReason::NotPermitted);
@@ -1912,6 +1914,7 @@ mod queue {
         client.send(Message::Hold(Hold::Run {
             key: "cargo".parse()?,
             command: vec![],
+            home: None,
         }))?;
         let id = client.ask(port_ask(80)?)?;
         let mut answerer = Client::connect(&rt)?;

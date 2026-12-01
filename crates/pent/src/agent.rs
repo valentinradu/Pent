@@ -38,8 +38,9 @@ pub(crate) const MAX_DENIALS: usize = 1024;
 /// closes at once, so the program cannot make `pent run` grow.
 const MAX_CONNECTIONS: usize = 16;
 
-/// How long a connection may wait for its next request. Then it closes, so
-/// idle connections cannot keep each place.
+/// How long a connection may wait for its next request, and how long a
+/// reply may wait for the peer to read it. Then the connection closes, so
+/// idle connections and peers that do not read cannot keep each place.
 const IDLE: Duration = Duration::from_secs(30);
 
 /// The pause after an error of `accept(2)`, so a lasting error (no free
@@ -234,7 +235,8 @@ async fn accept_loop(listener: UnixListener, decider: Arc<Decider>, own_uid: u32
 }
 
 /// Serve one connection until it ends, sends a line that is not a
-/// request, or waits longer than `idle` for its next request.
+/// request, waits longer than `idle` for its next request, or does not
+/// read a reply in `idle`.
 async fn connection(stream: UnixStream, decider: &Decider, idle: Duration) {
     let (read, mut write) = stream.into_split();
     let mut reader = BufReader::new(read);
@@ -259,8 +261,9 @@ async fn connection(stream: UnixStream, decider: &Decider, idle: Duration) {
                 Err(e) => tracing::debug!("agent.sock cannot send a reply: {e}"),
             }
         }
-        if write.write_all(out.as_bytes()).await.is_err() {
-            return;
+        match tokio::time::timeout(idle, write.write_all(out.as_bytes())).await {
+            Ok(Ok(())) => {}
+            Ok(Err(_)) | Err(_) => return,
         }
     }
 }
@@ -378,6 +381,44 @@ mod tests {
         assert!(dir.starts_with(tmp.path()));
         drop(server);
         assert!(!dir.exists());
+    }
+
+    /// A peer that sends requests and never reads the replies fills the
+    /// socket, and the write of a reply waits. After `idle` the connection
+    /// closes, so such peers cannot keep each place.
+    #[tokio::test]
+    async fn a_peer_that_does_not_read_frees_its_place() {
+        let tmp = tempfile::tempdir().unwrap();
+        let key: pent_profile::RuleKey = "agent".parse().unwrap();
+        let decider = Arc::new(Decider::new(
+            pent_profile::RuleSet::new(key.clone()),
+            pent_profile::RuleSet::new(key),
+            None,
+            None,
+        ));
+        let server =
+            AgentServer::start_with(tmp.path(), decider, Duration::from_millis(500)).unwrap();
+        let line = AgentRequest::Denials.encode_line().unwrap().repeat(1000);
+        let mut stalled = Vec::new();
+        for _ in 0..MAX_CONNECTIONS {
+            let mut stream = UnixStream::connect(server.path()).await.unwrap();
+            let line = line.clone();
+            // The peer only writes; the loop ends when pent closes.
+            stalled.push(tokio::spawn(async move {
+                while stream.write_all(line.as_bytes()).await.is_ok() {}
+                stream
+            }));
+        }
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        let call = call(server.path(), &AgentRequest::Denials);
+        let replies = tokio::time::timeout(Duration::from_secs(5), call).await;
+        assert!(
+            matches!(&replies, Ok(Ok(r)) if r[..] == [AgentReply::End { dropped: 0 }]),
+            "no place is free: {replies:?}"
+        );
+        for task in stalled {
+            task.abort();
+        }
     }
 
     #[test]

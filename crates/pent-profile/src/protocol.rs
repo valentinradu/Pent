@@ -374,6 +374,12 @@ pub enum Hold {
         /// The command line, for the advisor and for `pent monitor`. The
         /// program chose it, so it is untrusted text.
         command: Vec<String>,
+        /// The home directory of the run (`HOME` of its environment), when
+        /// pent knows it. pentd classifies each question of the run with
+        /// this home and with its own: the strictest class wins, so this
+        /// field can only make a class stricter.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        home: Option<RulePath>,
     },
 }
 
@@ -909,6 +915,7 @@ mod tests {
             Message::Hold(Hold::Run {
                 key: "cargo".parse().unwrap_or_else(|e| panic!("{e}")),
                 command: vec!["cargo".into(), "build".into(), "\n".into()],
+                home: Some(RulePath::new("/srv/alt").unwrap_or_else(|e| panic!("{e}"))),
             }),
             Message::Ask(ask()),
             Message::Question(Question {
@@ -1039,11 +1046,18 @@ mod tests {
         let hold = Message::Hold(Hold::Run {
             key: "cargo".parse().unwrap_or_else(|e| panic!("{e}")),
             command: vec![],
+            home: None,
         });
         assert_eq!(
             hold.encode_line()?,
             "{\"v\":1,\"msg\":{\"hold\":{\"run\":{\"key\":\"cargo\",\"command\":[]}}}}\n"
         );
+        // A line of a run that knows no home decodes with no home.
+        let decoded = Message::decode_line(&hold.encode_line()?)?;
+        assert!(matches!(
+            decoded,
+            Message::Hold(Hold::Run { home: None, .. })
+        ));
         let line = Message::Ask(ask()).encode_line()?;
         assert!(line.contains("\"asked\":1795348800123,"), "{line}");
         assert!(line.contains("\"deadline\":120000}"), "{line}");

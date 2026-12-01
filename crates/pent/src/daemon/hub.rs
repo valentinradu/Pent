@@ -260,6 +260,9 @@ pub(crate) enum Role {
         id: SessionId,
         /// The key of the run.
         key: RuleKey,
+        /// The home directory of the run, for the classes of its
+        /// questions (see [`Hold::Run`]).
+        home: Option<std::path::PathBuf>,
     },
 }
 
@@ -424,11 +427,11 @@ impl Hub {
         match message {
             Message::Hold(hold) => self.hold(role, outbox, hold),
             Message::Ask(ask) => {
-                let Role::Session { id, key } = role else {
+                let Role::Session { id, key, home } = role else {
                     reject(outbox, None, RejectReason::NotPermitted);
                     return;
                 };
-                self.ask(*id, key, outbox, ask);
+                self.ask(*id, key, home.as_deref(), outbox, ask);
             }
             Message::Answer(answer) => {
                 if matches!(role, Role::Session { .. }) {
@@ -559,7 +562,7 @@ impl Hub {
             return;
         }
         *role = match hold {
-            Hold::Run { key, command } => {
+            Hold::Run { key, command, home } => {
                 // The run read the settings at its start: so does pentd.
                 self.reload_classes();
                 let mut state = self.lock();
@@ -573,27 +576,36 @@ impl Hub {
                 if let Some(info) = state.denials.info(id) {
                     broadcast(&mut state.watchers, &Batch::of(&Message::Session(info)));
                 }
-                Role::Session { id, key }
+                Role::Session {
+                    id,
+                    key,
+                    home: home.map(|h| h.as_path().to_path_buf()),
+                }
             }
         };
     }
 
     /// Queue the question `ask` of the session `session`. pentd replaces
-    /// the class and the menu of the ask with its own. An access in the pent
-    /// class gets `NoAnswer`: nobody answers it.
+    /// the class and the menu of the ask with its own, from its classes and
+    /// the home directory of the run (`home`). An access in the pent class
+    /// gets `NoAnswer`: nobody answers it.
     fn ask(
         self: &Arc<Self>,
         session: SessionId,
         key: &RuleKey,
+        home: Option<&std::path::Path>,
         outbox: &Outbox,
         mut ask: pent_profile::Ask,
     ) {
-        let decided = self
+        let classes = self
             .classes
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .as_ref()
-            .map(|classes| classes.decide(&ask.request));
+            .clone();
+        let decided = classes.map(|classes| match home {
+            Some(home) => classes.with_home(home).decide(&ask.request),
+            None => classes.decide(&ask.request),
+        });
         let Some(decided) = decided else {
             reject(outbox, None, RejectReason::NoAnswer);
             return;
@@ -1111,6 +1123,7 @@ mod tests {
         let hold = Hold::Run {
             key: "cargo".parse().unwrap(),
             command: vec!["cargo".into()],
+            home: None,
         };
         hub.handle(&mut role, &session, Message::Hold(hold)).await;
         let Role::Session { id, .. } = role else {
@@ -1190,6 +1203,7 @@ mod tests {
         let hold = Hold::Run {
             key: "cargo".parse().unwrap(),
             command: vec![],
+            home: None,
         };
         hub.handle(&mut role, &session, Message::Hold(hold)).await;
         let port = NonZeroU16::new(port).unwrap();
@@ -1311,6 +1325,7 @@ mod tests {
         let hold = Hold::Run {
             key: "cargo".parse().unwrap(),
             command: vec![],
+            home: None,
         };
         hub.handle(&mut role, &session, Message::Hold(hold)).await;
         let path = pent_profile::RulePath::new("/home/u/proj/src/x.rs").unwrap();
@@ -1434,6 +1449,7 @@ mod tests {
         let hold = Hold::Run {
             key: "cargo".parse().unwrap(),
             command: vec!["cargo".into(), "build".into()],
+            home: None,
         };
         hub.handle(&mut role, &session, Message::Hold(hold)).await;
         let ask = pent_profile::Ask {
@@ -1485,6 +1501,7 @@ mod tests {
         let hold = Hold::Run {
             key: "cargo".parse().unwrap(),
             command: vec![],
+            home: None,
         };
         hub.handle(&mut role, &session, Message::Hold(hold)).await;
         let request = pent_profile::Ask {
@@ -1504,6 +1521,59 @@ mod tests {
                 reason: RejectReason::NoAnswer,
                 ..
             })]
+        ));
+    }
+
+    /// A session with another home directory (`pent run --env HOME=...`)
+    /// gets the classes of that home for its questions, and the home of
+    /// pentd keeps its own: a credential in either home is sensitive.
+    #[tokio::test]
+    async fn a_session_classifies_with_its_own_home_too() {
+        let hub = hub_with(None);
+        let class_of = |home: Option<&str>, path: &str| {
+            let hub = Arc::clone(&hub);
+            let (home, path) = (home.map(str::to_string), path.to_string());
+            async move {
+                let (session, mut rx, _c) = Outbox::new();
+                let mut role = Role::Client;
+                let hold = Hold::Run {
+                    key: "cargo".parse().unwrap(),
+                    command: vec![],
+                    home: home.map(|h| pent_profile::RulePath::new(h).unwrap()),
+                };
+                hub.handle(&mut role, &session, Message::Hold(hold)).await;
+                let ask = pent_profile::Ask {
+                    session: SessionId(0),
+                    key: "cargo".parse().unwrap(),
+                    program: "cat".into(),
+                    request: Request::File {
+                        kind: pent_profile::FileKind::Read,
+                        path: pent_profile::RulePath::new(path).unwrap(),
+                    },
+                    class: Class::Normal,
+                    menu: vec![],
+                    asked: Timestamp(0),
+                    deadline: pent_profile::Deadline::new(pent_profile::FILE_DEADLINE).unwrap(),
+                };
+                hub.handle(&mut role, &session, Message::Ask(ask)).await;
+                messages(&mut rx)
+                    .into_iter()
+                    .find_map(|m| match m {
+                        Message::Question(q) => Some(q.ask.class),
+                        _ => None,
+                    })
+                    .unwrap()
+            }
+        };
+        let sensitive = |c: &Class| matches!(c, Class::Sensitive(_));
+        assert!(!sensitive(
+            &class_of(None, "/srv/alt/.ssh/id_ed25519").await
+        ));
+        assert!(sensitive(
+            &class_of(Some("/srv/alt"), "/srv/alt/.ssh/id_ed25519").await
+        ));
+        assert!(sensitive(
+            &class_of(Some("/srv/alt"), "/home/u/.ssh/id_ed25519").await
         ));
     }
 
@@ -1729,6 +1799,7 @@ mod tests {
         let hold = Hold::Run {
             key: "cargo".parse().unwrap(),
             command: vec![],
+            home: None,
         };
         hub.handle(&mut role, &session, Message::Hold(hold)).await;
         let (first, mut first_rx, _c1) = Outbox::new();
