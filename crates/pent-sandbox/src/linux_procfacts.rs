@@ -1,21 +1,27 @@
 //! The facts of the process of an access, for the context of a question
-//! (`PLAN.md`, step 8.1).
+//! (`PLAN.md`, step 8.1), and the reads of `/proc` that they need.
 //!
 //! pent reads them from `/proc` only when a question is necessary: the chain
 //! of the processes from the program up to the root of the sandbox, and the
-//! working directory of the program. The walk stops at the first process
-//! that is not the command or one of its children: a parent outside the PID
-//! namespace (`PPid` 0), the init of the PID namespace (the fork of pent,
-//! PID 1 in it), or `pent run` itself. Each fact is text that the program
-//! chose, so it is untrusted.
+//! working directory of the program. The walk keeps only the processes in
+//! the user namespace of the program. It stops at the first parent in
+//! another user namespace (`pent run`, a process of the host, the graft
+//! helper above the nested namespace of a run with FUSE areas), at the init
+//! of a PID namespace (the fork of pent, PID 1 in it), at a parent outside
+//! the PID namespace (`PPid` 0), and after [`MAX_CHAIN`] processes. The walk
+//! compares no PID with a PID of pent, so the PID namespace of the view does
+//! not matter. Each fact is text that the program chose, so it is untrusted.
 //!
-//! No access that asks a question comes from a page fault (the FUSE server
-//! asks only for an open, a create, a change of a name or of the
-//! attributes), so the read of `cmdline` does not wait for a lock that the
-//! request holds.
+//! Each read is relative to one descriptor of a `/proc` directory, with
+//! `openat(2)` and `readlinkat(2)`. No access that asks a question comes
+//! from a page fault (the FUSE server asks only for an open, a create, a
+//! change of a name or of the attributes), so the read of `cmdline` does not
+//! wait for a lock that the request holds.
 
+use std::ffi::{CString, OsString};
 use std::io::Read;
-use std::os::fd::{AsRawFd, OwnedFd};
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
+use std::os::unix::ffi::OsStringExt;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -28,6 +34,13 @@ const MAX_CMDLINE_READ: u64 = 16 * 1024;
 /// The most bytes that pent reads of the `status` file of a process.
 const MAX_STATUS_READ: u64 = 16 * 1024;
 
+/// The most bytes that pent reads of `comm`: the kernel gives at most 16.
+const MAX_COMM_READ: u64 = 64;
+
+/// The size of the buffer of `readlinkat(2)`. A longer target counts as
+/// unreadable.
+const LINK_BUFFER: usize = 4096;
+
 /// The `/proc` where the PID of a process is valid.
 #[derive(Debug, Clone)]
 pub(crate) enum ProcRoot {
@@ -38,14 +51,102 @@ pub(crate) enum ProcRoot {
     Child(Arc<OwnedFd>),
 }
 
-impl ProcRoot {
-    /// The path of the directory of `pid`.
-    fn dir(&self, pid: u32) -> PathBuf {
+/// An open `/proc` directory.
+enum ProcDir {
+    Owned(OwnedFd),
+    Shared(Arc<OwnedFd>),
+}
+
+impl ProcDir {
+    fn fd(&self) -> BorrowedFd<'_> {
         match self {
-            Self::Host => PathBuf::from(format!("/proc/{pid}")),
-            Self::Child(fd) => PathBuf::from(format!("/proc/self/fd/{}/{pid}", fd.as_raw_fd())),
+            Self::Owned(fd) => fd.as_fd(),
+            Self::Shared(fd) => fd.as_fd(),
         }
     }
+}
+
+impl ProcRoot {
+    /// Open the directory of this root.
+    fn open(&self) -> Option<ProcDir> {
+        match self {
+            Self::Host => open_host_proc().map(ProcDir::Owned),
+            Self::Child(fd) => Some(ProcDir::Shared(Arc::clone(fd))),
+        }
+    }
+}
+
+/// An `O_PATH` descriptor of the `/proc` of pent.
+fn open_host_proc() -> Option<OwnedFd> {
+    // SAFETY: a static NUL-terminated path and integer flags.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+    let fd = unsafe {
+        libc::open(
+            c"/proc".as_ptr(),
+            libc::O_PATH | libc::O_DIRECTORY | libc::O_CLOEXEC,
+        )
+    };
+    // SAFETY: `open` returned a new descriptor that nothing else owns.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+    (fd >= 0).then(|| unsafe { OwnedFd::from_raw_fd(fd) })
+}
+
+/// At most `limit` bytes of the file `rel` below the directory `dir`. The
+/// open does not follow a link at the last part.
+pub(crate) fn read_at(dir: BorrowedFd<'_>, rel: &str, limit: u64) -> Option<Vec<u8>> {
+    let name = CString::new(rel).ok()?;
+    // SAFETY: `name` is NUL-terminated; `dir` is an open descriptor.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+    let fd = unsafe {
+        libc::openat(
+            dir.as_raw_fd(),
+            name.as_ptr(),
+            libc::O_RDONLY | libc::O_CLOEXEC | libc::O_NOFOLLOW,
+        )
+    };
+    if fd < 0 {
+        return None;
+    }
+    // SAFETY: `openat` returned a new descriptor that nothing else owns.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+    let file = std::fs::File::from(unsafe { OwnedFd::from_raw_fd(fd) });
+    let mut bytes = Vec::new();
+    file.take(limit).read_to_end(&mut bytes).ok()?;
+    Some(bytes)
+}
+
+/// The target of the link `rel` below the directory `dir`, or `None` when
+/// pent cannot read it or when it is longer than [`LINK_BUFFER`].
+pub(crate) fn read_link_at(dir: BorrowedFd<'_>, rel: &str) -> Option<PathBuf> {
+    let name = CString::new(rel).ok()?;
+    let mut buf = vec![0_u8; LINK_BUFFER];
+    // SAFETY: `name` is NUL-terminated, `dir` is an open descriptor, and
+    // `buf` has `buf.len()` writable bytes.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+    let len = unsafe {
+        libc::readlinkat(
+            dir.as_raw_fd(),
+            name.as_ptr(),
+            buf.as_mut_ptr().cast(),
+            buf.len(),
+        )
+    };
+    // A negative length is an error; a full buffer can be a cut target.
+    let len = usize::try_from(len).ok().filter(|l| *l < buf.len())?;
+    buf.truncate(len);
+    Some(PathBuf::from(OsString::from_vec(buf)))
+}
+
+/// The `comm` of the process `pid` below the `/proc` directory `dir`.
+pub(crate) fn read_comm(dir: BorrowedFd<'_>, pid: u32) -> Option<String> {
+    let bytes = read_at(dir, &format!("{pid}/comm"), MAX_COMM_READ)?;
+    Some(String::from_utf8_lossy(&bytes).trim_end().to_string())
+}
+
+/// The working directory of the task `tid` of the host.
+pub(crate) fn host_task_cwd(tid: u32) -> Option<PathBuf> {
+    let dir = open_host_proc()?;
+    read_link_at(dir.as_fd(), &format!("{tid}/cwd"))
 }
 
 /// The process of an access, as the decider of a question gets it.
@@ -89,43 +190,47 @@ impl Caller {
         let Some((root, pid)) = &self.source else {
             return (Vec::new(), None);
         };
-        let cwd = std::fs::read_link(root.dir(*pid).join("cwd"))
-            .ok()
-            .map(|p| p.to_string_lossy().into_owned());
-        (chain(root, *pid, std::process::id()), cwd)
+        let Some(dir) = root.open() else {
+            return (Vec::new(), None);
+        };
+        let dir = dir.fd();
+        let cwd =
+            read_link_at(dir, &format!("{pid}/cwd")).map(|p| p.to_string_lossy().into_owned());
+        (chain(dir, *pid), cwd)
     }
 }
 
-/// The chain from `pid` up, without the processes of pent (`pent_pid` and
-/// the init of a PID namespace).
-fn chain(root: &ProcRoot, mut pid: u32, pent_pid: u32) -> Vec<ProcessFacts> {
+/// The chain from `pid` up, in the user namespace of `pid`, without the
+/// init of a PID namespace.
+fn chain(dir: BorrowedFd<'_>, mut pid: u32) -> Vec<ProcessFacts> {
     let mut out = Vec::new();
+    let Some(userns) = read_link_at(dir, &format!("{pid}/ns/user")) else {
+        return out;
+    };
     while out.len() < MAX_CHAIN {
-        let dir = root.dir(pid);
-        let Some(status) = read_limited(&dir.join("status"), MAX_STATUS_READ) else {
+        let Some(status) = read_at(dir, &format!("{pid}/status"), MAX_STATUS_READ) else {
             break;
         };
-        let status = String::from_utf8_lossy(&status);
-        let parsed = parse_status(&status);
-        if parsed.init || pid == pent_pid {
+        let parsed = parse_status(&String::from_utf8_lossy(&status));
+        // A process in another user namespace is no part of the program:
+        // pent, the graft helper or a process of the host.
+        let same_ns = read_link_at(dir, &format!("{pid}/ns/user")).is_some_and(|n| n == userns);
+        if parsed.init || !same_ns {
             break;
         }
-        out.push(process_facts(&dir, parsed.name));
+        out.push(process_facts(dir, pid, parsed.name));
         match parsed.ppid {
-            Some(ppid) if ppid != 0 && ppid != pent_pid => pid = ppid,
+            Some(ppid) if ppid != 0 => pid = ppid,
             _ => break,
         }
     }
     out
 }
 
-/// The name, the program file and the command line of the process in
-/// `dir`.
-fn process_facts(dir: &std::path::Path, name: String) -> ProcessFacts {
-    let exe = std::fs::read_link(dir.join("exe"))
-        .ok()
-        .map(|p| p.to_string_lossy().into_owned());
-    let command = read_limited(&dir.join("cmdline"), MAX_CMDLINE_READ)
+/// The name, the program file and the command line of the process `pid`.
+fn process_facts(dir: BorrowedFd<'_>, pid: u32, name: String) -> ProcessFacts {
+    let exe = read_link_at(dir, &format!("{pid}/exe")).map(|p| p.to_string_lossy().into_owned());
+    let command = read_at(dir, &format!("{pid}/cmdline"), MAX_CMDLINE_READ)
         .map(|bytes| {
             bytes
                 .split(|b| *b == 0)
@@ -135,17 +240,6 @@ fn process_facts(dir: &std::path::Path, name: String) -> ProcessFacts {
         })
         .unwrap_or_default();
     ProcessFacts { name, exe, command }
-}
-
-/// At most `limit` bytes of the file `path`.
-fn read_limited(path: &std::path::Path, limit: u64) -> Option<Vec<u8>> {
-    let mut bytes = Vec::new();
-    std::fs::File::open(path)
-        .ok()?
-        .take(limit)
-        .read_to_end(&mut bytes)
-        .ok()?;
-    Some(bytes)
 }
 
 /// The fields of a `status` file that the walk needs.
@@ -205,11 +299,14 @@ mod tests {
         assert_eq!(caller.facts(), (Vec::new(), None));
     }
 
-    /// A child of the test: its chain stops at the test (the process of
-    /// pent), and its directory is the one of its start.
+    /// A process and its parent in the same user namespace: the walk goes
+    /// up from a child of the test through the test, and it stops at the
+    /// limit or at the first parent in another namespace. A child in a new
+    /// user namespace is alone in its chain: the walk stops at the test, as
+    /// it stops at `pent run` or at the graft helper.
     #[test]
-    fn the_chain_of_a_child_stops_at_pent() {
-        let Ok(mut child) = std::process::Command::new("sleep")
+    fn the_chain_stops_at_a_change_of_the_user_namespace() {
+        let Ok(mut plain) = std::process::Command::new("sleep")
             .arg("30")
             .current_dir("/")
             .spawn()
@@ -217,12 +314,11 @@ mod tests {
             eprintln!("skip: no sleep binary");
             return;
         };
-        let caller = Caller::in_proc("sleep".into(), ProcRoot::Host, child.id());
+        let caller = Caller::in_proc("sleep".into(), ProcRoot::Host, plain.id());
         let (chain, cwd) = caller.facts();
         // The kill fails only if the child ended; the wait reaps it.
-        let _ = child.kill();
-        let _ = child.wait();
-        assert_eq!(chain.len(), 1, "{chain:?}");
+        let _ = plain.kill();
+        let _ = plain.wait();
         let first = chain.first();
         assert_eq!(first.map(|p| p.name.as_str()), Some("sleep"));
         assert_eq!(
@@ -235,8 +331,42 @@ mod tests {
             "{chain:?}"
         );
         assert_eq!(cwd.as_deref(), Some("/"));
-        // The test itself is the process of pent: its chain is empty.
-        let me = Caller::in_proc("me".into(), ProcRoot::Host, std::process::id());
-        assert!(me.facts().0.is_empty());
+        // The test shares the namespace of its child, so it is the parent.
+        assert!(chain.len() >= 2, "{chain:?}");
+        assert_eq!(
+            chain.get(1).map(|p| p.command.first().cloned()),
+            Some(std::env::args().next()),
+            "{chain:?}"
+        );
+
+        let userns = std::process::Command::new("unshare")
+            .args(["--user", "true"])
+            .status();
+        if !userns.is_ok_and(|s| s.success()) {
+            eprintln!("skip: no unshare binary or no unprivileged user namespace");
+            return;
+        }
+        let Ok(mut nested) = std::process::Command::new("unshare")
+            .args(["--user", "sleep", "30"])
+            .spawn()
+        else {
+            eprintln!("skip: no unshare binary");
+            return;
+        };
+        // `unshare` runs `sleep` with `execve` after its namespace is ready.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let (chain, _) = loop {
+            let facts = Caller::in_proc("sleep".into(), ProcRoot::Host, nested.id()).facts();
+            let ready = facts.0.first().is_some_and(|p| p.name == "sleep");
+            if ready || std::time::Instant::now() > deadline {
+                break facts;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
+        // The kill fails only if the child ended; the wait reaps it.
+        let _ = nested.kill();
+        let _ = nested.wait();
+        let names: Vec<&str> = chain.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["sleep"], "{chain:?}");
     }
 }

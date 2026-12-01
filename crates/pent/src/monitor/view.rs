@@ -420,8 +420,11 @@ mod tests {
             text.contains("place: the package cache of cargo (Rust)"),
             "{text}"
         );
-        assert!(text.contains("processes: cargo build\\u{1b}[2J"), "{text}");
-        assert!(text.contains("directory: /h/app"), "{text}");
+        assert!(
+            text.contains("process: \"cargo\" \"build\\u{1b}[2J\""),
+            "{text}"
+        );
+        assert!(text.contains("directory: \"/h/app\""), "{text}");
         assert!(!text.contains('\u{1b}'), "{text}");
     }
 

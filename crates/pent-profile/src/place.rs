@@ -59,8 +59,14 @@ const HOME_PLACES: &[(&str, &str)] = &[
     (".bash_profile", "a start file of the shell"),
     (".profile", "a start file of the shell"),
     (".zshrc", "a start file of the shell"),
-    (".bash_history", "the command history of the shell"),
-    (".zsh_history", "the command history of the shell"),
+    (
+        ".bash_history",
+        "the command history of the shell; it can hold a secret",
+    ),
+    (
+        ".zsh_history",
+        "the command history of the shell; it can hold a secret",
+    ),
     (".claude", "the home of Claude Code"),
     (".claude.json", "the settings of Claude Code"),
     (".local/bin", "the programs of the user"),
@@ -179,8 +185,50 @@ pub fn describe_place(request: &Request, home: Option<&Path>) -> Option<String> 
     }
 }
 
-/// The description of `path`.
+/// The description of a file that the guard list names as a credential and
+/// that the table does not describe.
+const CREDENTIAL: &str = "a credential store of the user (a secret)";
+
+/// The words that tell that a description names a secret.
+const SECRET_WORDS: &[&str] = &["secret", "credential", "key", "token", "password", "login"];
+
+/// The description of `path`. A credential of the guard list always gets a
+/// text that names a secret: never "the settings of NAME" for
+/// `~/.config/gh/hosts.yml`.
 fn describe_path(path: &Path, home: Option<&Path>) -> Option<String> {
+    let text = describe_path_plainly(path, home);
+    let names_secret = |t: &str| SECRET_WORDS.iter().any(|w| t.contains(w));
+    if text.as_deref().is_some_and(names_secret) {
+        return text;
+    }
+    let credential = home.is_some_and(|h| {
+        crate::guard::guard_rules(h).iter().any(|rule| {
+            rule.class == crate::event::GuardClass::Credential
+                && rule.matches(path, crate::guard::GuardAccess::Read)
+        })
+    });
+    if !credential {
+        return text;
+    }
+    Some(match home.and_then(|h| tool_of(path, h)) {
+        Some(tool) => format!("a credential file of {tool} (a secret)"),
+        None => CREDENTIAL.to_string(),
+    })
+}
+
+/// The name of the tool of `path` in a directory of [`HOME_TOOL_PLACES`]:
+/// `gh` for `~/.config/gh/hosts.yml`.
+fn tool_of(path: &Path, home: &Path) -> Option<String> {
+    let rest = path.strip_prefix(home).ok()?;
+    HOME_TOOL_PLACES.iter().find_map(|(dir, _)| {
+        let below = rest.strip_prefix(dir).ok()?;
+        let tool = below.components().next()?;
+        Some(tool.as_os_str().to_string_lossy().into_owned())
+    })
+}
+
+/// The description of `path` from the tables alone.
+fn describe_path_plainly(path: &Path, home: Option<&Path>) -> Option<String> {
     let name = path.file_name().map(|n| n.to_string_lossy());
     if name.is_some_and(|n| n == ".env" || n.starts_with(".env.")) {
         return Some("an environment file; it often holds secrets".to_string());
@@ -189,12 +237,12 @@ fn describe_path(path: &Path, home: Option<&Path>) -> Option<String> {
         if let Some(text) = longest(HOME_PLACES, |entry| rest.starts_with(entry)) {
             return Some(text.to_string());
         }
-        for (dir, text) in HOME_TOOL_PLACES {
-            if let Ok(below) = rest.strip_prefix(dir) {
-                if let Some(tool) = below.components().next() {
-                    return Some(format!("{text} {}", tool.as_os_str().to_string_lossy()));
-                }
-            }
+        if let Some(tool) = home.and_then(|h| tool_of(path, h)) {
+            let text = HOME_TOOL_PLACES
+                .iter()
+                .find(|(dir, _)| rest.starts_with(dir))
+                .map_or("", |(_, text)| *text);
+            return Some(format!("{text} {tool}"));
         }
         if rest.as_os_str().is_empty() {
             return Some("the home directory of the user".to_string());
@@ -298,6 +346,51 @@ mod tests {
         // A directory with no tool after it has no tool name.
         assert_eq!(describe(&read("/home/u/.config")), None);
         assert_eq!(describe(&read("/home/u/notes.txt")), None);
+    }
+
+    /// Each credential of the guard list gets a text that names a secret,
+    /// also below a directory with a plain text (`~/.config/NAME`).
+    #[test]
+    fn each_credential_of_the_guard_list_names_a_secret() {
+        let home = Path::new(HOME);
+        let mut checked = 0;
+        for rule in crate::guard::guard_rules(home) {
+            if rule.class != crate::event::GuardClass::Credential {
+                continue;
+            }
+            let path = match &rule.target {
+                crate::guard::GuardTarget::Exact(p) => p.clone(),
+                crate::guard::GuardTarget::Subtree(p) => p.join("x"),
+                crate::guard::GuardTarget::FilesInDir { dir, prefix, .. } => dir.join(
+                    prefix
+                        .strip_prefix('*')
+                        .map_or_else(|| format!("{prefix}x"), |s| format!("a{s}")),
+                ),
+                crate::guard::GuardTarget::BinaryName(_) => continue,
+            };
+            let text = describe(&read(&path.to_string_lossy()));
+            assert!(
+                text.as_deref()
+                    .is_some_and(|t| SECRET_WORDS.iter().any(|w| t.contains(w))),
+                "{}: {text:?}",
+                path.display()
+            );
+            checked += 1;
+        }
+        assert!(checked > 20, "{checked}");
+        assert_eq!(
+            describe(&read("/home/u/.config/gh/hosts.yml")).as_deref(),
+            Some("a credential file of gh (a secret)")
+        );
+        assert_eq!(
+            describe(&read("/home/u/.aws/sso/cache/t.json")).as_deref(),
+            Some("the AWS credentials and settings")
+        );
+        // A file next to a credential keeps its plain text.
+        assert_eq!(
+            describe(&read("/home/u/.config/gh/config.yml")).as_deref(),
+            Some("the settings of gh")
+        );
     }
 
     #[test]

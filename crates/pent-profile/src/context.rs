@@ -9,8 +9,10 @@
 //! Each fact comes from the sandboxed program (its name, its command line,
 //! its directory), so each one is untrusted text: a screen shows it through
 //! [`crate::safe`]. A context has limits: [`Context::new`] cuts the text to
-//! fit them, and the decoder refuses a context that does not fit them. Thus
-//! a question with its context always fits on one line of the protocol.
+//! fit them, and the decoder refuses a context that does not fit them. A
+//! path has no limit of its own, so a question with a long path can be too
+//! long for one line with its context: then `pent run` and pentd send it
+//! without the context, and the question still goes.
 
 use serde::{Deserialize, Serialize};
 
@@ -30,8 +32,9 @@ pub const MAX_TEXT_LEN: usize = 256;
 pub const MAX_EARLIER: usize = 8;
 
 /// The most bytes of all the text of a context, with the text of each
-/// earlier access. Each byte becomes at most six bytes in JSON, so a
-/// context takes at most 24 KiB of a line.
+/// earlier access (its kind and its target, as [`Request`] shows them).
+/// The JSON form of the text is at most six times as long, with a few
+/// bytes more for each field name.
 pub const MAX_CONTEXT_LEN: usize = 4096;
 
 // The program of the access always fits: its name, its program file and

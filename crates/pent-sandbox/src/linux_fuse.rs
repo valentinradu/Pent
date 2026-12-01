@@ -336,7 +336,7 @@ impl FileContext {
         let name = self
             .proc_dir
             .as_ref()
-            .and_then(|dir| read_comm(dir.as_fd(), caller.0))
+            .and_then(|dir| crate::linux_procfacts::read_comm(dir.as_fd(), caller.0))
             .unwrap_or_default();
         pent_profile::ProcessInfo {
             pid: caller.0,
@@ -356,24 +356,6 @@ impl FileContext {
             None => crate::Caller::named(process.name.clone()),
         }
     }
-}
-
-/// Read `<pid>/comm` below the `/proc` directory `dir`.
-fn read_comm(dir: BorrowedFd<'_>, pid: u32) -> Option<String> {
-    let name = CString::new(format!("{pid}/comm")).ok()?;
-    // SAFETY: `name` is NUL-terminated; `dir` is an open descriptor.
-    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
-    let fd = owned(unsafe {
-        libc::openat(
-            dir.as_raw_fd(),
-            name.as_ptr(),
-            libc::O_RDONLY | libc::O_CLOEXEC | libc::O_NOFOLLOW,
-        )
-    })
-    .ok()?;
-    let mut text = String::new();
-    std::io::Read::read_to_string(&mut File::from(fd), &mut text).ok()?;
-    Some(text.trim_end().to_string())
 }
 
 /// The process that made a request: its PID in the PID namespace of the

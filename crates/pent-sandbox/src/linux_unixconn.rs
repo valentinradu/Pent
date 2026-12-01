@@ -149,8 +149,8 @@ impl UnixAddr {
     pub(crate) fn seen_from(self, tid: u32) -> Self {
         match self {
             Self::Path(path) if path.is_relative() => {
-                match std::fs::read_link(format!("/proc/{tid}/cwd")) {
-                    Ok(cwd) if cwd.is_absolute() => Self::Path(cwd.join(path)),
+                match crate::linux_procfacts::host_task_cwd(tid) {
+                    Some(cwd) if cwd.is_absolute() => Self::Path(cwd.join(path)),
                     _ => Self::Path(path),
                 }
             }

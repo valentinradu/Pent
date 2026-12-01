@@ -621,6 +621,12 @@ impl Hub {
             reject(outbox, None, RejectReason::NoAnswer);
             return;
         }
+        // The menu of pentd and the number can make the line longer than
+        // the ask of the session. The context goes first, so the question
+        // still goes.
+        if !ask.context.is_empty() && !fits_as_question(&ask) {
+            ask.context = pent_profile::Context::default();
+        }
         let mut state = self.lock();
         let (question, new) = match state.queue.ask(session, key, ask) {
             Ok(asked) => asked,
@@ -1076,6 +1082,16 @@ fn rejected(id: QuestionId, reason: RejectReason) -> Message {
         id: Some(id),
         reason,
     })
+}
+
+/// Return true if `ask` fits on one line as a question with a number.
+fn fits_as_question(ask: &pent_profile::Ask) -> bool {
+    Message::Question(pent_profile::Question {
+        id: pent_profile::QuestionId(0),
+        ask: ask.clone(),
+    })
+    .encode_line()
+    .is_ok()
 }
 
 /// Refuse a message of a client.
@@ -1874,6 +1890,50 @@ mod tests {
                 source: Source::Human,
             },
         )
+    }
+
+    /// An ask that fits on one line only without its context: a long path
+    /// of control characters (six bytes each in JSON) in the request and
+    /// in the menu, and a full context of the same characters.
+    fn too_long_with_context() -> pent_profile::Ask {
+        use pent_profile::{FileKind, PathWidth, ProcessFacts};
+        let part = "\u{1}".repeat(255);
+        let path =
+            pent_profile::RulePath::new(format!("/{}", vec![part.as_str(); 15].join("/"))).unwrap();
+        let word = "\u{1}".repeat(pent_profile::MAX_TEXT_LEN);
+        pent_profile::Ask {
+            session: pent_profile::SessionId(0),
+            key: "cargo".parse().unwrap(),
+            program: "cargo".into(),
+            context: pent_profile::Context::new(
+                vec![ProcessFacts {
+                    name: "cargo".into(),
+                    exe: None,
+                    command: vec![word.clone(); pent_profile::MAX_ARGS],
+                }],
+                Some(word),
+                Vec::new(),
+            ),
+            request: pent_profile::Request::File {
+                kind: FileKind::Read,
+                path: path.clone(),
+            },
+            class: pent_profile::Class::Normal,
+            menu: vec![pent_profile::Target::File {
+                kind: FileKind::Read,
+                width: PathWidth::Exact(path),
+            }],
+            asked: pent_profile::Timestamp(0),
+            deadline: pent_profile::Deadline::new(pent_profile::FILE_DEADLINE).unwrap(),
+        }
+    }
+
+    #[test]
+    fn a_question_fits_without_its_context_when_it_is_too_long_with_it() {
+        let mut long = too_long_with_context();
+        assert!(!fits_as_question(&long));
+        long.context = pent_profile::Context::default();
+        assert!(fits_as_question(&long));
     }
 
     #[test]

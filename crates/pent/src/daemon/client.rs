@@ -468,6 +468,23 @@ async fn run(
     }
 }
 
+/// The line of `ask`. When the line with the context is too long, the
+/// line has no context: the facts help the human, but the question must
+/// go.
+fn ask_line(ask: Ask) -> Result<String, pent_profile::ProtocolError> {
+    let mut message = Message::Ask(ask);
+    let line = message.encode_line();
+    match (&line, &mut message) {
+        (Err(pent_profile::ProtocolError::TooLong(_)), Message::Ask(ask))
+            if !ask.context.is_empty() =>
+        {
+            ask.context = pent_profile::Context::default();
+            message.encode_line()
+        }
+        _ => line,
+    }
+}
+
 /// Write the request `message` of the agent, and keep `reply` until the
 /// reply of pentd. Returns false when the connection is lost.
 async fn send_agent(
@@ -532,8 +549,9 @@ async fn serve(
                 None => break Served::SessionGone,
                 Some(Command::Ask(ask, reply)) => {
                     // An ask that cannot be one line fails alone: it is no
-                    // reason to fail the other questions of the run.
-                    let line = match Message::Ask(*ask).encode_line() {
+                    // reason to fail the other questions of the run. Its
+                    // context goes first, so the question still goes.
+                    let line = match ask_line(*ask) {
                         Ok(line) => line,
                         Err(e) => {
                             tracing::debug!("the session cannot send a question: {e}");
@@ -686,6 +704,63 @@ mod tests {
             asked: Timestamp(0),
             deadline: Deadline::new(deadline).unwrap(),
         }
+    }
+
+    /// An ask that fits on one line only without its context: a long path
+    /// of control characters (six bytes each in JSON) in the request and
+    /// in the menu, and a full context of the same characters.
+    fn too_long_with_context() -> Ask {
+        use pent_profile::{FileKind, PathWidth, ProcessFacts};
+        let part = "\u{1}".repeat(255);
+        let path =
+            pent_profile::RulePath::new(format!("/{}", vec![part.as_str(); 15].join("/"))).unwrap();
+        let word = "\u{1}".repeat(pent_profile::MAX_TEXT_LEN);
+        Ask {
+            session: pent_profile::SessionId(0),
+            key: "cargo".parse().unwrap(),
+            program: "cargo".into(),
+            context: pent_profile::Context::new(
+                vec![ProcessFacts {
+                    name: "cargo".into(),
+                    exe: None,
+                    command: vec![word.clone(); pent_profile::MAX_ARGS],
+                }],
+                Some(word),
+                Vec::new(),
+            ),
+            request: pent_profile::Request::File {
+                kind: FileKind::Read,
+                path: path.clone(),
+            },
+            class: pent_profile::Class::Normal,
+            menu: vec![pent_profile::Target::File {
+                kind: FileKind::Read,
+                width: PathWidth::Exact(path),
+            }],
+            asked: pent_profile::Timestamp(0),
+            deadline: pent_profile::Deadline::new(pent_profile::FILE_DEADLINE).unwrap(),
+        }
+    }
+
+    #[test]
+    fn a_question_too_long_with_its_context_goes_without_it() {
+        let long = too_long_with_context();
+        assert!(!long.context.is_empty());
+        assert!(Message::Ask(long.clone()).encode_line().is_err());
+        let line = ask_line(long.clone()).unwrap();
+        let Ok(Message::Ask(sent)) = Message::decode_line(line.trim_end()) else {
+            panic!("not an ask: {line}");
+        };
+        assert!(sent.context.is_empty());
+        assert_eq!(sent.request, long.request);
+        // An ask that fits keeps its context.
+        let mut short = ask(FILE_DEADLINE);
+        short.context = pent_profile::Context::new(Vec::new(), Some("/w".into()), Vec::new());
+        let line = ask_line(short.clone()).unwrap();
+        let Ok(Message::Ask(sent)) = Message::decode_line(line.trim_end()) else {
+            panic!("not an ask: {line}");
+        };
+        assert_eq!(sent.context, short.context);
     }
 
     fn verdict(id: u64) -> Verdict {

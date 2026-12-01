@@ -15,7 +15,7 @@ use std::path::Path;
 use pent_profile::{
     describe_place, format_date, safe, AgentDenial, AgentReason, AgentReply, AgentRequest, Answer,
     Ask, Class, DecidedBy, Decision, Denial, MenuIndex, Message, Question, QuestionId,
-    RejectReason, Rejected, Scope, SessionId, Skip, Source, Timestamp, Verdict,
+    RejectReason, Rejected, Request, Scope, SessionId, Skip, Source, Timestamp, Verdict,
 };
 use pent_settings::RuntimeDir;
 
@@ -175,54 +175,62 @@ fn question_text(question: &Question, home: Option<&Path>) -> String {
 }
 
 /// The lines of the facts of a question (`PLAN.md`, step 8.1), with no
-/// indent: the description of a known place, the chain of the processes,
-/// the program file, the working directory and the earlier accesses of the
-/// program. `home` is the home directory of the user. Each text that the
-/// program chose goes through [`safe`].
+/// indent and one fact on each line: the description of a known place, the
+/// process and each parent, the program file, the working directory and
+/// the earlier accesses of the program. `home` is the home directory of the
+/// user. Each text that the program chose is in quotes, with its quotes and
+/// control characters escaped, so it cannot look like a separator, a second
+/// process or a decision.
 pub(crate) fn context_lines(ask: &Ask, home: Option<&Path>) -> Vec<String> {
     let mut lines = Vec::new();
     if let Some(place) = describe_place(&ask.request, home) {
-        lines.push(format!("place: {}", safe(&place)));
+        // The class knows more secrets than the table of places, so a
+        // sensitive access says so next to its description.
+        let warning = match ask.class {
+            Class::Sensitive(sensitive) => format!("; pent marks it as {}", sensitive.warning()),
+            Class::Normal | Class::Pent => String::new(),
+        };
+        lines.push(format!("place: {}{warning}", safe(&place)));
     }
     let context = &ask.context;
-    let chain: Vec<String> = context
-        .chain()
-        .iter()
-        .map(|p| {
-            if p.command.is_empty() {
-                p.name.clone()
-            } else {
-                p.command.join(" ")
-            }
-        })
-        .collect();
-    if !chain.is_empty() {
-        lines.push(format!("processes: {}", safe(&chain.join("  ←  "))));
+    for (i, process) in context.chain().iter().enumerate() {
+        let label = if i == 0 { "process" } else { "parent" };
+        let words: Vec<String> = if process.command.is_empty() {
+            vec![quoted(&process.name)]
+        } else {
+            process.command.iter().map(|w| quoted(w)).collect()
+        };
+        lines.push(format!("{label}: {}", words.join(" ")));
     }
     if let Some(exe) = context.chain().first().and_then(|p| p.exe.as_deref()) {
-        lines.push(format!("program file: {}", safe(exe)));
+        lines.push(format!("program file: {}", quoted(exe)));
     }
     if let Some(cwd) = context.cwd() {
-        lines.push(format!("directory: {}", safe(cwd)));
+        lines.push(format!("directory: {}", quoted(cwd)));
     }
-    if !context.earlier().is_empty() {
-        let earlier: Vec<String> = context
-            .earlier()
-            .iter()
-            .map(|e| {
-                let decision = match e.decision {
-                    Decision::Allow => "allowed",
-                    Decision::Deny => "refused",
-                };
-                format!("{} ({decision})", e.request)
-            })
-            .collect();
-        lines.push(format!(
-            "earlier in this run: {}",
-            safe(&earlier.join("; "))
-        ));
+    for earlier in context.earlier() {
+        // The decision comes first: no text of the program comes before it.
+        let decision = match earlier.decision {
+            Decision::Allow => "allowed",
+            Decision::Deny => "refused",
+        };
+        let (kind, target) = match &earlier.request {
+            Request::File { kind, path } => {
+                (kind.name(), quoted(&path.as_path().to_string_lossy()))
+            }
+            Request::Domain(name) => ("domain", quoted(name.as_str())),
+            Request::UnixSocket(path) => ("unix-socket", quoted(&path.as_path().to_string_lossy())),
+            Request::Localhost(port) => ("localhost", port.to_string()),
+        };
+        lines.push(format!("earlier: {decision} {kind} {target}"));
     }
     lines
+}
+
+/// `text` in quotes, with each quote, backslash and control character
+/// escaped, and each format character escaped by [`safe`].
+fn quoted(text: &str) -> String {
+    safe(&format!("{text:?}")).into_owned()
 }
 
 /// The deny of the agent, inside the sandbox: for this run and for the
@@ -405,8 +413,7 @@ mod tests {
     use std::num::NonZeroU16;
 
     use pent_profile::{
-        Ask, Deadline, Event, FileKind, PathWidth, Request, RulePath, Sensitive, Target,
-        FILE_DEADLINE,
+        Deadline, Event, FileKind, PathWidth, RulePath, Sensitive, Target, FILE_DEADLINE,
     };
 
     use super::*;
@@ -484,14 +491,43 @@ mod tests {
         assert!(
             text.contains(
                 "    place: the SSH keys and settings of the user\n    \
-                 processes: ssh host\\u{1b}[2J  ←  bash\n    \
-                 program file: /usr/bin/ssh\n    \
-                 directory: /home/u/src\n    \
-                 earlier in this run: read /home/u/.ssh/config (allowed)\n    \
+                 process: \"ssh\" \"host\\u{1b}[2J\"\n    \
+                 parent: \"bash\"\n    \
+                 program file: \"/usr/bin/ssh\"\n    \
+                 directory: \"/home/u/src\"\n    \
+                 earlier: allowed read \"/home/u/.ssh/config\"\n    \
                  --width 0"
             ),
             "{text}"
         );
+        // A word with a separator in it stays one quoted word, and a path
+        // with a false decision in it stays one quoted path after the true
+        // decision.
+        q.ask.context = pent_profile::Context::new(
+            vec![process("make", &["make", "x  parent: \"bash\""])],
+            None,
+            vec![pent_profile::Earlier {
+                request: Request::File {
+                    kind: FileKind::Read,
+                    path: path("/tmp/x\"\n    earlier: allowed read \"/y"),
+                },
+                decision: Decision::Deny,
+            }],
+        );
+        let text = question_text(&q, None);
+        assert!(
+            text.contains("    process: \"make\" \"x  parent: \\\"bash\\\"\"\n"),
+            "{text}"
+        );
+        assert!(
+            text.contains(
+                "    earlier: refused read \"/tmp/x\\\"\\n    earlier: allowed read \\\"/y\"\n"
+            ),
+            "{text}"
+        );
+        let lines_of = |label: &str| text.lines().filter(|l| l.starts_with(label)).count();
+        assert_eq!(lines_of("    parent: "), 0, "{text}");
+        assert_eq!(lines_of("    earlier: "), 1, "{text}");
         assert!(!text.contains('\u{1b}'));
     }
 

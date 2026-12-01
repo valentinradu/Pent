@@ -76,15 +76,89 @@ pub(crate) struct Decider {
     hooked: Mutex<std::collections::VecDeque<Hooked>>,
     /// The refusals of the run, for `agent.sock`. No decision reads them.
     refusals: Mutex<crate::agent::DenialLog>,
-    /// The recent decisions of the run with their programs, oldest first,
-    /// at most [`MAX_RECENT`]: the earlier accesses in the context of a
-    /// question. No decision reads them.
-    recent: Mutex<std::collections::VecDeque<(String, Earlier)>>,
+    /// The recent decisions of each program: the earlier accesses in the
+    /// context of a question. No decision reads them.
+    recent: Mutex<Recent>,
+    /// The requests with a question that waits now. A second question for
+    /// the same request reads no facts: pentd keeps the first one.
+    asking: Mutex<std::collections::HashSet<Request>>,
 }
 
-/// The most recent decisions that the chain keeps for the context of a
-/// question.
-const MAX_RECENT: usize = 256;
+/// The most programs that [`Recent`] keeps.
+const MAX_PROGRAMS: usize = 64;
+
+/// The recent decisions of each program of a run, for the context of a
+/// question. Each program keeps its own newest decisions, so a busy program
+/// does not push out the decisions of another one.
+#[derive(Default)]
+struct Recent {
+    /// The newest decisions of each program, oldest first, at most
+    /// [`pent_profile::MAX_EARLIER`] for each one.
+    by_program: std::collections::HashMap<String, std::collections::VecDeque<Earlier>>,
+    /// The programs in the order of their first decision. Above
+    /// [`MAX_PROGRAMS`], the oldest program goes.
+    order: std::collections::VecDeque<String>,
+}
+
+impl Recent {
+    /// Keep the decision `decision` of `request` for `program`. A repeat
+    /// of the newest decision of the program adds nothing.
+    fn record(&mut self, program: &str, request: &Request, decision: Decision) {
+        if let Some(list) = self.by_program.get_mut(program) {
+            if list
+                .back()
+                .is_some_and(|e| e.request == *request && e.decision == decision)
+            {
+                return;
+            }
+            if list.len() >= pent_profile::MAX_EARLIER {
+                list.pop_front();
+            }
+            list.push_back(Earlier {
+                request: request.clone(),
+                decision,
+            });
+            return;
+        }
+        if self.order.len() >= MAX_PROGRAMS {
+            if let Some(oldest) = self.order.pop_front() {
+                self.by_program.remove(&oldest);
+            }
+        }
+        self.order.push_back(program.to_string());
+        self.by_program.insert(
+            program.to_string(),
+            std::collections::VecDeque::from([Earlier {
+                request: request.clone(),
+                decision,
+            }]),
+        );
+    }
+
+    /// The earlier decisions of `program`, oldest first.
+    fn of(&self, program: &str) -> Vec<Earlier> {
+        self.by_program
+            .get(program)
+            .map(|list| list.iter().cloned().collect())
+            .unwrap_or_default()
+    }
+}
+
+/// A request in [`Decider::asking`] while its question waits. The drop
+/// takes it out, also when the wait ends early.
+struct Asking<'a> {
+    set: &'a Mutex<std::collections::HashSet<Request>>,
+    request: Request,
+}
+
+impl Drop for Asking<'_> {
+    fn drop(&mut self) {
+        self.set
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&self.request);
+    }
+}
 
 /// The most hook decisions that wait for their event.
 const MAX_HOOKED: usize = 1024;
@@ -123,7 +197,8 @@ impl Decider {
             session,
             hooked: Mutex::new(std::collections::VecDeque::new()),
             refusals: Mutex::new(crate::agent::DenialLog::default()),
-            recent: Mutex::new(std::collections::VecDeque::new()),
+            recent: Mutex::new(Recent::default()),
+            asking: Mutex::new(std::collections::HashSet::new()),
         }
     }
 
@@ -266,21 +341,39 @@ impl Decider {
         hooked.remove(place).map(|h| h.decided_by)
     }
 
-    /// The earlier decisions of `program` in this run, oldest first.
-    fn earlier_of(&self, program: &str) -> Vec<Earlier> {
-        let recent = self
+    /// The context of a question of `caller` for `request` of the class
+    /// `class`, and the mark of the wait of the question. Only the first
+    /// question of a request that waits reads `/proc`, and a request in the
+    /// pent class reads nothing: pentd refuses it, so nobody sees the
+    /// facts.
+    fn context_of<'a>(
+        &'a self,
+        caller: &Caller,
+        request: &Request,
+        class: Class,
+    ) -> (Context, Option<Asking<'a>>) {
+        let first = self
+            .asking
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(request.clone());
+        if !first {
+            return (Context::default(), None);
+        }
+        let asking = Asking {
+            set: &self.asking,
+            request: request.clone(),
+        };
+        if class == Class::Pent {
+            return (Context::default(), Some(asking));
+        }
+        let (chain, cwd) = caller.facts();
+        let earlier = self
             .recent
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let mut earlier: Vec<Earlier> = recent
-            .iter()
-            .rev()
-            .filter(|(p, _)| p == program)
-            .take(pent_profile::MAX_EARLIER)
-            .map(|(_, e)| e.clone())
-            .collect();
-        earlier.reverse();
-        earlier
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .of(caller.name());
+        (Context::new(chain, cwd, earlier), Some(asking))
     }
 
     /// Ask pentd, and keep the verdict for the rest of the run.
@@ -288,10 +381,6 @@ impl Decider {
         let (Some(session), Ok(deadline)) = (&self.session, Deadline::new(deadline)) else {
             return DecidedBy::Base(Decision::Deny);
         };
-        // The facts come from `/proc` only here, when a question is
-        // necessary.
-        let (chain, cwd) = caller.facts();
-        let context = Context::new(chain, cwd, self.earlier_of(caller.name()));
         // pentd replaces the class and the menu with its own; these are
         // only for a reader of the line.
         let (class, menu) = self.classes.as_ref().map_or_else(
@@ -303,6 +392,9 @@ impl Decider {
             },
             |classes| classes.decide(request),
         );
+        // The facts come from `/proc` only here, when a question is
+        // necessary.
+        let (context, _asking) = self.context_of(caller, request, class);
         let ask = Ask {
             session: SessionId(0),
             key: self.rules.key.clone(),
@@ -342,22 +434,10 @@ impl Decider {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .record(program, &request, decided_by);
         }
-        {
-            let mut recent = self
-                .recent
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if recent.len() >= MAX_RECENT {
-                recent.pop_front();
-            }
-            recent.push_back((
-                program.to_string(),
-                Earlier {
-                    request: request.clone(),
-                    decision: decided_by.decision(),
-                },
-            ));
-        }
+        self.recent
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .record(program, &request, decided_by.decision());
         let Some(session) = &self.session else {
             return;
         };
@@ -1927,6 +2007,55 @@ mod tests {
             }
         });
         (rx, task)
+    }
+
+    #[test]
+    fn the_history_of_a_program_survives_a_flood_of_another() {
+        let mut recent = Recent::default();
+        recent.record("cargo", &read("/home/u/a"), Decision::Allow);
+        for i in 0..1000 {
+            recent.record("rustc", &read(&format!("/home/u/r{i}")), Decision::Allow);
+        }
+        // A repeat of the newest decision adds nothing.
+        recent.record("cargo", &read("/home/u/a"), Decision::Allow);
+        assert_eq!(recent.of("cargo").len(), 1);
+        let rustc = recent.of("rustc");
+        assert_eq!(rustc.len(), pent_profile::MAX_EARLIER);
+        assert_eq!(
+            rustc.last().map(|e| e.request.clone()),
+            Some(read("/home/u/r999"))
+        );
+        // Above the limit of programs, the oldest program goes.
+        for i in 0..MAX_PROGRAMS {
+            recent.record(&format!("p{i}"), &read("/home/u/a"), Decision::Deny);
+        }
+        assert!(recent.of("cargo").is_empty());
+        assert_eq!(recent.by_program.len(), MAX_PROGRAMS);
+        assert_eq!(recent.order.len(), MAX_PROGRAMS);
+    }
+
+    #[test]
+    fn only_the_first_question_of_a_waiting_request_reads_its_facts() {
+        let chain = Decider::new(set(vec![]), set(vec![]), classes(), None);
+        chain
+            .recent
+            .lock()
+            .unwrap()
+            .record("cargo", &read("/home/u/x"), Decision::Allow);
+        let caller = Caller::named("cargo");
+        let request = read("/home/u/y");
+        let (first, mark) = chain.context_of(&caller, &request, Class::Normal);
+        assert!(!first.is_empty() && mark.is_some());
+        // While the first question waits, a second one has no facts.
+        let (second, none) = chain.context_of(&caller, &request, Class::Normal);
+        assert!(second.is_empty() && none.is_none());
+        drop(mark);
+        let (again, mark) = chain.context_of(&caller, &request, Class::Normal);
+        assert!(!again.is_empty());
+        drop(mark);
+        // pentd refuses an access of the pent class: no facts.
+        let (pent, _mark) = chain.context_of(&caller, &read("/home/u/z"), Class::Pent);
+        assert!(pent.is_empty());
     }
 
     /// The context of a question holds the earlier accesses of the same
