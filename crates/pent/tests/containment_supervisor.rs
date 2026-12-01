@@ -90,6 +90,7 @@ struct Server {
 
 impl Server {
     fn bind(path: PathBuf, banner: &'static str) -> std::io::Result<Self> {
+        // A cleanup: a path that is not there needs nothing.
         let _ = std::fs::remove_file(&path);
         let listener = UnixListener::bind(&path)?;
         let peer = Arc::new(AtomicI32::new(-1));
@@ -100,6 +101,8 @@ impl Server {
                 let Ok(mut stream) = stream else { continue };
                 p.store(peer_pid(&stream), Ordering::SeqCst);
                 r.fetch_add(1, Ordering::SeqCst);
+                // A fake peer: the other side can be gone, and the test checks
+                // what arrives, not this result.
                 let _ = stream.write_all(banner.as_bytes());
             }
         });
@@ -117,6 +120,7 @@ impl Server {
 
 impl Drop for Server {
     fn drop(&mut self) {
+        // A cleanup: a path that is not there needs nothing.
         let _ = std::fs::remove_file(&self.path);
     }
 }
@@ -545,6 +549,7 @@ fn a_blocking_connection_to_a_full_queue_ends_with_an_error() -> TestResult {
     let allowed = Server::bind(env.root.join("allowed.sock"), ALLOWED_BANNER)?;
     // A listener with the smallest queue that never accepts.
     let full = env.root.join("full.sock");
+    // A cleanup: a path that is not there needs nothing.
     let _ = std::fs::remove_file(&full);
     let listener = UnixListener::bind(&full)?;
     // Fill the queue from the host, so that the child always waits.
@@ -576,6 +581,7 @@ fn a_blocking_connection_to_a_full_queue_ends_with_an_error() -> TestResult {
     let took = start.elapsed();
     drop(held);
     drop(listener);
+    // A cleanup: a path that is not there needs nothing.
     let _ = std::fs::remove_file(&full);
     let all = assert_ran(&out);
     // The supervisor must answer, and then it must still serve the next
@@ -693,8 +699,10 @@ fn a_symbolic_link_cannot_change_the_target_after_the_check() -> TestResult {
             let tmp = link.with_extension("tmp");
             while stop.load(Ordering::SeqCst) == 0 {
                 for target in [&victim, &real] {
+                    // The race of a link: each step can fail, and the loop tries again.
                     let _ = std::fs::remove_file(&tmp);
                     if std::os::unix::fs::symlink(target, &tmp).is_ok() {
+                        // The next pass of the loop tries again.
                         let _ = std::fs::rename(&tmp, &link);
                     }
                 }

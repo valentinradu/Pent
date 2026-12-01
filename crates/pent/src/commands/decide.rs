@@ -1846,6 +1846,7 @@ mod tests {
                 let Ok(message) = Message::decode_line(&line) else {
                     continue;
                 };
+                // The receiver can be gone when the test ended.
                 let _ = seen.send(message.clone());
                 let Message::Ask(ask) = message else {
                     continue;

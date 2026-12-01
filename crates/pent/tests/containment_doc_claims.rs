@@ -293,6 +293,7 @@ fn a_path_directory_below_a_private_directory_stays_hidden() -> TestResult {
     }
     let env = TestEnv::new()?;
     let dir = std::env::temp_dir().join(format!("pent-ct-bin-{}", std::process::id()));
+    // A cleanup: a path that is not there needs nothing.
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir)?;
     let tool = dir.join("pent-ct-tool");
@@ -300,6 +301,7 @@ fn a_path_directory_below_a_private_directory_stays_hidden() -> TestResult {
     std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755))?;
     // A sibling of the PATH directory must stay hidden.
     let sibling = std::env::temp_dir().join(format!("pent-ct-bin-{}-other", std::process::id()));
+    // A cleanup: a path that is not there needs nothing.
     let _ = std::fs::remove_dir_all(&sibling);
     std::fs::create_dir_all(&sibling)?;
     std::fs::write(sibling.join("secret"), "PENT_SIBLING_SECRET")?;
@@ -325,6 +327,7 @@ fn a_path_directory_below_a_private_directory_stays_hidden() -> TestResult {
         .env("PATH", &path)
         .output()?;
     let all = assert_ran(&out);
+    // A cleanup: a path that is not there needs nothing.
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&sibling);
     assert!(
@@ -437,11 +440,14 @@ fn agent_socket(env: &TestEnv) -> std::io::Result<PathBuf> {
     let dir = env.home.join(".gnupg");
     std::fs::create_dir_all(&dir)?;
     let path = dir.join("S.gpg-agent");
+    // A cleanup: a path that is not there needs nothing.
     let _ = std::fs::remove_file(&path);
     let listener = UnixListener::bind(&path)?;
     std::thread::spawn(move || {
         for stream in listener.incoming() {
             let Ok(mut stream) = stream else { continue };
+            // A fake peer: the other side can be gone, and the test checks
+            // what arrives, not this result.
             let _ = stream.write_all(b"PENT_AGENT_OK");
         }
     });

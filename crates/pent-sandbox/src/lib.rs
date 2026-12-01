@@ -272,11 +272,8 @@ pub fn spawn_sandboxed(
                 .into_iter()
                 .chain(dirs::home_dir())
                 .collect();
-            let mut pent_dirs = vec![pent_settings::RuntimeDir::from_env().path().to_path_buf()];
-            if let Some(dirs) = pent_settings::PentDirs::from_env() {
-                pent_dirs.push(dirs.config);
-                pent_dirs.push(dirs.state);
-            }
+            // The same list as the pent class of pentd.
+            let pent_dirs = pent_settings::PentDirs::all_from_env();
             let check = GrantCheck::new(&homes, &config.cwd, &pent_dirs);
             for dir in binary_grant_dirs(&found, &canonical, &check) {
                 let s = dir.to_string_lossy().into_owned();

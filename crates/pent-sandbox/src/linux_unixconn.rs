@@ -141,6 +141,22 @@ impl UnixAddr {
             Self::Abstract(n) => format!("@{n}"),
         }
     }
+
+    /// The address as the task `tid` names it: a relative path joined to
+    /// the working directory of the task (`/proc/<tid>/cwd`), not to the
+    /// one of pent. When pent cannot read that directory, the path stays
+    /// relative, and [`UnixPolicy`] refuses it.
+    pub(crate) fn seen_from(self, tid: u32) -> Self {
+        match self {
+            Self::Path(path) if path.is_relative() => {
+                match std::fs::read_link(format!("/proc/{tid}/cwd")) {
+                    Ok(cwd) if cwd.is_absolute() => Self::Path(cwd.join(path)),
+                    _ => Self::Path(path),
+                }
+            }
+            other => other,
+        }
+    }
 }
 
 /// Where the abstract Unix names of the child live.
@@ -261,6 +277,10 @@ impl UnixPolicy {
         let UnixAddr::Path(path) = addr else {
             return None;
         };
+        // A relative path would resolve against the directory of pent.
+        if path.is_relative() {
+            return None;
+        }
         let real = std::fs::canonicalize(path).ok()?;
         let forbidden = self.forbidden.iter().any(|f| real.starts_with(f));
         (!forbidden && !self.never_ask.contains(&real)).then_some(real)
@@ -283,6 +303,11 @@ impl UnixPolicy {
             }
             UnixAddr::Path(path) => path,
         };
+        // A relative path would resolve against the directory of pent, not
+        // of the program ([`UnixAddr::seen_from`] makes it absolute).
+        if path.is_relative() {
+            return UnixDecision::Refuse;
+        }
         let Ok(real) = std::fs::canonicalize(path) else {
             return UnixDecision::Refuse;
         };
@@ -1080,6 +1105,32 @@ mod tests {
         Ok(())
     }
 
+    /// A relative path names a socket in the working directory of the
+    /// program, not of pent: the supervisor joins it to the directory of
+    /// the task, and the policy refuses a path that stays relative.
+    #[test]
+    fn a_relative_path_is_seen_from_the_task() -> TestResult {
+        let tmp = tempfile::tempdir()?;
+        let dir = std::fs::canonicalize(tmp.path())?;
+        let sock = dir.join("app.sock");
+        let _listener = UnixListener::bind(&sock)?;
+        let mut child = std::process::Command::new("sleep")
+            .arg("30")
+            .current_dir(&dir)
+            .spawn()?;
+        let seen = UnixAddr::Path(PathBuf::from("app.sock")).seen_from(child.id());
+        // The test owns the child; a failure means that it ended already.
+        let _ = child.kill();
+        let _ = child.wait();
+        assert_eq!(seen, UnixAddr::Path(sock.clone()));
+        let policy = UnixPolicy::new(std::slice::from_ref(&sock), AbstractNames::Private, &[]);
+        assert_eq!(policy.decide(&seen), UnixDecision::Perform(sock.clone()));
+        let relative = UnixAddr::Path(PathBuf::from("app.sock"));
+        assert_eq!(policy.decide(&relative), UnixDecision::Refuse);
+        assert_eq!(policy.askable(&relative), None);
+        Ok(())
+    }
+
     /// A question may ask only for a socket path that exists, that is not
     /// below a forbidden directory (the runtime directory of pent), and
     /// that is not a never-ask socket (a resolver socket). It asks with
@@ -1211,6 +1262,8 @@ mod tests {
         let listener = UnixListener::bind(&path)?;
         let server = std::thread::spawn(move || {
             if let Ok((mut stream, _)) = listener.accept() {
+                // A fake peer: the other side can be gone, and the test checks
+                // what arrives, not this result.
                 let _ = stream.write_all(b"HELLO");
             }
         });

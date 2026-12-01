@@ -1357,6 +1357,7 @@ mod tests {
             panic!("Intentionally poisoning the cache RwLock");
         });
 
+        // The thread panics on purpose to poison the lock; the error is expected.
         let _ = handle.join();
 
         // Cache should still work (won't panic) because it uses unwrap_or_else

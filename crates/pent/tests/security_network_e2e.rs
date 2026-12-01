@@ -82,6 +82,8 @@ impl Victim {
             for stream in listener.incoming() {
                 let Ok(mut stream) = stream else { continue };
                 count.fetch_add(1, Ordering::SeqCst);
+                // A fake peer: the other side can be gone, and the test checks
+                // what arrives, not this result.
                 let _ = stream.write_all(banner);
             }
         });
@@ -124,6 +126,7 @@ fn private_dir() -> Option<PathBuf> {
     candidates.into_iter().find(|dir| {
         let probe = dir.join(format!("pent-write-probe-{}", std::process::id()));
         let ok = std::fs::write(&probe, b"x").is_ok();
+        // A cleanup: a path that is not there needs nothing.
         let _ = std::fs::remove_file(&probe);
         ok
     })
@@ -234,6 +237,7 @@ fn daemon_socket_is_masked(test: &str, daemon: &str, host_socket: &str) -> TestR
     }
     let out = run_sandboxed(&env, &unix_probe_script(&targets))?;
     let text = out_text(&out);
+    // A cleanup: a path that is not there needs nothing.
     let _ = std::fs::remove_dir_all(&daemon_dir);
 
     // The positive control: the child ran, and a Unix socket that a rule
@@ -347,6 +351,7 @@ fn a_rule_path_below_a_private_dir_keeps_its_siblings_hidden() -> TestResult {
     );
     let out = run_sandboxed(&env, &script)?;
     let text = out_text(&out);
+    // A cleanup: a path that is not there needs nothing.
     let _ = std::fs::remove_dir_all(&base);
 
     assert!(
@@ -398,6 +403,8 @@ fn child_cannot_reach_a_host_loopback_service() -> TestResult {
     let (tx, rx) = mpsc::channel::<bool>();
     std::thread::spawn(move || {
         for mut s in listener.incoming().flatten() {
+            // A fake peer: the other side can be gone, and the test checks
+            // what arrives, not this result.
             let _ = s.write_all(b"VICTIM");
             let _ = tx.send(true);
         }
@@ -460,6 +467,8 @@ fn host_server(banner: &'static [u8]) -> std::io::Result<(u16, mpsc::Receiver<()
     let (tx, rx) = mpsc::channel::<()>();
     std::thread::spawn(move || {
         for mut s in listener.incoming().flatten() {
+            // A fake peer: the other side can be gone, and the test checks
+            // what arrives, not this result.
             let _ = s.write_all(banner);
             let _ = tx.send(());
         }
@@ -739,6 +748,8 @@ fn watch_blocks_a_control_port() -> TestResult {
     let (tx, rx) = mpsc::channel::<()>();
     std::thread::spawn(move || {
         for mut s in listener.incoming().flatten() {
+            // A fake peer: the other side can be gone, and the test checks
+            // what arrives, not this result.
             let _ = s.write_all(b"DOCKER");
             let _ = tx.send(());
         }
@@ -996,6 +1007,8 @@ fn an_abstract_address_is_refused_without_a_network_namespace() -> TestResult {
     std::thread::spawn(move || {
         for mut s in listener.incoming().flatten() {
             count.fetch_add(1, Ordering::SeqCst);
+            // A fake peer: the other side can be gone, and the test checks
+            // what arrives, not this result.
             let _ = s.write_all(b"VICTIM");
         }
     });
@@ -1070,6 +1083,8 @@ fn child_cannot_reach_a_host_abstract_unix_socket() -> TestResult {
     std::thread::spawn(move || {
         for mut s in listener.incoming().flatten() {
             count.fetch_add(1, Ordering::SeqCst);
+            // A fake peer: the other side can be gone, and the test checks
+            // what arrives, not this result.
             let _ = s.write_all(b"VICTIM");
         }
     });

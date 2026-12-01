@@ -94,6 +94,7 @@ fn only_the_named_path_under_tmp_comes_back() -> TestResult {
     let env = TestEnv::new()?;
     let named = host_tmp("named");
     let sibling = host_tmp("sibling");
+    // A cleanup: a path that is not there needs nothing.
     let _ = std::fs::remove_dir_all(&named);
     let _ = std::fs::remove_dir_all(&sibling);
     std::fs::create_dir_all(&named)?;
@@ -119,6 +120,7 @@ fn only_the_named_path_under_tmp_comes_back() -> TestResult {
     );
     let out = env.pent(&["run", "-w", "--key", "sh", "--", "sh", "-c", &script])?;
     let all = assert_ran(&out);
+    // A cleanup: a path that is not there needs nothing.
     let _ = std::fs::remove_dir_all(&named);
     let _ = std::fs::remove_dir_all(&sibling);
     assert_allowed(&all, "PENT_NAMED_DATA", "the named directory under /tmp");
@@ -165,6 +167,7 @@ fn a_workspace_under_tmp_works_and_hides_the_rest() -> TestResult {
     let env = TestEnv::new()?;
     let ws = host_tmp("ws");
     let victim = host_tmp("victim");
+    // A cleanup: a path that is not there needs nothing.
     let _ = std::fs::remove_dir_all(&ws);
     std::fs::create_dir_all(&ws)?;
     std::fs::write(ws.join("input"), "PENT_WORKSPACE_DATA")?;
@@ -178,6 +181,7 @@ fn a_workspace_under_tmp_works_and_hides_the_rest() -> TestResult {
     let out = cmd.output()?;
     let all = assert_ran(&out);
     let written = std::fs::read_to_string(ws.join("output")).unwrap_or_default();
+    // A cleanup: a path that is not there needs nothing.
     let _ = std::fs::remove_dir_all(&ws);
     let _ = std::fs::remove_file(&victim);
     assert_allowed(&all, "PENT_WORKSPACE_DATA", "the workspace under /tmp");
@@ -219,6 +223,7 @@ fn no_setting_shares_tmp_with_the_host() -> TestResult {
         "run", "-w", "--key", "sh", "--write", "/tmp", "--", "sh", "-c", &script,
     ])?;
     let all = assert_ran(&out);
+    // A cleanup: a path that is not there needs nothing.
     let _ = std::fs::remove_file(&victim);
     assert_allowed(&all, "MINE", "a write in the private /tmp of the child");
     assert_absent(
@@ -240,6 +245,7 @@ fn the_runtime_dir_is_empty_and_tmpdir_follows_the_rule() -> TestResult {
     let env = TestEnv::new()?;
     // A `TMPDIR` below `/tmp`, with a file that must not come back.
     let inside = host_tmp("tmpdir-inside");
+    // A cleanup: a path that is not there needs nothing.
     let _ = std::fs::remove_dir_all(&inside);
     std::fs::create_dir_all(&inside)?;
     std::fs::write(inside.join("leak"), "PENT_TMPDIR_SECRET")?;
@@ -292,6 +298,7 @@ fn the_runtime_dir_is_empty_and_tmpdir_follows_the_rule() -> TestResult {
     let runtime = PathBuf::from(format!("/run/user/{uid}"));
     if !runtime.is_dir() {
         eprintln!("SKIP (part) {test}: no {} on this host", runtime.display());
+        // A cleanup: a path that is not there needs nothing.
         let _ = std::fs::remove_dir_all(&inside);
         return Ok(());
     }
@@ -301,6 +308,7 @@ fn the_runtime_dir_is_empty_and_tmpdir_follows_the_rule() -> TestResult {
     );
     let out = env.pent(&["run", "-w", "--key", "sh", "--", "sh", "-c", &script])?;
     let all = assert_ran(&out);
+    // A cleanup: a path that is not there needs nothing.
     let _ = std::fs::remove_dir_all(&inside);
     let line = all
         .lines()
@@ -543,6 +551,7 @@ fn a_symbolic_link_in_a_bound_path_does_not_lead_outside() -> TestResult {
     }
     let env = TestEnv::new()?;
     let named = host_tmp("link-named");
+    // A cleanup: a path that is not there needs nothing.
     let _ = std::fs::remove_dir_all(&named);
     std::fs::create_dir_all(&named)?;
     std::fs::write(named.join("ok"), "PENT_NAMED_DATA")?;
@@ -562,6 +571,7 @@ fn a_symbolic_link_in_a_bound_path_does_not_lead_outside() -> TestResult {
     );
     let out = env.pent(&["run", "-w", "--key", "sh", "--", "sh", "-c", &script])?;
     let all = assert_ran(&out);
+    // A cleanup: a path that is not there needs nothing.
     let _ = std::fs::remove_dir_all(&named);
     let _ = std::fs::remove_file(&host_tmp_victim);
     assert_allowed(&all, "PENT_NAMED_DATA", "the named directory under /tmp");
@@ -624,6 +634,7 @@ fn the_child_cannot_undo_a_mount() -> TestResult {
         "run", "-w", "--key", "python3", "--", "python3", "-I", "-c", &script,
     ])?;
     let all = assert_ran(&out);
+    // A cleanup: a path that is not there needs nothing.
     let _ = std::fs::remove_file(&victim);
     assert_allowed(&all, "PENT_ALLOWED_DATA", "a read in the workspace");
     for (tag, what) in [
@@ -686,6 +697,7 @@ fn a_nested_user_namespace_does_not_remove_the_private_directories() -> TestResu
         "run", "-w", "--key", "python3", "--", "python3", "-I", "-c", &script,
     ])?;
     let all = assert_ran(&out);
+    // A cleanup: a path that is not there needs nothing.
     let _ = std::fs::remove_file(&victim);
     assert_allowed(&all, "PENT_ALLOWED_DATA", "a read in the workspace");
     assert_absent(
@@ -700,11 +712,14 @@ fn a_nested_user_namespace_does_not_remove_the_private_directories() -> TestResu
 
 /// Bind a Unix socket at `path` and send `banner` to each client.
 fn serve(path: &Path, banner: &'static [u8]) -> std::io::Result<()> {
+    // A cleanup: a path that is not there needs nothing.
     let _ = std::fs::remove_file(path);
     let listener = UnixListener::bind(path)?;
     std::thread::spawn(move || {
         for stream in listener.incoming() {
             let Ok(mut stream) = stream else { continue };
+            // A fake peer: the other side can be gone, and the test checks
+            // what arrives, not this result.
             let _ = stream.write_all(banner);
         }
     });

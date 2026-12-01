@@ -330,6 +330,7 @@ mod no_hang {
         std::thread::spawn(move || {
             let mut buf = String::new();
             stderr_pipe.read_to_string(&mut buf).ok();
+            // The receiver can be gone when the test ended.
             let _ = err_tx.send(buf);
         });
 

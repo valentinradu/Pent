@@ -1081,13 +1081,8 @@ impl Tree {
         if self.hidden(&path) {
             return Err(Errno::ENOENT);
         }
-        let grants = |p: &Path| {
-            policy
-                .grants
-                .rights_in_area(p, &policy.area, &policy.private_above)
-                & needed
-                == needed
-        };
+        let grants =
+            |p: &Path| policy.grants.rights_in_area(p, &policy.private_above) & needed == needed;
         if grants(&path) {
             return Ok(());
         }
@@ -1282,12 +1277,9 @@ impl Tree {
                 .and_then(|c| open_path(dir_fd.as_fd(), &c).ok())
                 .and_then(|fd| stat_fd(fd.as_fd()).ok())
                 .is_some_and(|st| st.st_mode & libc::S_IFMT == libc::S_IFREG);
-            let writable =
-                policy
-                    .grants
-                    .rights_in_area(&target, &policy.area, &policy.private_above)
-                    & crate::linux_landlock::access::WRITE_FILE
-                    != 0;
+            let writable = policy.grants.rights_in_area(&target, &policy.private_above)
+                & crate::linux_landlock::access::WRITE_FILE
+                != 0;
             if is_file || writable {
                 return Some(target);
             }
@@ -2022,11 +2014,7 @@ impl Tree {
             return false;
         };
         let given = !self.hidden(&path)
-            && policy
-                .grants
-                .rights_in_area(&path, &policy.area, &policy.private_above)
-                & needed
-                == needed;
+            && policy.grants.rights_in_area(&path, &policy.private_above) & needed == needed;
         if given {
             lock(&self.static_opens).insert(key);
         }

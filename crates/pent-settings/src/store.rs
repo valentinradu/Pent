@@ -148,6 +148,26 @@ pub struct PentDirs {
 }
 
 impl PentDirs {
+    /// Each directory of pent that the environment can move: the runtime
+    /// directory, and the config and the state directory when they are
+    /// known. pentd (the pent class) and the sandbox (the automatic grant
+    /// of the directory of a command) take this one list.
+    #[must_use]
+    pub fn all_from_env() -> Vec<PathBuf> {
+        Self::all_of(Self::from_env().as_ref(), &crate::RuntimeDir::from_env())
+    }
+
+    /// The list of [`PentDirs::all_from_env`] for the given values.
+    #[must_use]
+    pub fn all_of(dirs: Option<&Self>, runtime: &crate::RuntimeDir) -> Vec<PathBuf> {
+        let mut all = vec![runtime.path().to_path_buf()];
+        if let Some(dirs) = dirs {
+            all.push(dirs.config.clone());
+            all.push(dirs.state.clone());
+        }
+        all
+    }
+
     /// Find the pent directories from the environment.
     ///
     /// Returns `None` when an XDG variable is not set and the home directory
@@ -1356,6 +1376,26 @@ mod tests {
 
         assert!(PentDirs::from_vars(None, Some("/s".into()), None).is_none());
         assert!(PentDirs::from_vars(Some("/c".into()), Some("/s".into()), None).is_some());
+    }
+
+    /// The one list of the directories of pent: the runtime directory, and
+    /// the config and the state directory when they are known.
+    #[test]
+    fn the_list_of_pent_dirs_holds_the_runtime_config_and_state() {
+        let runtime = crate::RuntimeDir::from_var(Some("/run/user/1000".into()), 1000);
+        let d = PentDirs::from_vars(Some("/c".into()), Some("/s".into()), None).unwrap();
+        assert_eq!(
+            PentDirs::all_of(Some(&d), &runtime),
+            [
+                runtime.path().to_path_buf(),
+                PathBuf::from("/c/pent"),
+                PathBuf::from("/s/pent")
+            ]
+        );
+        assert_eq!(
+            PentDirs::all_of(None, &runtime),
+            [runtime.path().to_path_buf()]
+        );
     }
 
     #[test]

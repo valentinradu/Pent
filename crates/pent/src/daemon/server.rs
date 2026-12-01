@@ -414,12 +414,7 @@ fn classifier(advisor: &pent_settings::AdvisorSettings) -> Option<super::classes
 /// The directories of pent that the XDG variables can move: the runtime
 /// directory, and the config and state directories.
 pub(crate) fn pent_dirs() -> Vec<std::path::PathBuf> {
-    let mut pent_dirs = vec![RuntimeDir::from_env().path().to_path_buf()];
-    if let Some(dirs) = pent_settings::PentDirs::from_env() {
-        pent_dirs.push(dirs.config);
-        pent_dirs.push(dirs.state);
-    }
-    pent_dirs
+    pent_settings::PentDirs::all_from_env()
 }
 
 /// The start of the idle time after a change of `activity`, or `None` when

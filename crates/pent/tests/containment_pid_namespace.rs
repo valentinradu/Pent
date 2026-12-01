@@ -140,6 +140,7 @@ impl HostVictim {
 
 impl Drop for HostVictim {
     fn drop(&mut self) {
+        // The child can have ended already.
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
