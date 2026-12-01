@@ -61,10 +61,15 @@ mod linux_fuse;
 #[cfg(target_os = "linux")]
 mod linux_graft;
 
+#[cfg(target_os = "linux")]
+mod linux_procfacts;
+
 pub use config::{system_default_paths, AccessDecider, FuseAreas, LocalhostPorts, SandboxConfig};
 pub use env::{build_env, resolve_path_directories, resolve_path_dirs_from};
 #[cfg(target_os = "linux")]
 pub use linux::check_user_namespaces;
+#[cfg(target_os = "linux")]
+pub use linux_procfacts::Caller;
 
 /// The FUSE areas of [`FuseAreas::OutsideBase`] on this host, for the home
 /// directory `home`: each directory outside the base, and the home

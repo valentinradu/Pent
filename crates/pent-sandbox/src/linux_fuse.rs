@@ -322,7 +322,7 @@ pub(crate) struct FileContext {
     pub(crate) events: Option<std::sync::mpsc::Sender<pent_profile::WatchEvent>>,
     /// An `O_PATH` descriptor of the `/proc` of the child: the PID of a
     /// request is in the PID namespace of the child.
-    pub(crate) proc_dir: Option<OwnedFd>,
+    pub(crate) proc_dir: Option<Arc<OwnedFd>>,
     /// The channel to the graft helper, for the graft of an answer.
     pub(crate) grafter: Arc<crate::linux_graft::Grafter>,
     /// The widths that an answer grafted, so that no width gets two
@@ -341,6 +341,19 @@ impl FileContext {
         pent_profile::ProcessInfo {
             pid: caller.0,
             name,
+        }
+    }
+
+    /// The caller of a question: the process of a request, which the
+    /// decider can read in the `/proc` of the child.
+    fn question_caller(&self, process: &pent_profile::ProcessInfo) -> crate::Caller {
+        match &self.proc_dir {
+            Some(dir) => crate::Caller::in_proc(
+                process.name.clone(),
+                crate::linux_procfacts::ProcRoot::Child(Arc::clone(dir)),
+                process.pid,
+            ),
+            None => crate::Caller::named(process.name.clone()),
         }
     }
 }
@@ -1122,8 +1135,11 @@ impl Tree {
         // when none decides. The target of an allow becomes a graft, also
         // for a rule that the static grants could not hold (a sensitive
         // place inside it gives the graft its holes).
-        let (decision, target) =
-            decider.decide_target(&process.name, request, pent_profile::FILE_DEADLINE);
+        let (decision, target) = decider.decide_target(
+            &policy.shared.question_caller(&process),
+            request,
+            pent_profile::FILE_DEADLINE,
+        );
         if let Some(events) = &policy.shared.events {
             // The run can be at its end; then nobody reads the event.
             let _ = events.send(pent_profile::WatchEvent::Fs {

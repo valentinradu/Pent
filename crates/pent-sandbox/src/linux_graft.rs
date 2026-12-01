@@ -452,7 +452,7 @@ fn receive_areas(
     let Some(mut first) = linux_fdpass::recv_fds(sock).map_err(SandboxError::SpawnFailed)? else {
         return Err(lost("the child sent no /proc"));
     };
-    let proc_dir = first.pop();
+    let proc_dir = first.pop().map(Arc::new);
     let shared = policy.map(|p| {
         (
             p.grants,
@@ -1616,6 +1616,9 @@ cat "$H/graft/file"
         Ok(())
     }
 
+    /// The chain of the processes of a caller and its working directory.
+    type FactsOf = (Vec<pent_profile::ProcessFacts>, Option<String>);
+
     /// A decider for the tests: it allows the listed requests, refuses the
     /// rest, hides the paths below `pent`, and records each question.
     #[derive(Debug)]
@@ -1623,6 +1626,9 @@ cat "$H/graft/file"
         allow: Vec<pent_profile::Request>,
         pent: PathBuf,
         asked: std::sync::Mutex<Vec<(String, pent_profile::Request)>>,
+        /// The facts of the caller of each question: the chain of its
+        /// processes and its working directory.
+        facts: std::sync::Mutex<Vec<(pent_profile::Request, FactsOf)>>,
         /// The widths that a graft may give.
         graftable: Vec<PathBuf>,
         /// The target of an allowed request, for the graft of an answer.
@@ -1643,6 +1649,7 @@ cat "$H/graft/file"
                 allow,
                 pent,
                 asked: std::sync::Mutex::new(Vec::new()),
+                facts: std::sync::Mutex::new(Vec::new()),
                 graftable: Vec::new(),
                 targets: Vec::new(),
                 graft_delay: std::time::Duration::ZERO,
@@ -1661,7 +1668,7 @@ cat "$H/graft/file"
 
         fn decide(
             &self,
-            program: &str,
+            caller: &crate::Caller,
             request: pent_profile::Request,
             _deadline: std::time::Duration,
         ) -> pent_profile::Decision {
@@ -1670,10 +1677,14 @@ cat "$H/graft/file"
             } else {
                 pent_profile::Decision::Deny
             };
+            self.facts
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push((request.clone(), caller.facts()));
             self.asked
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
-                .push((program.to_string(), request));
+                .push((caller.name().to_string(), request));
             decision
         }
 
@@ -1702,7 +1713,7 @@ cat "$H/graft/file"
 
         fn decide_target(
             &self,
-            program: &str,
+            caller: &crate::Caller,
             request: pent_profile::Request,
             deadline: std::time::Duration,
         ) -> (pent_profile::Decision, Option<pent_profile::Target>) {
@@ -1711,7 +1722,7 @@ cat "$H/graft/file"
                 .iter()
                 .find(|(r, _)| *r == request)
                 .map(|(_, t)| t.clone());
-            (self.decide(program, request, deadline), target)
+            (self.decide(caller, request, deadline), target)
         }
     }
 
@@ -1879,6 +1890,33 @@ cat "$H/.claude.json"
         // The question names the program that made the access.
         let other = ("cat".to_string(), file(Read, &home.join("other.txt"))?);
         assert!(asked.contains(&other), "{asked:?}");
+        // The question has the facts of the program: its command line, the
+        // shell of the script above it, and its working directory. The
+        // chain stops before the processes of pent.
+        let facts = decider
+            .facts
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let (chain, cwd) = facts
+            .iter()
+            .find(|(r, _)| *r == other.1)
+            .map(|(_, f)| f.clone())
+            .ok_or("no facts for the read of other.txt")?;
+        let names: Vec<&str> = chain.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names.first(), Some(&"cat"), "{chain:?}");
+        assert_eq!(names.last(), Some(&"sh"), "{chain:?}");
+        assert!(names.iter().all(|n| *n == "cat" || *n == "sh"), "{chain:?}");
+        assert_eq!(
+            chain.first().map(|p| p.command.clone()),
+            Some(vec!["cat".to_string(), text(&home.join("other.txt"))]),
+        );
+        let script = chain.last().map(|p| p.command.clone()).unwrap_or_default();
+        assert_eq!(
+            script.get(..2),
+            Some(&["sh".to_string(), "-c".to_string()][..])
+        );
+        assert_eq!(cwd.as_deref(), Some(text(&ws).as_str()));
         Ok(())
     }
 

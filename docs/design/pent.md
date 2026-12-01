@@ -393,7 +393,13 @@ models that we tested and the size that fits an advisor
 
 - **`pent monitor`** is a terminal screen. It shows the questions grouped by
   root program and by width, with the keys allow, deny, width, scope and
-  details. A sensitive question shows its warning. A second tab shows the
+  details. A sensitive question shows its warning. Each question shows
+  its facts, which pent gets with no model: the description of a known
+  place (for example "the package cache of cargo" for
+  `~/.cargo/registry`), the chain of the processes from the program up to
+  the root of the sandbox with their command lines, the program file, the
+  working directory, and the earlier accesses of the program in the run.
+  The facts come from the program, so they are untrusted text. A second tab shows the
   events of each session, with a filter by session and by kind, and a
   third tab shows the saved rules of each key.
 - **The notification is a command hook.** pentd runs a command that the user

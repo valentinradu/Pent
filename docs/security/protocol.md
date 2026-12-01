@@ -1,6 +1,6 @@
 # The protocol of pentd
 
-Status: the branch `next`, steps 1.4, 2.4 and 3.1 of `PLAN.md` (2026-11-23). This report
+Status: the branch `next`, steps 1.4, 2.4 and 3.1 of `PLAN.md` (2026-11-23), and step 8.1 (2026-12-01). This report
 lists the security properties of the messages and of the codec of
 `pentd.sock`, the test of each property, and the properties that later
 steps must add.
@@ -22,6 +22,8 @@ the cause `base` to an event: the fixed rules decided with no question.
   `no_answer`. A session and a question have a code of 6 characters. [pentd.md](pentd.md) has the rules of the queue.
 - The serde forms of the rule types in `rule.rs` and `class.rs`, which the
   messages carry.
+- `crates/pent-profile/src/context.rs` (step 8.1): the context of a
+  question in an `Ask`, and its limits.
 
 ## Threat model
 
@@ -60,7 +62,7 @@ devkit fuzz protocol_line 150
 | PR-4 | The decoder checks each value with the type of the rules: a path is absolute, has no `..` component and no NUL byte, a key is a safe file name, a port is not 0, and a wildcard does not cover a public suffix. | `a_line_with_a_bad_value_is_refused` |
 | PR-5 | An unknown field is an error at each level, also in a target of a menu. An unknown message and an unknown value are errors. | `a_line_with_a_bad_value_is_refused` |
 | PR-6 | A test holds the form of a line, so a change of the form is a decision, not an accident. | `the_form_of_a_line_is_stable` |
-| PR-7 | A line that the decoder accepts encodes to one line that decodes to the same message. | The fuzz target `protocol_line`: 10,132,170 inputs in 151 seconds with the messages of step 2.5 (`session`, `events_dropped`, `gone`), no finding (2026-11-23). **The record is stale:** step 3.1 adds the cause `base` to `Event`, and step 6.1 adds `AgentDeny`, `Skip` and the source `agent`; the target did not run with them yet. |
+| PR-7 | A line that the decoder accepts encodes to one line that decodes to the same message. | The fuzz target `protocol_line`: 10,132,170 inputs in 151 seconds with the messages of step 2.5 (`session`, `events_dropped`, `gone`), no finding (2026-11-23). **The record is stale:** step 3.1 adds the cause `base` to `Event`, step 6.1 adds `AgentDeny`, `Skip` and the source `agent`, and step 8.1 adds the context of an `Ask`; the target did not run with them yet. |
 | PR-8 | A deadline has at most 600 s (`MAX_DEADLINE`). The decoder refuses a longer one, so `Instant::now() + deadline` in pentd cannot overflow. | `a_line_with_a_bad_value_is_refused`, `a_deadline_has_a_limit` |
 | PR-9 | A time is a signed number of milliseconds since 1970. A host with a clock before 1970 can still encode each message. | `a_time_before_1970_is_negative_and_survives` |
 | PR-10 | `pent run` sends an `Ask`, which has no number. Only pentd gives a number, in a `Question`. Thus no number has a special meaning. | `each_message_survives_a_round_trip_on_one_line` |
@@ -68,6 +70,7 @@ devkit fuzz protocol_line 150
 | PR-12 | The mappings between `Access` and `Request` are exhaustive in both directions, so a new kind of access does not compile until the protocol can carry it. | `a_request_and_an_access_map_both_ways` |
 | PR-13 | The reply to `questions` and to `denials` ends with `end`, so a client knows the end of a reply without a time limit. A `forget` carries a target that the decoder checks (PR-4), not the number of a rule, so it cannot name a rule by its place in a file that changed. | `each_message_survives_a_round_trip_on_one_line`, `pent_questions_and_pent_allow_answer_with_a_width_and_a_rule`, `a_forget_by_target_removes_only_that_target` |
 | PR-14 | The code of a session and of a question is a string of 6 characters from `23456789abcdefghjkmnpqrstuvwxyz`. The decoder refuses a number, a shorter or a longer string, and another character; an uppercase letter counts as lowercase. A value with no code does not encode. | `a_code_has_six_characters_and_survives_a_round_trip`, `a_line_with_a_bad_value_is_refused` |
+| PR-15 | An `Ask` carries the context of its question (step 8.1): the chain of the processes, the working directory and the earlier accesses of the program. The context has limits: at most 8 processes, 12 words of a command line, 256 bytes for one text, 8 earlier accesses, and 4096 bytes of text in all. `Context::new` cuts the text to fit them, at the end of a character, and the decoder refuses a context over a limit. Each byte becomes at most six bytes in JSON, so a context takes at most 24 KiB of a line. An empty context is not on the wire. | `context::tests::a_long_text_is_cut_at_the_end_of_a_character`, `a_long_command_line_keeps_its_first_words_and_counts_the_rest`, `the_budget_keeps_the_program_and_the_newest_accesses_first`, `a_long_chain_stops_at_its_limit`, `the_decoder_refuses_a_context_over_a_limit`, `protocol::tests::a_line_with_a_bad_value_is_refused`, `each_message_survives_a_round_trip_on_one_line` |
 
 ## The properties that later steps add
 

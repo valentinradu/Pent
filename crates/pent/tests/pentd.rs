@@ -1506,6 +1506,7 @@ mod queue {
             session: SessionId(77),
             key: "ignored".parse()?,
             program: "psql".into(),
+            context: pent_profile::Context::default(),
             request: Request::Localhost(port),
             class: Class::Normal,
             menu: vec![Target::Localhost(port)],

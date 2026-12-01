@@ -183,11 +183,12 @@ pub trait AccessDecider: Send + Sync + std::fmt::Debug {
     /// The supervisor calls it in its own thread, so it must not wait.
     fn known(&self, request: &pent_profile::Request) -> Option<pent_profile::Decision>;
 
-    /// Decide `request` of the program `program`, and wait at most
-    /// `deadline`.
+    /// Decide `request` of the process `caller`, and wait at most
+    /// `deadline`. The decider reads the facts of `caller` only when it
+    /// asks a question.
     fn decide(
         &self,
-        program: &str,
+        caller: &crate::Caller,
         request: pent_profile::Request,
         deadline: std::time::Duration,
     ) -> pent_profile::Decision;
@@ -215,11 +216,11 @@ pub trait AccessDecider: Send + Sync + std::fmt::Debug {
     /// no target.
     fn decide_target(
         &self,
-        program: &str,
+        caller: &crate::Caller,
         request: pent_profile::Request,
         deadline: std::time::Duration,
     ) -> (pent_profile::Decision, Option<pent_profile::Target>) {
-        (self.decide(program, request, deadline), None)
+        (self.decide(caller, request, deadline), None)
     }
 }
 

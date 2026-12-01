@@ -18,16 +18,21 @@
 //! - [`class`]: the class of an access (normal, sensitive, pent) and the
 //!   width menu of a question.
 //! - [`protocol`]: the messages of `pentd.sock` and their JSON lines codec.
+//! - [`context`]: the facts of a question (the chain of processes, the
+//!   working directory, the earlier accesses).
+//! - [`place`]: the descriptions of known places, paths and domains.
 //!
 //! See `docs/design/watch.md` for the full design.
 
 pub mod agent;
 pub mod class;
+pub mod context;
 pub mod doc;
 pub mod event;
 pub mod guard;
 pub mod localhost;
 pub mod name;
+pub mod place;
 pub mod protocol;
 pub mod psl;
 pub mod render;
@@ -41,6 +46,10 @@ pub use class::{
     exact_target, Class, Classifier, GuardSpot, Sensitive, ESCAPE_SOCKETS, HOME_AGENT_SOCKETS,
     PENT_HOME_DIRS, RESOLVER_SOCKETS,
 };
+pub use context::{
+    Context, ContextTooLong, Earlier, ProcessFacts, MAX_ARGS, MAX_CHAIN, MAX_CONTEXT_LEN,
+    MAX_EARLIER, MAX_TEXT_LEN,
+};
 pub use doc::{DocError, FilesystemRules, NetworkRules, ProfileDoc};
 pub use event::{FsOp, GuardClass, NetProtocol, Outcome, ProcessInfo, WatchEvent};
 pub use guard::{
@@ -48,6 +57,7 @@ pub use guard::{
 };
 pub use localhost::{control_port, is_localhost_name, is_loopback, CONTROL_PORTS};
 pub use name::{ProfileName, ProfileNameError};
+pub use place::describe_place;
 pub use protocol::{
     Advice, AgentReason, Answer, Ask, BadCode, BadReason, Deadline, DeadlineTooLong, DecidedBy,
     Denial, Event, EventsDropped, Forget, Forgotten, Hold, MenuIndex, Message, ProtocolError,

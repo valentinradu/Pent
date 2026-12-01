@@ -157,6 +157,10 @@ width) and removes `Choice`; `protocol_line` did not run with it.
 The second review of step 7.9 adds the field `home` to `Hold::Run`;
 `protocol_line` did not run with it.
 
+Step 8.1 adds the field `context` to `Ask` (`context.rs`), with its limits;
+`protocol_line` did not run with it. The record of `protocol_line` stays
+stale.
+
 The third review of step 7.1b moved the reader of the reply from
 `pent-proxy` into `pent` (`advisor/http.rs`), with its target, and added
 `is_complete` (now `ReplyEnd`), which `advisor_reply` does not read yet: the record of

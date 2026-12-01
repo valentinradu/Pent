@@ -64,6 +64,7 @@ pub(crate) async fn monitor() -> Result<(), CliError> {
 
     let mut terminal = Screen::enter()?;
     let mut model = Model::default();
+    model.set_home(dirs::home_dir());
     loop {
         terminal
             .0

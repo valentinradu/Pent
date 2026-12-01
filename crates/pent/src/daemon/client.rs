@@ -679,6 +679,7 @@ mod tests {
             session: SessionId(0),
             key: "cargo".parse().unwrap(),
             program: "psql".into(),
+            context: pent_profile::Context::default(),
             request: Request::Localhost(port),
             class: Class::Normal,
             menu: vec![Target::Localhost(port)],

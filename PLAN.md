@@ -1,6 +1,6 @@
 # Plan: the new pent
 
-**Cursor: step 8.1 (the context of a question).** Steps with `[x]` are done. Work on the branch `next`,
+**Cursor: step 8.2 (groups and bulk answers).** Steps with `[x]` are done. Work on the branch `next`,
 one commit for each step, and move this cursor when a step is done.
 
 **The way of work.** One commit for each step. Then the user runs
@@ -930,7 +930,7 @@ The human decides fast when each question tells why the program needs
 the access, and when one answer covers a group of questions (request of
 the user, 2026-11-29).
 
-- [ ] **8.1 The context of a question.** (Audit 7.9: an access knows only
+- [x] **8.1 The context of a question.** (Audit 7.9: an access knows only
   the `comm` of its program today, and a network access has no process;
   reuse `Hold::Run.command`, the recent events of `denials.rs`, the class
   lists and `known_socket` of `summary.rs`, and the references of the
@@ -941,6 +941,20 @@ the user, 2026-11-29).
   places (for example `~/.cargo/registry` is "the package cache of
   cargo"). `pent monitor` shows it. Each field is untrusted. The cases of
   step 7.8 compare these descriptions with the annotations of the model.
+  - Done (2026-12-01): `Ask` carries a `Context` (`pent-profile/src/context.rs`)
+    with limits (8 processes, 12 words, 256 bytes for a text, 8 earlier
+    accesses, 4096 bytes in all). `pent-sandbox` reads the chain, the
+    program file and the working directory from `/proc` only for a
+    question (`linux_procfacts.rs`, `Caller`); the walk stops before the
+    processes of pent. The chain of `pent run` keeps the recent decisions
+    for the earlier accesses. `describe_place` (`place.rs`) has the table
+    of known places, with `known_socket` out of `summary.rs`. `pent
+    monitor` and `pent questions` show the facts through `safe`. The
+    measurement of step 7.8 has a column with the place, and a test checks
+    that each place names the tool of its case. Claims: RN-31, RN-32,
+    PR-15. The record of `protocol_line` stays stale (the new field).
+  - Open: the facts do not go to the advisor yet; the design (section 8.3)
+    lets the human read them first.
 - [ ] **8.2 Groups and bulk answers.** (Audit 7.9: reuse `Classifier::widths`
   for the width of a group, the resolution of many questions in
   `queue.rs`, `psl.rs`, and the grouping rules of `summary.rs`, taken out
@@ -982,7 +996,8 @@ the user, 2026-11-29).
   - First (audit 7.9): take out what the new flow or phase 8 uses: `safe`
     and `is_unsafe_char` out of `render.rs`, `write_atomic_private` out of
     `trust.rs`, `GENERIC_COMMANDS` and `is_generic` onto `RuleKey`, and
-    the grouping rules, `known_socket` and `repo_root` of `summary.rs`
+    the grouping rules and `repo_root` of `summary.rs` (`known_socket`
+    is in `place.rs` since step 8.1)
     (unless phase 8 took them already). Keep `guard.rs` and `event.rs`.
   - Also (audit 7.9): the denied log (`denied_log`, `read_denied`,
     `clear_denied`, `--review`), the copies of the guard map (D4), the

@@ -11,7 +11,7 @@ use ratatui::widgets::{Block, Paragraph, Tabs, Wrap};
 use ratatui::Frame;
 
 use super::model::{KindFilter, Model, Tab};
-use crate::commands::answer::{time_text, why_text};
+use crate::commands::answer::{context_lines, time_text, why_text};
 use crate::commands::rules::{count_text, rule_text};
 
 /// The style of a warning.
@@ -162,6 +162,7 @@ fn detail_lines(model: &Model) -> Vec<Line<'static>> {
             WARN,
         ));
     }
+    lines.extend(context_lines(ask, model.home()).into_iter().map(Line::raw));
     if let Some(advice) = model.advice(question.id) {
         lines.push(Line::raw(format!(
             "the model notes (untrusted): {}",
@@ -397,6 +398,31 @@ mod tests {
             ),
             "{text}"
         );
+    }
+
+    #[test]
+    fn the_details_show_the_facts_of_the_question_as_untrusted_text() {
+        let mut model = Model::default();
+        model.set_home(Some("/h".into()));
+        let mut q = read(5, "cargo", "/h/.cargo/registry/x", "/h/.cargo/registry");
+        q.ask.context = pent_profile::Context::new(
+            vec![pent_profile::ProcessFacts {
+                name: "cargo".into(),
+                exe: None,
+                command: vec!["cargo".into(), "build\u{1b}[2J".into()],
+            }],
+            Some("/h/app".into()),
+            Vec::new(),
+        );
+        model.apply(Message::Question(q));
+        let text = screen(&model, 100, 30);
+        assert!(
+            text.contains("place: the package cache of cargo (Rust)"),
+            "{text}"
+        );
+        assert!(text.contains("processes: cargo build\\u{1b}[2J"), "{text}");
+        assert!(text.contains("directory: /h/app"), "{text}");
+        assert!(!text.contains('\u{1b}'), "{text}");
     }
 
     #[test]

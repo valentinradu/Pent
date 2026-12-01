@@ -116,6 +116,9 @@ pub(crate) struct Model {
     rules: Vec<KeyRules>,
     rules_selected: usize,
     status: Option<String>,
+    /// The home directory of the user, for the description of a known
+    /// place.
+    home: Option<std::path::PathBuf>,
 }
 
 impl Default for Model {
@@ -136,12 +139,24 @@ impl Default for Model {
             kind_filter: KindFilter::All,
             rules: Vec::new(),
             rules_selected: 0,
+            home: None,
             status: None,
         }
     }
 }
 
 impl Model {
+    /// Set the home directory of the user, for the description of a known
+    /// place.
+    pub(crate) fn set_home(&mut self, home: Option<std::path::PathBuf>) {
+        self.home = home;
+    }
+
+    /// The home directory of the user, when it is known.
+    pub(crate) fn home(&self) -> Option<&std::path::Path> {
+        self.home.as_deref()
+    }
+
     // ── What the view reads ─────────────────────────────────────────────
 
     /// The tab on the screen.
@@ -526,6 +541,7 @@ pub(crate) mod tests {
                 session: SessionId(1),
                 key: key.parse().unwrap(),
                 program: "/usr/bin/cargo".into(),
+                context: pent_profile::Context::default(),
                 request: Request::File {
                     kind: FileKind::Read,
                     path: path(file),

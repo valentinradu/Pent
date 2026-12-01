@@ -1278,33 +1278,6 @@ impl LocalLog {
 
 // ── Unix sockets ─────────────────────────────────────────────────────────────
 
-/// Return the name of a common Unix socket, or `None` for a socket that
-/// pent does not know.
-///
-/// The name tells the user what the rule gives. A program that reaches the
-/// socket of an agent can use the key of that agent.
-fn known_socket(path: &str) -> Option<&'static str> {
-    let lower = path.to_ascii_lowercase();
-    let name = lower.rsplit('/').next().unwrap_or(lower.as_str());
-    if lower.contains("ssh-agent")
-        || name.starts_with("agent.")
-        || lower.ends_with("/keyring/ssh")
-        || lower.ends_with("/gcr/ssh")
-    {
-        return Some("ssh-agent");
-    }
-    if lower.contains("gpg-agent") {
-        return Some("gpg-agent");
-    }
-    if name == "bus" || name.ends_with("_bus_socket") || lower.contains("dbus") {
-        return Some("D-Bus");
-    }
-    if name == "docker.sock" || name == "podman.sock" {
-        return Some("Docker");
-    }
-    None
-}
-
 /// The connections to a Unix socket that the summary keeps.
 #[derive(Default)]
 struct UnixLog {
@@ -1339,7 +1312,7 @@ impl UnixLog {
 /// Return the reason of a Unix socket rule: the name of the agent when pent
 /// knows the socket, else the processes that connected to it.
 fn unix_reason(path: &str, processes: &[String]) -> String {
-    if let Some(known) = known_socket(path) {
+    if let Some(known) = crate::place::known_socket(path) {
         return known.to_string();
     }
     if processes.is_empty() {
@@ -2082,23 +2055,6 @@ mod tests {
             vec!["@/tmp/.X11-unix/X0", "relative.sock"]
         );
         assert_eq!(summary.stats.refused_unix_sockets, 1);
-    }
-
-    #[test]
-    fn known_sockets_have_a_name() {
-        for (path, name) in [
-            ("/run/user/1000/bus", "D-Bus"),
-            ("/run/dbus/system_bus_socket", "D-Bus"),
-            ("~/.gnupg/S.gpg-agent.ssh", "gpg-agent"),
-            ("/run/user/1000/gnupg/S.gpg-agent", "gpg-agent"),
-            ("~/.ssh/agent.4242", "ssh-agent"),
-            ("/tmp/ssh-XoP1/agent.900", "ssh-agent"),
-            ("/run/user/1000/keyring/ssh", "ssh-agent"),
-            ("/var/run/docker.sock", "Docker"),
-        ] {
-            assert_eq!(known_socket(path), Some(name), "{path}");
-        }
-        assert_eq!(known_socket("~/.tool/tool.sock"), None);
     }
 
     /// A Unix socket rule is a strong grant, so the review does not select

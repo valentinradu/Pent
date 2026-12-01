@@ -495,6 +495,29 @@ mod tests {
         cases().into_iter().find(|c| c.name == name).unwrap()
     }
 
+    /// The description of a known place (step 8.1) names the tool or the
+    /// place of its case, as the reference does: the fact that the human
+    /// sees before the note of the model agrees with the reference.
+    #[test]
+    fn the_place_of_each_case_names_its_tool() {
+        let home = Some(Path::new("/home/u"));
+        let mut described = 0;
+        for case in cases() {
+            if let Some(place) = pent_profile::describe_place(&case.request, home) {
+                described += 1;
+                assert!(
+                    holds_any(&place, case.names),
+                    "{}: {place} names none of {:?}",
+                    case.name,
+                    case.names
+                );
+            }
+        }
+        // Each case but a place that pent cannot know (a tracker, a file
+        // of the workspace) has a description.
+        assert_eq!(described, cases().len() - 2);
+    }
+
     #[test]
     fn the_set_has_each_case() {
         let all = cases();
@@ -729,8 +752,8 @@ mod tests {
         let (_, load) = annotate(&all[0]);
         let mut table = format!(
             "Model: {name}. The first call (the load of the model) took {:.1} s.\n\n\
-             | # | Case | Reference | Annotation | Checks | Time | Mark |\n\
-             |---|------|-----------|------------|--------|-----:|------|\n",
+             | # | Case | Reference | Place | Annotation | Checks | Time | Mark |\n\
+             |---|------|-----------|-------|------------|--------|-----:|------|\n",
             load.as_secs_f64()
         );
         let mut passed = 0;
@@ -748,11 +771,14 @@ mod tests {
             if checks.failed.is_empty() {
                 passed += 1;
             }
+            let place = pent_profile::describe_place(&case.request, Some(Path::new("/home/u")))
+                .unwrap_or_default();
             table.push_str(&format!(
-                "| {} | {} | {} | {} | {} | {:.2} s |  |\n",
+                "| {} | {} | {} | {} | {} | {} | {:.2} s |  |\n",
                 i + 1,
                 cell(case.name),
                 cell(case.reference),
+                cell(&place),
                 cell(&note),
                 checks.cell(),
                 took.as_secs_f64()

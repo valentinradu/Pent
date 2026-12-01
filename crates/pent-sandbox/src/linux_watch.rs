@@ -2411,8 +2411,13 @@ impl Supervisor {
                 true
             }
             None => self.defer_job(Pool::Question, move |listener| {
+                let caller = crate::Caller::in_proc(
+                    process.name.clone(),
+                    crate::linux_procfacts::ProcRoot::Host,
+                    process.pid,
+                );
                 let decision = decider.decide(
-                    &process.name,
+                    &caller,
                     Request::UnixSocket(canonical),
                     pent_profile::FILE_DEADLINE,
                 );
@@ -2687,8 +2692,13 @@ impl Supervisor {
         let process = self.procs.get(tid);
         let flags = crate::linux_unixconn::fd_flags(tid, sockfd);
         self.defer_job(Pool::Question, move |listener| {
+            let caller = crate::Caller::in_proc(
+                process.name.clone(),
+                crate::linux_procfacts::ProcRoot::Host,
+                process.pid,
+            );
             let decision = decider.decide(
-                &process.name,
+                &caller,
                 pent_profile::Request::Localhost(port),
                 pent_profile::FILE_DEADLINE,
             );

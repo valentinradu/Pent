@@ -557,6 +557,7 @@ mod tests {
             session: SessionId(999),
             key: key("ignored"),
             program: "cat".into(),
+            context: pent_profile::Context::default(),
             request: Request::File {
                 kind: FileKind::Read,
                 path: rp,

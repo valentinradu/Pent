@@ -19,10 +19,11 @@ use std::sync::Mutex;
 use std::time::{Duration, SystemTime};
 
 use pent_profile::{
-    Access, Ask, Class, Deadline, DecidedBy, Decision, DomainWidth, Event, FileKind, Outcome,
-    PathWidth, QuestionId, Request, Rule, RuleKey, RulePath, RuleSet, SessionId, Source, Target,
-    Timestamp, WatchEvent,
+    Access, Ask, Class, Context, Deadline, DecidedBy, Decision, DomainWidth, Earlier, Event,
+    FileKind, Outcome, PathWidth, QuestionId, Request, Rule, RuleKey, RulePath, RuleSet, SessionId,
+    Source, Target, Timestamp, WatchEvent,
 };
+use pent_sandbox::Caller;
 use pent_settings::SandboxPaths;
 
 use crate::daemon::classes::Classes;
@@ -75,7 +76,15 @@ pub(crate) struct Decider {
     hooked: Mutex<std::collections::VecDeque<Hooked>>,
     /// The refusals of the run, for `agent.sock`. No decision reads them.
     refusals: Mutex<crate::agent::DenialLog>,
+    /// The recent decisions of the run with their programs, oldest first,
+    /// at most [`MAX_RECENT`]: the earlier accesses in the context of a
+    /// question. No decision reads them.
+    recent: Mutex<std::collections::VecDeque<(String, Earlier)>>,
 }
+
+/// The most recent decisions that the chain keeps for the context of a
+/// question.
+const MAX_RECENT: usize = 256;
 
 /// The most hook decisions that wait for their event.
 const MAX_HOOKED: usize = 1024;
@@ -114,6 +123,7 @@ impl Decider {
             session,
             hooked: Mutex::new(std::collections::VecDeque::new()),
             refusals: Mutex::new(crate::agent::DenialLog::default()),
+            recent: Mutex::new(std::collections::VecDeque::new()),
         }
     }
 
@@ -212,19 +222,19 @@ impl Decider {
             })
     }
 
-    /// Decide `request` of `program` for a hook: with the chain when it
+    /// Decide `request` of `caller` for a hook: with the chain when it
     /// knows the answer, else with a question to pentd that waits at most
     /// `deadline`. The hook sends no event itself: its static layer sends
     /// one, and [`Decider::report_watch`] gives it this cause.
     pub(crate) async fn decide(
         &self,
-        program: &str,
+        caller: &Caller,
         request: Request,
         deadline: Duration,
     ) -> DecidedBy {
         let decided_by = match self.known(&request) {
             Some(known) => known,
-            None => self.ask(program, &request, deadline).await,
+            None => self.ask(caller, &request, deadline).await,
         };
         let mut hooked = self
             .hooked
@@ -256,11 +266,32 @@ impl Decider {
         hooked.remove(place).map(|h| h.decided_by)
     }
 
+    /// The earlier decisions of `program` in this run, oldest first.
+    fn earlier_of(&self, program: &str) -> Vec<Earlier> {
+        let recent = self
+            .recent
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut earlier: Vec<Earlier> = recent
+            .iter()
+            .rev()
+            .filter(|(p, _)| p == program)
+            .take(pent_profile::MAX_EARLIER)
+            .map(|(_, e)| e.clone())
+            .collect();
+        earlier.reverse();
+        earlier
+    }
+
     /// Ask pentd, and keep the verdict for the rest of the run.
-    async fn ask(&self, program: &str, request: &Request, deadline: Duration) -> DecidedBy {
+    async fn ask(&self, caller: &Caller, request: &Request, deadline: Duration) -> DecidedBy {
         let (Some(session), Ok(deadline)) = (&self.session, Deadline::new(deadline)) else {
             return DecidedBy::Base(Decision::Deny);
         };
+        // The facts come from `/proc` only here, when a question is
+        // necessary.
+        let (chain, cwd) = caller.facts();
+        let context = Context::new(chain, cwd, self.earlier_of(caller.name()));
         // pentd replaces the class and the menu with its own; these are
         // only for a reader of the line.
         let (class, menu) = self.classes.as_ref().map_or_else(
@@ -275,7 +306,8 @@ impl Decider {
         let ask = Ask {
             session: SessionId(0),
             key: self.rules.key.clone(),
-            program: program.to_string(),
+            program: caller.name().to_string(),
+            context,
             request: request.clone(),
             class,
             menu,
@@ -309,6 +341,22 @@ impl Decider {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .record(program, &request, decided_by);
+        }
+        {
+            let mut recent = self
+                .recent
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if recent.len() >= MAX_RECENT {
+                recent.pop_front();
+            }
+            recent.push_back((
+                program.to_string(),
+                Earlier {
+                    request: request.clone(),
+                    decision: decided_by.decision(),
+                },
+            ));
         }
         let Some(session) = &self.session else {
             return;
@@ -446,7 +494,7 @@ impl Decider {
 
 /// The chain of deciders as the decider of the proxy. The proxy does not
 /// know the process of a connection, so a question names the key as the
-/// program.
+/// program, and its context has only the earlier connections of the run.
 pub(crate) struct ProxyDecider(pub std::sync::Arc<Decider>);
 
 impl std::fmt::Debug for ProxyDecider {
@@ -471,10 +519,10 @@ impl pent_proxy::DomainDecider for ProxyDecider {
         deadline: Duration,
     ) -> pent_proxy::DecisionFuture<'a> {
         Box::pin(async move {
-            let key = self.0.key().to_string();
+            let caller = Caller::named(self.0.key().to_string());
             let decided_by = self
                 .0
-                .decide(&key, Request::Domain(name.clone()), deadline)
+                .decide(&caller, Request::Domain(name.clone()), deadline)
                 .await;
             match decided_by {
                 DecidedBy::Deadline { .. } => pent_proxy::DomainVerdict::Deadline,
@@ -533,8 +581,8 @@ impl pent_sandbox::AccessDecider for SandboxDecider {
     /// A runtime that stops while the question waits (an error path of
     /// `pent run`) ends the task of the session, and the question ends
     /// with a deny.
-    fn decide(&self, program: &str, request: Request, deadline: Duration) -> Decision {
-        self.decide_target(program, request, deadline).0
+    fn decide(&self, caller: &Caller, request: Request, deadline: Duration) -> Decision {
+        self.decide_target(caller, request, deadline).0
     }
 
     fn hidden(&self, path: &Path) -> bool {
@@ -547,7 +595,7 @@ impl pent_sandbox::AccessDecider for SandboxDecider {
 
     fn decide_target(
         &self,
-        program: &str,
+        caller: &Caller,
         request: Request,
         deadline: Duration,
     ) -> (Decision, Option<Target>) {
@@ -555,9 +603,9 @@ impl pent_sandbox::AccessDecider for SandboxDecider {
             Request::File { .. } => deadline.min(self.file_deadline),
             _ => deadline,
         };
-        let decided =
-            self.runtime
-                .block_on(self.decider.decide(program, request.clone(), deadline));
+        let decided = self
+            .runtime
+            .block_on(self.decider.decide(caller, request.clone(), deadline));
         (
             decided.decision(),
             self.decider.target_of(&request, decided),
@@ -1534,7 +1582,7 @@ mod tests {
         };
         let worker = std::thread::spawn(move || {
             sandbox.decide(
-                "cargo",
+                &Caller::named("cargo"),
                 Request::UnixSocket(path("/run/x.sock")),
                 Duration::from_secs(60),
             )
@@ -1822,7 +1870,11 @@ mod tests {
         let chain = Decider::new(set(vec![]), set(vec![]), classes(), None);
         assert_eq!(
             chain
-                .decide("curl", domain("c.org"), pent_profile::PROXY_DEADLINE)
+                .decide(
+                    &Caller::named("curl"),
+                    domain("c.org"),
+                    pent_profile::PROXY_DEADLINE
+                )
                 .await,
             DecidedBy::Base(Decision::Deny)
         );
@@ -1877,6 +1929,62 @@ mod tests {
         (rx, task)
     }
 
+    /// The context of a question holds the earlier accesses of the same
+    /// program in the run, the newest last, and no access of another
+    /// program.
+    #[tokio::test]
+    async fn a_question_has_the_earlier_accesses_of_its_program() {
+        let (ours, theirs) = UnixStream::pair().unwrap();
+        let (mut seen, _task) = fake_pentd(theirs, None);
+        let session = Session::over_stream(ours);
+        let chain = Decider::new(set(vec![]), set(vec![]), classes(), Some(session));
+        let fs = |name: &str, path: &str, outcome: Outcome| WatchEvent::Fs {
+            op: FsOp::Read,
+            path: PathBuf::from(path),
+            process: ProcessInfo {
+                pid: 3,
+                name: name.to_string(),
+            },
+            outcome,
+        };
+        chain.report_watch(&fs("cargo", "/home/u/.cargo/config.toml", Outcome::Allowed));
+        chain.report_watch(&fs("rustc", "/home/u/src/lib.rs", Outcome::Allowed));
+        chain.report_watch(&fs("cargo", "/home/u/.ssh/id", Outcome::Denied));
+        let decided = chain
+            .decide(
+                &Caller::named("cargo"),
+                read("/home/u/.cargo/registry/x"),
+                Duration::from_millis(100),
+            )
+            .await;
+        assert!(decided.is_refusal(), "{decided:?}");
+        chain.flush().await;
+        drop(chain);
+        let mut context = None;
+        while let Some(message) = seen.recv().await {
+            if let Message::Ask(ask) = message {
+                context = Some(ask.context);
+            }
+        }
+        let Some(context) = context else {
+            panic!("pentd got no ask");
+        };
+        let earlier: Vec<(Request, Decision)> = context
+            .earlier()
+            .iter()
+            .map(|e| (e.request.clone(), e.decision))
+            .collect();
+        assert_eq!(
+            earlier,
+            vec![
+                (read("/home/u/.cargo/config.toml"), Decision::Allow),
+                (read("/home/u/.ssh/id"), Decision::Deny),
+            ]
+        );
+        // A caller with no process has no chain.
+        assert!(context.chain().is_empty() && context.cwd().is_none());
+    }
+
     #[tokio::test]
     async fn an_answer_decides_and_covers_the_rest_of_its_width() {
         let (ours, theirs) = UnixStream::pair().unwrap();
@@ -1886,7 +1994,7 @@ mod tests {
         let chain = Decider::new(set(vec![]), set(vec![]), classes(), Some(session));
         let first = chain
             .decide(
-                "curl",
+                &Caller::named("curl"),
                 domain("api.example.com"),
                 pent_profile::PROXY_DEADLINE,
             )
@@ -1899,7 +2007,7 @@ mod tests {
         // The same width needs no new question.
         let second = chain
             .decide(
-                "curl",
+                &Caller::named("curl"),
                 domain("cdn.example.com"),
                 pent_profile::PROXY_DEADLINE,
             )
@@ -1954,7 +2062,11 @@ mod tests {
         };
         assert_eq!(
             chain
-                .decide("curl", domain("slow.org"), Duration::from_millis(300))
+                .decide(
+                    &Caller::named("curl"),
+                    domain("slow.org"),
+                    Duration::from_millis(300)
+                )
                 .await,
             deadline
         );
@@ -2019,7 +2131,11 @@ mod tests {
         let chain = Decider::new(set(vec![]), set(vec![]), classes(), Some(session));
         assert_eq!(
             chain
-                .decide("dig", domain("a.late.example"), Duration::from_millis(100))
+                .decide(
+                    &Caller::named("dig"),
+                    domain("a.late.example"),
+                    Duration::from_millis(100)
+                )
                 .await,
             DecidedBy::Deadline {
                 question: QuestionId(7)
@@ -2032,7 +2148,11 @@ mod tests {
         };
         assert_eq!(
             chain
-                .decide("dig", domain("b.late.example"), Duration::from_millis(100))
+                .decide(
+                    &Caller::named("dig"),
+                    domain("b.late.example"),
+                    Duration::from_millis(100)
+                )
                 .await,
             answer
         );

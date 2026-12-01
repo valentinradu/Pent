@@ -59,6 +59,7 @@ use std::time::{Duration, SystemTime};
 use serde::{Deserialize, Serialize};
 
 use crate::class::Class;
+use crate::context::Context;
 use crate::render::safe;
 use crate::rule::{Access, Decision, DomainName, FileKind, RuleKey, RulePath, Source, Target};
 
@@ -394,6 +395,10 @@ pub struct Ask {
     pub key: RuleKey,
     /// The program that makes the access, as text. It is untrusted.
     pub program: String,
+    /// The facts that tell why the program wants the access. Each one is
+    /// untrusted.
+    #[serde(default, skip_serializing_if = "Context::is_empty")]
+    pub context: Context,
     /// The access.
     pub request: Request,
     /// The class of the access.
@@ -865,6 +870,7 @@ mod tests {
             session: SessionId(3),
             key: "claude".parse().unwrap_or_else(|e| panic!("{e}")),
             program: "/usr/bin/cargo \u{1b}[31m".to_string(),
+            context: Context::default(),
             request: Request::File {
                 kind: FileKind::Read,
                 path: p.clone(),
@@ -895,6 +901,10 @@ mod tests {
         })
     }
 
+    fn domain_request(name: &DomainName) -> Request {
+        Request::Domain(name.clone())
+    }
+
     fn all_messages() -> Vec<Message> {
         let name: DomainName = "api.example.com".parse().unwrap_or_else(|e| panic!("{e}"));
         let port = NonZeroU16::new(5432).unwrap_or(NonZeroU16::MIN);
@@ -909,6 +919,20 @@ mod tests {
             ),
             Target::Localhost(port),
         ];
+        // A question with each fact of a context, and a control character
+        // in its text.
+        sensitive.context = Context::new(
+            vec![crate::context::ProcessFacts {
+                name: "dockerd\u{1b}".into(),
+                exe: Some("/usr/bin/python3".into()),
+                command: vec!["python3".into(), "train.py".into()],
+            }],
+            Some("/home/u/ml".into()),
+            vec![crate::context::Earlier {
+                request: domain_request(&name),
+                decision: Decision::Deny,
+            }],
+        );
         let domain =
             |s: &str| -> Request { Request::Domain(s.parse().unwrap_or_else(|e| panic!("{e}"))) };
         vec![
@@ -1141,6 +1165,17 @@ mod tests {
         }
         bad.push(text.replace("\"deadline\":120000", "\"deadline\":18446744073709551615"));
         bad.push(text.replace("\"deadline\":120000", "\"deadline\":600001"));
+        // A context with a text over its limit; the same context with a short
+        // text decodes.
+        let short = text.replace("\"request\":", "\"context\":{\"cwd\":\"/w\"},\"request\":");
+        assert!(Message::decode_line(&short).is_ok(), "{short}");
+        bad.push(text.replace(
+            "\"request\":",
+            &format!(
+                "\"context\":{{\"cwd\":\"{}\"}},\"request\":",
+                "x".repeat(crate::context::MAX_TEXT_LEN + 1)
+            ),
+        ));
         for line in &bad {
             assert!(
                 matches!(Message::decode_line(line), Err(ProtocolError::Json(_))),

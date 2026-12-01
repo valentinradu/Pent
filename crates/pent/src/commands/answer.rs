@@ -10,10 +10,12 @@
 //! path, a name, a command) goes through [`safe`], so it cannot hold a
 //! control character for the terminal.
 
+use std::path::Path;
+
 use pent_profile::{
-    format_date, safe, AgentDenial, AgentReason, AgentReply, AgentRequest, Answer, Class,
-    DecidedBy, Decision, Denial, MenuIndex, Message, Question, QuestionId, RejectReason, Rejected,
-    Scope, SessionId, Skip, Source, Timestamp, Verdict,
+    describe_place, format_date, safe, AgentDenial, AgentReason, AgentReply, AgentRequest, Answer,
+    Ask, Class, DecidedBy, Decision, Denial, MenuIndex, Message, Question, QuestionId,
+    RejectReason, Rejected, Scope, SessionId, Skip, Source, Timestamp, Verdict,
 };
 use pent_settings::RuntimeDir;
 
@@ -121,8 +123,9 @@ pub(crate) async fn questions(args: &QuestionsArgs) -> Result<(), CliError> {
         }
         return Ok(());
     }
+    let home = dirs::home_dir();
     for question in &questions {
-        print!("{}", question_text(question));
+        print!("{}", question_text(question, home.as_deref()));
         if let Some(advice) = advices.iter().find(|a| a.id == question.id) {
             println!(
                 "    the model notes (untrusted): {}",
@@ -142,8 +145,10 @@ pub(crate) async fn questions(args: &QuestionsArgs) -> Result<(), CliError> {
     Ok(())
 }
 
-/// The text of one question, with its menu, on more than one line.
-fn question_text(question: &Question) -> String {
+/// The text of one question, with its facts and its menu, on more than one
+/// line. `home` is the home directory of the user, for the description of
+/// a known place.
+fn question_text(question: &Question, home: Option<&Path>) -> String {
     let ask = &question.ask;
     let mut text = format!(
         "{}  {}  {}\n    program {}, session {}, asked {}\n",
@@ -160,10 +165,64 @@ fn question_text(question: &Question) -> String {
             sensitive.warning()
         ));
     }
+    for line in context_lines(ask, home) {
+        text.push_str(&format!("    {line}\n"));
+    }
     for (i, target) in ask.menu.iter().enumerate() {
         text.push_str(&format!("    --width {i}  {}\n", safe(&target.to_string())));
     }
     text
+}
+
+/// The lines of the facts of a question (`PLAN.md`, step 8.1), with no
+/// indent: the description of a known place, the chain of the processes,
+/// the program file, the working directory and the earlier accesses of the
+/// program. `home` is the home directory of the user. Each text that the
+/// program chose goes through [`safe`].
+pub(crate) fn context_lines(ask: &Ask, home: Option<&Path>) -> Vec<String> {
+    let mut lines = Vec::new();
+    if let Some(place) = describe_place(&ask.request, home) {
+        lines.push(format!("place: {}", safe(&place)));
+    }
+    let context = &ask.context;
+    let chain: Vec<String> = context
+        .chain()
+        .iter()
+        .map(|p| {
+            if p.command.is_empty() {
+                p.name.clone()
+            } else {
+                p.command.join(" ")
+            }
+        })
+        .collect();
+    if !chain.is_empty() {
+        lines.push(format!("processes: {}", safe(&chain.join("  ←  "))));
+    }
+    if let Some(exe) = context.chain().first().and_then(|p| p.exe.as_deref()) {
+        lines.push(format!("program file: {}", safe(exe)));
+    }
+    if let Some(cwd) = context.cwd() {
+        lines.push(format!("directory: {}", safe(cwd)));
+    }
+    if !context.earlier().is_empty() {
+        let earlier: Vec<String> = context
+            .earlier()
+            .iter()
+            .map(|e| {
+                let decision = match e.decision {
+                    Decision::Allow => "allowed",
+                    Decision::Deny => "refused",
+                };
+                format!("{} ({decision})", e.request)
+            })
+            .collect();
+        lines.push(format!(
+            "earlier in this run: {}",
+            safe(&earlier.join("; "))
+        ));
+    }
+    lines
 }
 
 /// The deny of the agent, inside the sandbox: for this run and for the
@@ -364,6 +423,7 @@ mod tests {
                 session: SessionId(3),
                 key: "claude".parse().unwrap(),
                 program: "/usr/bin/ssh\u{1b}[2J".into(),
+                context: pent_profile::Context::default(),
                 request: Request::File {
                     kind: FileKind::Read,
                     path: p.clone(),
@@ -387,7 +447,7 @@ mod tests {
 
     #[test]
     fn a_question_shows_its_menu_and_escapes_the_program() {
-        let text = question_text(&question(Class::Normal));
+        let text = question_text(&question(Class::Normal), None);
         assert_eq!(
             text,
             "222229  claude  read /home/u/.ssh/id_ed25519\n    \
@@ -399,8 +459,45 @@ mod tests {
     }
 
     #[test]
+    fn a_question_shows_its_facts_and_escapes_them() {
+        let mut q = question(Class::Normal);
+        let process = |name: &str, command: &[&str]| pent_profile::ProcessFacts {
+            name: name.into(),
+            exe: Some(format!("/usr/bin/{name}")),
+            command: command.iter().map(ToString::to_string).collect(),
+        };
+        q.ask.context = pent_profile::Context::new(
+            vec![
+                process("ssh", &["ssh", "host\u{1b}[2J"]),
+                process("bash", &[]),
+            ],
+            Some("/home/u/src".into()),
+            vec![pent_profile::Earlier {
+                request: Request::File {
+                    kind: FileKind::Read,
+                    path: path("/home/u/.ssh/config"),
+                },
+                decision: Decision::Allow,
+            }],
+        );
+        let text = question_text(&q, Some(Path::new("/home/u")));
+        assert!(
+            text.contains(
+                "    place: the SSH keys and settings of the user\n    \
+                 processes: ssh host\\u{1b}[2J  ←  bash\n    \
+                 program file: /usr/bin/ssh\n    \
+                 directory: /home/u/src\n    \
+                 earlier in this run: read /home/u/.ssh/config (allowed)\n    \
+                 --width 0"
+            ),
+            "{text}"
+        );
+        assert!(!text.contains('\u{1b}'));
+    }
+
+    #[test]
     fn a_sensitive_question_shows_its_warning() {
-        let text = question_text(&question(Class::Sensitive(Sensitive::Credential)));
+        let text = question_text(&question(Class::Sensitive(Sensitive::Credential)), None);
         assert!(
             text.contains("    warning: a credential file; only the exact target (--width 0)\n"),
             "{text}"
