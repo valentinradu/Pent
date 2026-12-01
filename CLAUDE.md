@@ -23,6 +23,11 @@ pent-sandbox  namespaces, Landlock, overlayfs, the seccomp supervisor
 pent-proxy    DNS server, SOCKS5 and HTTP CONNECT proxy
 ```
 
+`fuzz/` holds the fuzz targets of all crates. devkit (from the flake input
+`rust-scaffolding`, `nix develop`) runs them and the mutants, with the
+values of `devkit.sh`. Its state is in `~/.fuzz/pent` and
+`~/.mutants/pent`, not in git.
+
 ```
 pent          →  pent-sandbox, pent-proxy, pent-settings, pent-profile
 pent-sandbox  →  pent-settings, pent-profile

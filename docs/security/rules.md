@@ -43,8 +43,8 @@ cargo test -p pent-profile rule
 cargo test -p pent-profile class
 cargo test -p pent-settings store::tests::rules
 
-cd crates/pent-profile
-cargo +nightly fuzz run rule_file -- -max_total_time=150 -rss_limit_mb=4096
+# In the dev shell (nix develop), and only for a fuzz run that you want:
+devkit fuzz rule_file 150
 ```
 
 ## The rule model

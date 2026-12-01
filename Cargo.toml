@@ -22,3 +22,9 @@ tempfile = "3"
 clap = { version = "4", features = ["derive"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
+
+# The profile of each mutant of `devkit mutate` (devkit.sh): the profile of
+# the tests, in its own folder, so a mutant does not rebuild the tests of
+# the normal profile.
+[profile.mutants]
+inherits = "test"

@@ -46,8 +46,8 @@ Thus:
 ```bash
 cargo test -p pent-profile protocol
 
-cd crates/pent-profile
-cargo +nightly fuzz run protocol_line -- -max_total_time=150 -rss_limit_mb=4096
+# In the dev shell (nix develop), and only for a fuzz run that you want:
+devkit fuzz protocol_line 150
 ```
 
 ## The properties

@@ -27,11 +27,40 @@ This document records two runs:
   files that the first run did not reach: 385 mutants. See "The second
   run" below.
 
+## devkit mutate (since step 7.9b)
+
+Since step 7.9b, devkit (the tools of `rust-scaffolding`) runs
+`cargo-mutants`, in place of the checks by hand below. The dev shell of
+the flake gives `devkit`:
+
+```bash
+nix develop
+devkit mutate --in-diff          # the mutants of the change from origin/main
+devkit mutate crates/pent-proxy  # one crate
+devkit mutate --help
+```
+
+- Each mutant runs the unit tests of its crate, through the nextest
+  profile `mutants` (`.config/nextest.toml`), which stops at the first
+  failing test. The filter `kind(lib) | kind(bin)` (`devkit.sh`) selects
+  the tests of the library, and of the binary of pent. The suites in
+  `crates/*/tests` start real sandboxes, servers and pentd, so they do not
+  run for each mutant. A mutant that only such a suite catches thus counts
+  as a survivor: check it by hand.
+- The Cargo profile `mutants` (`Cargo.toml`) keeps the builds of the
+  mutants apart from the normal tests.
+- devkit keeps the outcome of each mutant in
+  `~/.mutants/pent/state/native/keys.tsv`. A second run tests only the
+  mutants with no valid outcome, and `devkit sweep` keeps the outcomes in
+  the private S3.
+- nextest runs no doctest, so a mutant that only a doctest catches counts
+  as a survivor.
+
 ## The branch `next`: the checks by hand
 
-Each step of `PLAN.md` that adds a test of a race or of a lifetime also
-makes one mutation by hand. The test must fail on the mutant. No
-`cargo-mutants` run covers the new code yet.
+Until step 7.9b, each step of `PLAN.md` that adds a test of a race or of a
+lifetime also made one mutation by hand. The test must fail on the mutant.
+No `cargo-mutants` run covered the new code.
 
 | Step | Mutation | The test that fails |
 |---|---|---|
@@ -335,7 +364,10 @@ session right after the flush.
 
 ## How to repeat the run
 
-`cargo-mutants` needs no setting in the repository. It runs the tests of
+These are the commands of the two runs of 2026-10-25, before devkit. They
+stay as the record of those runs; a new run uses `devkit mutate` (above).
+
+`cargo-mutants` needed no setting in the repository then. It runs the tests of
 the crate that holds the mutant, so a run on one crate does not start the
 end-to-end suites of `crates/pent`.
 

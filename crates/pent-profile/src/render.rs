@@ -1467,7 +1467,7 @@ domains = [
 ///
 /// A rule holds a path or a domain that the watched program chose, so a
 /// rule can hold any text. The same properties run as the `cargo fuzz`
-/// targets in `crates/pent-profile/fuzz`; this module repeats them with a
+/// targets in `fuzz/` at the root of the repository; this module repeats them with a
 /// fixed seed, so that the stable toolchain also checks them. See
 /// `docs/testing/fuzzing-and-coverage.md`.
 #[cfg(test)]

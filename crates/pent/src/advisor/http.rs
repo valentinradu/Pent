@@ -2,7 +2,7 @@
 //! (`docs/design/pent.md`, section 8.1).
 //!
 //! The module needs only `thiserror`, so the fuzz target `advisor_reply`
-//! (`crates/pent/fuzz`) includes this file as it is.
+//! (`fuzz/` at the root of the repository) includes this file as it is.
 //!
 //! Another process of the user can serve the port of the advisor, so each
 //! byte of the reply is untrusted. The reader takes the whole reply of a

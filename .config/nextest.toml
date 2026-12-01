@@ -1,0 +1,4 @@
+# The profile of `devkit mutate`. A mutant is caught at the first failing
+# test, so the run stops there.
+[profile.mutants]
+fail-fast = true

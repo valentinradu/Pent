@@ -2,3 +2,16 @@
 /man
 /.claude/
 /.pent/trace.log
+
+# The state of devkit is in ~/.fuzz/pent and ~/.mutants/pent. These paths
+# stay ignored: `cargo fuzz` writes fuzz/target and fuzz/coverage (a link
+# into ~/.fuzz), and an old run can leave the others.
+/fuzz/target/
+/fuzz/coverage
+/fuzz/corpus/
+/fuzz/artifacts/
+/fuzz/map/
+mutants.out*/
+# The build folders of the fuzz crates of before step 7.9b, which were in
+# crates/*/fuzz.
+/crates/*/fuzz/

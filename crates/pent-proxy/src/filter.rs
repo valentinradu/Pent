@@ -908,8 +908,8 @@ mod tests {
 /// Property tests of the host normalization and of the domain filter.
 ///
 /// The name comes from the hostile program, and the pattern comes from the
-/// profile. The same properties run as a `cargo fuzz` target in
-/// `crates/pent-proxy/fuzz`; this module repeats them with a fixed seed, so
+/// profile. The same properties run as a `cargo fuzz` target in `fuzz/`
+/// (`domain_filter`); this module repeats them with a fixed seed, so
 /// that the stable toolchain also checks them. See
 /// `docs/testing/fuzzing-and-coverage.md`.
 #[cfg(test)]

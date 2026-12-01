@@ -20,32 +20,34 @@ bad data.
 
 ### The fuzz targets
 
-The fuzz crates need the nightly toolchain and `cargo-fuzz`:
+Since step 7.9b, devkit (the tools of `rust-scaffolding`) runs the fuzz
+targets. All targets are in one crate, `fuzz/` at the root of the
+repository. The crate is its own workspace, so `cargo build --workspace`
+of pent does not build it, and `cargo clippy --workspace --all-targets`
+does not check it. `devkit.sh` holds the values of pent.
+
+The dev shell of the flake gives `devkit`, `cargo-fuzz` and a nightly
+toolchain with `llvm-tools` (`DEVKIT_NIGHTLY`). It gives no stable
+toolchain: pent builds with the stable toolchain of rustup.
 
 ```bash
-cargo install cargo-fuzz
-rustup toolchain install nightly
+nix develop
+devkit fuzz draft_roundtrip 150       # one target, 150 s
+devkit fuzz "hostname rule_file" 150  # two targets
+devkit fuzz --replay                  # each corpus one time, then stop
+devkit fuzz --help
 ```
 
-Each fuzz crate is its own workspace, so `cargo build --workspace` of pent
-does not build it, and `cargo clippy --workspace --all-targets` does not
-check it. Run a target like this:
+Run a fuzz target only when you want that run: a run uses each core.
 
-```bash
-cd crates/pent-profile
-cargo +nightly fuzz list
-cargo +nightly fuzz run draft_roundtrip -- -max_total_time=150 -rss_limit_mb=4096
-
-cd ../pent-proxy
-cargo +nightly fuzz run hostname -- -max_total_time=150 -rss_limit_mb=4096
-```
-
-A crash writes the input to `fuzz/artifacts/<target>/`. Run that one input
-again with:
-
-```bash
-cargo +nightly fuzz run <target> fuzz/artifacts/<target>/<file>
-```
+The state is not in the repository. The corpus of each target is in
+`~/.fuzz/pent/corpus/<target>`, and a finding goes to
+`~/.fuzz/pent/artifacts/<target>/`. `devkit sweep` keeps the state in the
+private S3 (the bucket `pent`, with the key in `secrets/s3.yaml`). The
+corpora of before step 7.9b moved there: `protocol_line` (4,812 inputs),
+and the corpus of `http_reply`, the old name of `advisor_reply` (119
+inputs). The corpus and the one finding of `target_text`, which step 7.9
+removed, are in `~/.fuzz/pent/retired/`, out of the way of devkit.
 
 ### The property tests
 
@@ -109,7 +111,7 @@ commit.
 |------|-------|--------|---------------|-------:|
 | 1.2 | `pent-profile` | `rule_file` | The text of a rule file. A file that `RuleSet::from_toml` accepts must give the same rules after `to_toml` and after `update_toml` with no change. With the first rule removed or with a rule added, the file must hold the same rules with the same count of each rule, in any order. | 2,014,385 |
 | 1.4, 2.2, 2.4, 2.5 | `pent-profile` | `protocol_line` | One line of the protocol of `pentd.sock`, with the messages, the reasons and the codes of step 2.5. A line that `Message::decode_line` accepts must encode to one line that decodes to the same message. | 10,132,170 |
-| 7.1b | `pent` | `advisor_reply` | The reply of the server of the advisor (`crates/pent/fuzz`; the target includes `advisor/http.rs` as it is, because the reader is private to the binary). `parse_reply` must not panic, and its body is never longer than the reply. A reply that the target builds, with `Content-Length` or with chunks of any size and bytes after the body, must read back to its status and its body. | 1,413,932 |
+| 7.1b | `pent` | `advisor_reply` | The reply of the server of the advisor (`crates/pent/fuzz` until step 7.9b, now `fuzz/`; the target includes `advisor/http.rs` as it is, because the reader is private to the binary). `parse_reply` must not panic, and its body is never longer than the reply. A reply that the target builds, with `Content-Length` or with chunks of any size and bytes after the body, must read back to its status and its body. | 1,413,932 |
 | 7.3, 7.1b | `pent-profile` | `target_text` | Removed in step 7.9 with `Target::from_str` (no reader since step 7.5). It read the text of a target, as the judge wrote it before a run. | 6,108,438 |
 
 Each run took 151 seconds (`protocol_line` on 2026-11-23, the others on 2026-11-22) on a NixOS machine with Linux
@@ -319,6 +321,8 @@ that runs when an attacker is at work.
 
 - `crates/pent-profile/fuzz/fuzz_targets/{draft_roundtrip,doc_parse,draft_reasons,event_line}.rs`
 - `crates/pent-proxy/fuzz/fuzz_targets/{hostname,domain_filter}.rs`
+
+Since step 7.9b, these files are in `fuzz/fuzz_targets/`.
 
 ### The property tests
 
