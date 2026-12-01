@@ -1,13 +1,14 @@
 # Plan: the new pent
 
-**Cursor: step 7.9b (move Pent to devkit).** Steps with `[x]` are done. Work on the branch `next`,
+**Cursor: step 8.1 (the context of a question).** Steps with `[x]` are done. Work on the branch `next`,
 one commit for each step, and move this cursor when a step is done.
 
 **The way of work.** One commit for each step. Then the user runs
 `/code-review origin/main..HEAD`, and each finding gets a fix in one more
 commit. Push only when the user approves that push. Each new test gets a
-mutation check by hand (`docs/testing/mutation.md`). Run a fuzz target
-only when the user asks. When the protocol or a parser changes, mark the
+mutation check: `devkit mutate --in-diff` when the user asks for a run,
+else one mutation by hand (`docs/testing/mutation.md`). Run a fuzz target
+(`devkit fuzz`) only when the user asks. When the protocol or a parser changes, mark the
 fuzz record as stale in the documents and say so.
 
 This plan builds the design in `docs/design/pent.md`. Each step names its
@@ -895,7 +896,7 @@ a choice between keeping and dropping the judge) went with the decision.
     `Hold::Unit`); FUZZ-3 fixed; the stale documents. The rest goes to
     steps 9.1, 9.2 and the new step 9.4.
 
-- [ ] **7.9b Move Pent to devkit** (decision of the user, 2026-11-30).
+- [x] **7.9b Move Pent to devkit** (decision of the user, 2026-11-30).
   devkit (`~/projects/rust-scaffolding/devkit`) is the one copy of the
   fuzz, mutants and sweep tools of each Rust project; its state lives in
   `~/.fuzz/pent` and `~/.mutants/pent`, out of the repository, and
@@ -911,6 +912,17 @@ a choice between keeping and dropping the judge) went with the decision.
     hand, `devkit fuzz` for a fuzz run (only when the user asks); step
     10.2 becomes a run of `devkit fuzz`. `docs/testing/` describes the
     new tools and keeps the old records as history.
+  - Done (2026-12-01): one crate `fuzz/` with the nine targets (its lock
+    takes the versions of the root lock), `devkit.sh`, `flake.nix` (devkit,
+    cargo-fuzz, cargo-mutants, cargo-nextest and a nightly with
+    `llvm-tools`; no stable toolchain, pent keeps the one of rustup), the
+    two `mutants` profiles, `.gitignore`. The corpora are in
+    `~/.fuzz/pent`. Each mutant runs the unit tests of its crate through a
+    nextest filter (`--lib` fails on pent, which has no library). Checked:
+    the dev shell, `devkit state`, and a build of the nine targets; no fuzz
+    run and no mutants run.
+  - Open: the sweep. The bucket `pent` and its key in `secrets/s3.yaml`
+    (sops, the admin age key) wait for the user; then `devkit sweep push`.
 
 ## Phase 8: the decisions of the human
 
@@ -1002,7 +1014,8 @@ phase checks the whole, not the parts.
   test.
 - [ ] **10.2 The long fuzz run.** Run each fuzz target of the new code (the
   rule file, the protocol codec, the FUSE requests, the DNS path) for a
-  long time, and record the result in `docs/testing/`.
+  long time with `devkit fuzz` (step 7.9b), and record the result in
+  `docs/testing/`.
 - [ ] **10.3 An example hook for Claude Code** (step 6.2 before) in the docs:
   a `PostToolUse` hook that runs `pent denials`.
   - Check in the documentation of Claude Code which output of the hook
