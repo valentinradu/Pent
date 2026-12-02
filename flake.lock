@@ -50,11 +50,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1796117105,
-        "narHash": "sha256-hjR+4+/tLlgqfFauatmo9/dejfbZ843p645Mu2w8U2o=",
+        "lastModified": 1796159144,
+        "narHash": "sha256-qm+FPpLetAXoKrIrW1v7hF8y/8JnvXtKVmW+G0uHnSg=",
         "ref": "refs/heads/main",
-        "rev": "b224206844f7944501b729f9fc573a7aa71b0e04",
-        "revCount": 13,
+        "rev": "0e5f3c383b31ac43c4ce1900693f9820a68ae4f7",
+        "revCount": 15,
         "type": "git",
         "url": "ssh://git@git.kinoto.io:2222/rad_val/rust-scaffolding.git"
       },
