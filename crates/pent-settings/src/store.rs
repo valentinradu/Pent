@@ -39,6 +39,126 @@ const RULES_EXTENSION: &str = "toml";
 /// The largest rule file that pent reads: about 25,000 rules.
 const MAX_RULES_LEN: u64 = 4 * 1024 * 1024;
 
+/// The file of the links between the keys and the profiles, in the
+/// directory of the profiles.
+const LINKS_FILE: &str = ".uses.toml";
+
+/// The lock file of [`LINKS_FILE`].
+const LINKS_LOCK: &str = ".uses.lock";
+
+/// The version of the file of the links.
+const LINKS_VERSION: u32 = 1;
+
+/// The profiles that each key uses (`PLAN.md`, step 8.3). At the start,
+/// `pent run` adds the rules of each profile of its key to the rules of
+/// the key, so a change of a profile reaches each key that uses it.
+///
+/// The file holds a version and a table of keys:
+///
+/// ```toml
+/// version = 1
+///
+/// [uses]
+/// cargo = ["rust-build"]
+/// ```
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProfileLinks {
+    uses: std::collections::BTreeMap<RuleKey, Vec<RuleKey>>,
+}
+
+/// The file of the links is not valid.
+#[derive(Debug, Error)]
+pub enum LinksError {
+    /// The text is not valid TOML, or it has an unknown field or a name
+    /// that is not a valid key.
+    #[error(transparent)]
+    Toml(#[from] toml::de::Error),
+    /// The file has a version that this pent does not know.
+    #[error("the version {0} is not known")]
+    Version(u32),
+}
+
+/// The form of the file of the links.
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LinksDoc {
+    version: u32,
+    #[serde(default)]
+    uses: std::collections::BTreeMap<RuleKey, Vec<RuleKey>>,
+}
+
+impl ProfileLinks {
+    /// Parse the text of the file of the links.
+    fn from_toml(text: &str) -> Result<Self, LinksError> {
+        let doc: LinksDoc = toml::from_str(text)?;
+        if doc.version != LINKS_VERSION {
+            return Err(LinksError::Version(doc.version));
+        }
+        Ok(Self { uses: doc.uses })
+    }
+
+    /// The text of the file of the links.
+    fn to_toml(&self) -> String {
+        let doc = LinksDoc {
+            version: LINKS_VERSION,
+            uses: self.uses.clone(),
+        };
+        // A map of names to lists of names always encodes.
+        toml::to_string(&doc).unwrap_or_default()
+    }
+
+    /// The profiles of `key`, in the order of their links.
+    #[must_use]
+    pub fn of(&self, key: &RuleKey) -> &[RuleKey] {
+        self.uses.get(key).map_or(&[], Vec::as_slice)
+    }
+
+    /// The keys that use `profile`, in order.
+    #[must_use]
+    pub fn users(&self, profile: &RuleKey) -> Vec<RuleKey> {
+        self.uses
+            .iter()
+            .filter(|(_, profiles)| profiles.contains(profile))
+            .map(|(key, _)| key.clone())
+            .collect()
+    }
+
+    /// Link `key` to `profile`. Returns false when the link exists.
+    pub fn add(&mut self, key: &RuleKey, profile: &RuleKey) -> bool {
+        let profiles = self.uses.entry(key.clone()).or_default();
+        if profiles.contains(profile) {
+            return false;
+        }
+        profiles.push(profile.clone());
+        true
+    }
+
+    /// Remove the link of `key` to `profile`. Returns false when there was
+    /// no such link.
+    pub fn remove(&mut self, key: &RuleKey, profile: &RuleKey) -> bool {
+        let Some(profiles) = self.uses.get_mut(key) else {
+            return false;
+        };
+        let before = profiles.len();
+        profiles.retain(|p| p != profile);
+        let removed = profiles.len() != before;
+        if profiles.is_empty() {
+            self.uses.remove(key);
+        }
+        removed
+    }
+
+    /// Remove each link to `profile`. Returns the number of keys that lost
+    /// it.
+    pub fn remove_profile(&mut self, profile: &RuleKey) -> usize {
+        let users = self.users(profile);
+        for key in &users {
+            self.remove(key, profile);
+        }
+        users.len()
+    }
+}
+
 /// Errors from profile store operations.
 #[derive(Error, Debug)]
 pub enum StoreError {
@@ -82,6 +202,16 @@ pub enum StoreError {
         path: PathBuf,
         /// The problem. It is in a box because a TOML error is large.
         source: Box<RuleFileError>,
+    },
+
+    /// The file of the links between the keys and the profiles is not
+    /// valid, or pent cannot encode it.
+    #[error("{}: {source}", path.display())]
+    Links {
+        /// The file of the links.
+        path: PathBuf,
+        /// The problem. It is in a box because a TOML error is large.
+        source: Box<LinksError>,
     },
 
     /// A rule file is a symbolic link, a directory or a special file. Pent
@@ -222,6 +352,13 @@ impl PentDirs {
     #[must_use]
     pub fn rules_dir(&self) -> PathBuf {
         self.state.join("rules")
+    }
+
+    /// The directory of the profiles: `<state>/profiles` (`PLAN.md`, step
+    /// 8.3).
+    #[must_use]
+    pub fn profiles_dir(&self) -> PathBuf {
+        self.state.join("profiles")
     }
 }
 
@@ -839,6 +976,75 @@ impl RuleStore {
         }
     }
 
+    /// Open the store of the profiles in the given directories: one rule
+    /// file for each profile, with the name of the profile in the form of
+    /// a key, and the file of the links ([`ProfileLinks`]). Only the
+    /// commands of the user write it; pentd never does, so pentd stays the
+    /// only writer of the rules of each key.
+    #[must_use]
+    pub fn profiles(dirs: &PentDirs) -> Self {
+        Self {
+            dir: dirs.profiles_dir(),
+        }
+    }
+
+    /// Open the store of the profiles at the default location.
+    ///
+    /// # Errors
+    /// Returns `StoreError::NoHome` when the location is not known.
+    pub fn open_profiles() -> Result<Self, StoreError> {
+        PentDirs::from_env()
+            .map(|dirs| Self::profiles(&dirs))
+            .ok_or(StoreError::NoHome)
+    }
+
+    /// The path of the file of the links. Its name starts with `.`, so it
+    /// is never a profile.
+    #[must_use]
+    pub fn links_path(&self) -> PathBuf {
+        self.dir.join(LINKS_FILE)
+    }
+
+    /// Read the links between the keys and the profiles. A missing file
+    /// gives no link.
+    ///
+    /// # Errors
+    /// Returns `StoreError::Links` when the file is not valid, and the
+    /// errors of a read of a rule file.
+    pub fn links(&self) -> Result<ProfileLinks, StoreError> {
+        let path = self.links_path();
+        let Some(text) = read_text(&path, ReadFrom::rules())? else {
+            return Ok(ProfileLinks::default());
+        };
+        ProfileLinks::from_toml(&text).map_err(|source| StoreError::Links {
+            path,
+            source: Box::new(source),
+        })
+    }
+
+    /// Change the links with `change` under a lock, and write the file
+    /// again. Returns the value of `change`.
+    ///
+    /// # Errors
+    /// Returns the errors of [`RuleStore::links`], and `StoreError::Io`
+    /// when the lock or the write fails.
+    pub fn update_links<R>(
+        &self,
+        change: impl FnOnce(&mut ProfileLinks) -> R,
+    ) -> Result<R, StoreError> {
+        let _lock = self.lock_at(self.dir.join(LINKS_LOCK))?;
+        let mut links = self.links()?;
+        let before = links.clone();
+        let result = change(&mut links);
+        if links != before {
+            let path = self.links_path();
+            let text = links.to_toml();
+            write_atomic_private(&path, text.as_bytes())
+                .map_err(|source| StoreError::Io { path, source })?;
+        }
+        Ok(result)
+    }
+
     /// The path of the rule file of `key`. A key is always a safe file
     /// name, so the path stays in the directory.
     #[must_use]
@@ -996,9 +1202,14 @@ impl RuleStore {
     /// Take the lock of `key`. The call waits while another process holds
     /// it.
     fn lock(&self, key: &RuleKey) -> Result<RulesLock, StoreError> {
+        self.lock_at(self.lock_path(key))
+    }
+
+    /// Take the lock of the lock file `path` in the directory of the
+    /// store. The call waits while another process holds it.
+    fn lock_at(&self, path: PathBuf) -> Result<RulesLock, StoreError> {
         use std::os::unix::fs::OpenOptionsExt as _;
         create_private_dir(&self.dir)?;
-        let path = self.lock_path(key);
         let io = |source| StoreError::Io {
             path: path.clone(),
             source,
@@ -1794,6 +2005,95 @@ mod tests {
 
         fn key(s: &str) -> RuleKey {
             s.parse().unwrap()
+        }
+
+        fn profiles_fixture() -> (tempfile::TempDir, RuleStore, RuleStore) {
+            let root = tempfile::tempdir().unwrap();
+            let dirs = PentDirs {
+                config: root.path().join("config/pent"),
+                state: root.path().join("state/pent"),
+            };
+            (root, RuleStore::new(&dirs), RuleStore::profiles(&dirs))
+        }
+
+        /// A profile is a rule file in its own directory: it never shows
+        /// as a key, and the file of the links is never a profile.
+        #[test]
+        fn a_profile_is_a_rule_file_apart_from_the_keys() {
+            let (_root, keys, profiles) = profiles_fixture();
+            let mut set = sample("cargo");
+            set.key = key("rust-build");
+            profiles.save(&set).unwrap();
+            profiles
+                .update_links(|l| l.add(&key("cargo"), &key("rust-build")))
+                .unwrap();
+            assert_eq!(profiles.keys().unwrap(), [key("rust-build")]);
+            assert!(keys.keys().unwrap().is_empty());
+            assert_eq!(profiles.load(&key("rust-build")).unwrap().rules, set.rules);
+            assert!(profiles
+                .links_path()
+                .ends_with("state/pent/profiles/.uses.toml"));
+        }
+
+        #[test]
+        fn the_links_survive_the_file_and_keep_their_order() {
+            let (_root, _keys, profiles) = profiles_fixture();
+            assert_eq!(profiles.links().unwrap(), ProfileLinks::default());
+            let added = profiles
+                .update_links(|l| {
+                    [
+                        l.add(&key("cargo"), &key("rust")),
+                        l.add(&key("cargo"), &key("c-tools")),
+                        l.add(&key("cargo"), &key("rust")),
+                        l.add(&key("make"), &key("c-tools")),
+                    ]
+                })
+                .unwrap();
+            assert_eq!(added, [true, true, false, true]);
+            let links = profiles.links().unwrap();
+            assert_eq!(links.of(&key("cargo")), [key("rust"), key("c-tools")]);
+            assert_eq!(links.users(&key("c-tools")), [key("cargo"), key("make")]);
+            assert!(links.of(&key("npm")).is_empty());
+            let gone = profiles
+                .update_links(|l| l.remove_profile(&key("c-tools")))
+                .unwrap();
+            assert_eq!(gone, 2);
+            let links = profiles.links().unwrap();
+            assert_eq!(links.of(&key("cargo")), [key("rust")]);
+            assert!(links.of(&key("make")).is_empty());
+            let text = std::fs::read_to_string(profiles.links_path()).unwrap();
+            assert!(!text.contains("make"), "an empty list goes: {text}");
+            let mode = std::fs::metadata(profiles.links_path())
+                .unwrap()
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+
+        #[test]
+        fn a_bad_file_of_links_is_an_error() {
+            let (_root, _keys, profiles) = profiles_fixture();
+            std::fs::create_dir_all(profiles.links_path().parent().unwrap()).unwrap();
+            for text in [
+                "version = 2\n",
+                "version = 1\nother = 1\n",
+                "version = 1\n[uses]\n\"../x\" = [\"rust\"]\n",
+                "version = 1\n[uses]\ncargo = [\"a/b\"]\n",
+            ] {
+                std::fs::write(profiles.links_path(), text).unwrap();
+                assert!(
+                    matches!(profiles.links(), Err(StoreError::Links { .. })),
+                    "{text}"
+                );
+                // pent does not write over a file that it cannot read.
+                assert!(profiles
+                    .update_links(|l| l.add(&key("a"), &key("b")))
+                    .is_err());
+                assert_eq!(
+                    std::fs::read_to_string(profiles.links_path()).unwrap(),
+                    text
+                );
+            }
         }
 
         #[test]

@@ -53,7 +53,7 @@ pub(crate) enum Command {
     Monitor,
     /// Show the accesses that pent refused in a session, or in each session
     Denials(DenialsArgs),
-    /// List, show or forget the rules
+    /// List, show or forget the rules, and save and use profiles
     Rules(RulesArgs),
 }
 
@@ -123,6 +123,58 @@ pub(crate) enum RulesSubcommand {
         /// The number of the rule in `pent rules show KEY`. Without it,
         /// pent removes each rule of the key
         rule: Option<usize>,
+    },
+    /// Save, show and use profiles: named sets of rules that keys use
+    Profile(RuleProfileArgs),
+}
+
+#[derive(Args)]
+pub(crate) struct RuleProfileArgs {
+    #[command(subcommand)]
+    pub subcommand: RuleProfileSubcommand,
+}
+
+#[derive(Subcommand)]
+pub(crate) enum RuleProfileSubcommand {
+    /// List the profiles, with the number of their rules and the keys that
+    /// use them
+    List,
+    /// Show the rules of a profile, with their numbers
+    Show {
+        /// The name of the profile
+        name: String,
+    },
+    /// Copy rules of a key into a profile. The profile gets each rule that
+    /// it does not have yet
+    Save {
+        /// The name of the profile. A new name makes a new profile
+        name: String,
+        /// The key of the rules
+        #[arg(long)]
+        from: String,
+        /// The numbers of the rules in `pent rules show KEY`. Without them,
+        /// pent copies each rule of the key
+        rules: Vec<usize>,
+    },
+    /// Let a key use a profile: each run of the key adds the rules of the
+    /// profile, also after a change of the profile
+    Use {
+        /// The name of the profile
+        name: String,
+        /// The key
+        key: String,
+    },
+    /// Stop the use of a profile by a key
+    Unuse {
+        /// The name of the profile
+        name: String,
+        /// The key
+        key: String,
+    },
+    /// Remove a profile, and each use of it
+    Delete {
+        /// The name of the profile
+        name: String,
     },
 }
 

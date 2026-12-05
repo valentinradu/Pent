@@ -14,7 +14,8 @@ the program runs. The answer is the rule, and pent keeps it for the next run.
 
 - **There are no profiles to write or to trust.** Each answer is a rule,
   and pent keeps the rules for the next run. A rule exists only because
-  someone answered a question.
+  someone answered a question. A profile (section 12) is only a named
+  copy of such rules, which other keys can use.
 - **The lowest permission by default.** A program with no rules gets only
   the base (section 4).
 - **Pent never changes the output of the program.** Pent writes nothing to
@@ -430,6 +431,14 @@ command = ["sh", "-c", "notify-send -A open=Open pent \"$PENT_PENDING programs n
   Denials are rules too, so pent does not ask again.
 - **pentd is the only writer.** The sandbox hides the rules from the
   program. There is no trust store.
+- **Profiles.** A profile is a named set of rules. The user copies rules
+  of a key into a profile (`pent rules profile save NAME --from KEY [N...]`)
+  and lets other keys use it (`pent rules profile use NAME KEY`). A key
+  links to a profile: at the start, `pent run` adds the rules of each
+  profile of its key after the rules of the key, so a change of a profile
+  reaches each key that uses it. The profiles are rule files in
+  `~/.local/state/pent/profiles/`, and the links are in `.uses.toml` there.
+  pentd never writes them. The sandbox cannot reach them (the pent class).
 - **The old profiles** of version 0.2.x are not used. Each program starts
   from the base.
 
@@ -443,6 +452,7 @@ command = ["sh", "-c", "notify-send -A open=Open pent \"$PENT_PENDING programs n
 | `pent questions` | List the open questions with their menus (`--json` for a script). |
 | `pent denials [SESSION]` | Show the denials of a session, or of each session. pentd keeps them in memory, for 5 minutes after the end of the session. |
 | `pent rules list`, `pent rules show KEY`, `pent rules forget KEY [RULE]` | Read and change the rules. `show` numbers the rules, and `forget` takes that number. `forget` goes through pentd. |
+| `pent rules profile list`, `show NAME`, `save NAME --from KEY [N...]`, `use NAME KEY`, `unuse NAME KEY`, `delete NAME` | Save rules of a key as a profile, and let keys use it (section 12). |
 | `pent daemon` | Run pentd in the foreground. |
 | `pent check` | Show what the kernel gives (Landlock, user namespaces, FUSE, the PID namespace). |
 | `pent config init`, `show`, `edit` | The global settings. |

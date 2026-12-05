@@ -30,8 +30,8 @@ mod trust;
 pub use loader::ConfigLoader;
 pub use runtime::{current_uid, RuntimeDir, RuntimeDirError, HIDDEN_ROOTS};
 pub use store::{
-    open_log_nofollow, EventLog, LoadedProfile, LogOpen, PentDirs, ProfileEntry, ProfileStatus,
-    ProfileStore, RuleStore, StoreError, WatchLock, WatchRunMode,
+    open_log_nofollow, EventLog, LinksError, LoadedProfile, LogOpen, PentDirs, ProfileEntry,
+    ProfileLinks, ProfileStatus, ProfileStore, RuleStore, StoreError, WatchLock, WatchRunMode,
 };
 pub use trust::{TrustError, TrustStatus, TrustStore};
 

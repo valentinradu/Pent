@@ -1,6 +1,6 @@
 # The rules, the classes and the rule files
 
-Status: the branch `next`, steps 1.1 to 1.3 of `PLAN.md` (2026-11-22).
+Status: the branch `next`, steps 1.1 to 1.3 of `PLAN.md` (2026-11-22), and step 8.3 (2026-12-05).
 This report lists the security properties of the rule model, of the classes
 and the width menu, and of the rule files, the test of each property, and
 the properties that later steps must add.
@@ -16,7 +16,11 @@ the properties of the rules in `pent run`.
 - `crates/pent-profile/src/class.rs`: the class of an access and the width
   menu of a question.
 - `crates/pent-settings/src/store.rs`, the type `RuleStore`: the files in
-  `~/.local/state/pent/rules/`.
+  `~/.local/state/pent/rules/`, and the profiles in
+  `~/.local/state/pent/profiles/` with the file of the links
+  (`ProfileLinks`, step 8.3).
+- `crates/pent/src/commands/rules.rs`: `pent rules profile`, and the rules
+  of a run with the rules of its profiles (`run_rules`).
 
 ## Threat model
 
@@ -88,6 +92,10 @@ devkit fuzz rule_file 150
 | RF-9 | A change reads the file again, so it keeps an edit of the user that came after an earlier load. Pent does not write over a file that it cannot read. | `an_update_sees_an_edit_that_came_after_a_load`, `rule_file::tests::an_update_refuses_a_file_that_is_not_valid` |
 | RF-10 | A change keeps the comments and the form of each rule that stays. A removed rule loses its table and the comment above it. | `an_update_keeps_the_comments_and_the_form_of_each_kept_rule`, `an_update_with_no_change_gives_the_same_text`, `store::tests::rules::a_save_keeps_the_comments_of_the_user` |
 | RF-11 | A file that the parser accepts gives the same rules after a new render and after an update with no change. After an update that removes or adds a rule, the file holds the same rules with the same count of each rule. | The fuzz target `rule_file`: 2,014,385 inputs in 151 seconds, no finding (2026-11-22). An earlier run found that the order can change when a file has equal rules; the property now says "the same rules", and `an_update_with_equal_rules_keeps_the_first_copies` holds the case. |
+| RF-12 | A profile (step 8.3) is a rule file in its own directory, `~/.local/state/pent/profiles/NAME.toml`, with the parser, the limits and the checks of a rule file (RF-1 to RF-11), and a name in the form of a key. It never shows as a key, and the file of the links (`.uses.toml`) is never a profile. pentd never writes a profile or a link, so pentd stays the only writer of the rules of each key; only the commands of the user write them, under a lock, atomically, with the mode `0600`. | `store::tests::rules::a_profile_is_a_rule_file_apart_from_the_keys`, `the_links_survive_the_file_and_keep_their_order` |
+| RF-13 | The file of the links has a version and a table of keys, each with a list of profiles. An unknown version, an unknown field and a name that is not a valid key (`../x`, `a/b`) are errors, and pent does not write over a file that it cannot read. | `store::tests::rules::a_bad_file_of_links_is_an_error` |
+| RF-14 | A run of a key gets its own rules, then the rules of each profile that the key uses, in the order of the links; the set decides as for its own rules. A change of a profile reaches the next run of each key that uses it. A profile that pent cannot read stops the run, as a rule file does. `pent rules profile save` copies rules of a key into a profile, one time each, and the key keeps its rules; `delete` removes the links before the file. | `rules::tests::a_run_adds_the_rules_of_its_profiles_after_its_own`, `save_copies_the_selected_rules_once` |
+| RF-15 | The profiles and the links are in the pent class: the sandbox cannot read or change them, and no answer opens them. | `class::tests::the_files_of_pent_are_in_the_pent_class_for_each_kind` |
 
 ## The limits
 

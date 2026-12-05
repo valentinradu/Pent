@@ -115,7 +115,17 @@ pub(crate) async fn run(args: RunArgs, cwd: PathBuf) -> Result<(), CliError> {
         .as_deref()
         .map(|dir| resolve_workspace(dir, &cwd))
         .transpose()?;
-    let rules = RuleStore::open_default()?.load(&key)?;
+    let (rules, profiles) = super::rules::run_rules(
+        &RuleStore::open_default()?,
+        &RuleStore::open_profiles()?,
+        &key,
+    )?;
+    for (profile, count) in profiles {
+        ui::status(
+            "profile",
+            format!("{profile}: {}", super::rules::count_text(count)),
+        );
+    }
     let settings = ConfigLoader::load(&cwd, pent_settings::PentDirs::from_env().as_ref())?;
     let mut env_map = build_run_env(&args.env);
     // The home directory of the environment of the program: the FUSE area,

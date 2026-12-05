@@ -1,6 +1,6 @@
 # Plan: the new pent
 
-**Cursor: step 8.3 (profiles).** Steps with `[x]` are done. Work on the branch `next`,
+**Cursor: step 8.4 (the context of a rule).** Steps with `[x]` are done. Work on the branch `next`,
 one commit for each step, and move this cursor when a step is done.
 
 **The way of work.** One commit for each step. Then the user runs
@@ -976,7 +976,7 @@ the user, 2026-11-29).
     exact answer for each question. `A` and `D` in `pent monitor`; no new
     message. The grouping rules of `summary.rs` (thresholds of entries)
     did not fit questions and stay for step 9.1. Claims: MO-7, MO-8.
-- [ ] **8.3 Profiles.** (Audit 7.9: a profile is a `RuleSet` with a name in
+- [x] **8.3 Profiles.** (Audit 7.9: a profile is a `RuleSet` with a name in
   the form of `RuleKey`, in a store like `RuleStore`; `ProfileName`,
   `ProfileStore` and the trust store do not fit and go in step 9.1; the
   design says today "no profiles", which this step changes.) A profile is
@@ -984,9 +984,20 @@ the user, 2026-11-29).
   rules from the decisions of a run (of the human or of the model),
   groups them, saves them as a profile, and uses a profile as the base of
   other keys.
-  - Open: the name of the command (`pent profile` is the old flow, which
-    phase 9 removes), and whether a change of a profile changes each key
-    that uses it.
+  - Decisions of the agent, for the review of the user (the user did not
+    answer the two questions and asked to go on to phase 9, 2026-12-05):
+    the command is `pent rules profile ...` (no clash with the old
+    `pent profile`, and phase 9 renames nothing); a key links to a
+    profile, so a change of a profile reaches each key that uses it.
+  - Done (2026-12-05): profiles are rule files in
+    `~/.local/state/pent/profiles/`, the links in `.uses.toml` there
+    (`ProfileLinks`); pentd never writes them. `pent run` adds the rules
+    of the profiles after the rules of its key (`run_rules`). Commands
+    `list`, `show`, `save NAME --from KEY [N...]`, `use`, `unuse`,
+    `delete`. A profile is made from the rules of a key (the decisions
+    with `remember`), not from the events of a run. Claims RF-12 to
+    RF-15. The fuzz target `rule_file` covers the parser of a profile; the
+    file of the links is serde with typed names, with no target.
 - [ ] **8.4 The context of a rule.** (Audit 7.9: nothing in a rule holds a
   context today; the inputs exist: the workspace of the flags and the
   command line of the hold; `repo_root` of `summary.rs` finds a git root.)
@@ -1028,6 +1039,15 @@ the user, 2026-11-29).
   proxy (D12), the policy of the ports on localhost (D16), the remaining
   lexical normalizers (D20), the two `read_optional` (D22), and an
   `AdvisorNote` type for the note of the advisor (D22).
+
+- [ ] **9.5 The FUSE sessions of the tests** (request of the user,
+  2026-12-05). The lib test process of `pent-sandbox` keeps the FUSE
+  sessions of each finished test (8 threads for each area, each with a
+  read buffer; since step 5.8), so one process grows past 2.5 GiB over
+  its tests, and a full `cargo test` gets an OOM kill in a session of
+  5 GiB. Each test alone needs about 70 MiB. Find what keeps a session
+  open after its run, end it, and add a test that the threads of a
+  finished run end. Then `cargo test --workspace` must pass in 5 GiB.
 
 ## Phase 10: the records and the release
 
