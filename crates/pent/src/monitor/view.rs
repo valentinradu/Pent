@@ -190,7 +190,7 @@ fn detail_lines(model: &Model) -> Vec<Line<'static>> {
         lines.push(Line::raw(format!(
             "group: {}; A allows, D denies {} open questions",
             group.title(),
-            model.group_covered(&group)
+            group.members.len()
         )));
     }
     lines.extend(width_lines(model, question));

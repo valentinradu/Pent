@@ -134,6 +134,9 @@ pub(crate) struct Model {
     /// The home directory of the user, for the description of a known
     /// place.
     home: Option<std::path::PathBuf>,
+    /// The groups of the open questions, in the order of their first
+    /// question (see [`Model::refresh_groups`]).
+    groups: Vec<Group>,
 }
 
 impl Default for Model {
@@ -155,6 +158,7 @@ impl Default for Model {
             rules: Vec::new(),
             rules_selected: 0,
             home: None,
+            groups: Vec::new(),
             status: None,
         }
     }
@@ -165,6 +169,17 @@ impl Model {
     /// place.
     pub(crate) fn set_home(&mut self, home: Option<std::path::PathBuf>) {
         self.home = home;
+        self.refresh_groups();
+    }
+
+    /// Make the groups again, after a change of the questions, of the
+    /// scope or of the home directory. The screen and the keys read the
+    /// groups often, so the model keeps them.
+    fn refresh_groups(&mut self) {
+        self.groups = super::group::groups(&self.questions, self.home.as_deref(), self.scope);
+        let place = |id: &QuestionId| self.questions.iter().position(|q| q.id == *id);
+        self.groups
+            .sort_by_key(|g| g.members.first().and_then(place));
     }
 
     /// The home directory of the user, when it is known.
@@ -199,30 +214,24 @@ impl Model {
         self.questions.len()
     }
 
-    /// The groups of the open questions (`PLAN.md`, step 8.2).
-    pub(crate) fn question_groups(&self) -> Vec<Group> {
-        super::group::groups(&self.questions, self.home())
-    }
-
     /// The lines of the list under each key: each key in the order of its
     /// first question; under it, each group of the key with its questions,
     /// then the other questions in the order of the asks.
     pub(crate) fn by_key(&self) -> Vec<(&RuleKey, Vec<Row<'_>>)> {
-        let place = |id: &QuestionId| self.questions.iter().position(|q| q.id == *id);
-        let mut groups = self.question_groups();
-        groups.sort_by_key(|g| g.members.first().and_then(place));
         let mut keys: Vec<&RuleKey> = Vec::new();
         for question in &self.questions {
             if !keys.contains(&&question.ask.key) {
                 keys.push(&question.ask.key);
             }
         }
-        let question = |id: &QuestionId| self.questions.iter().find(|q| q.id == *id);
+        let by_id: HashMap<QuestionId, &Question> =
+            self.questions.iter().map(|q| (q.id, q)).collect();
+        let question = |id: &QuestionId| by_id.get(id).copied();
         keys.into_iter()
             .map(|key| {
                 let mut rows = Vec::new();
                 let mut grouped = std::collections::HashSet::new();
-                for group in &groups {
+                for group in &self.groups {
                     let members: Vec<&Question> =
                         group.members.iter().filter_map(question).collect();
                     if members.first().is_none_or(|q| q.ask.key != *key) {
@@ -256,36 +265,10 @@ impl Model {
             .collect()
     }
 
-    /// The number of open questions that the answer to `group` resolves
-    /// with the selected scope: with the scope `remember`, the target of
-    /// the group also resolves the questions of the other runs of the key.
-    /// The rule is the one of pentd (`queue::Resolving`).
-    pub(crate) fn group_covered(&self, group: &Group) -> usize {
-        let Reach::Width { anchor, target, .. } = &group.reach else {
-            return group.members.len();
-        };
-        let Some(anchor) = self.questions.iter().find(|q| q.id == *anchor) else {
-            return 0;
-        };
-        let answer = Resolving::new(
-            &anchor.ask.key,
-            anchor.ask.session,
-            target,
-            Decision::Allow,
-            self.scope,
-        );
-        self.questions
-            .iter()
-            .filter(|q| q.id == anchor.id || answer.resolves(&q.ask))
-            .count()
-    }
-
     /// The group of the selected question, when it is in one.
-    pub(crate) fn selected_group(&self) -> Option<Group> {
+    pub(crate) fn selected_group(&self) -> Option<&Group> {
         let id = self.selected?;
-        self.question_groups()
-            .into_iter()
-            .find(|g| g.members.contains(&id))
+        self.groups.iter().find(|g| g.members.contains(&id))
     }
 
     /// The selected question.
@@ -380,6 +363,7 @@ impl Model {
                     Some(old) => *old = question,
                     None => self.questions.push(question),
                 }
+                self.refresh_groups();
                 if self.selected.is_none() {
                     self.selected = Some(id);
                 }
@@ -482,6 +466,7 @@ impl Model {
                     Scope::Run => Scope::Remember,
                     Scope::Remember => Scope::Run,
                 };
+                self.refresh_groups();
             }
             Key::Enter | Key::Char('i') => self.details = !self.details,
             Key::Char('a') => return self.answer(Decision::Allow),
@@ -513,7 +498,7 @@ impl Model {
     /// the target of the group, or an exact answer for each question. Each
     /// one is an ordinary answer, which pentd checks.
     fn answer_group(&mut self, decision: Decision) -> Vec<Action> {
-        let Some(group) = self.selected_group() else {
+        let Some(group) = self.selected_group().cloned() else {
             self.status = Some("the selected question is in no group".to_string());
             return Vec::new();
         };
@@ -577,6 +562,7 @@ impl Model {
     fn remove(&mut self, id: QuestionId) {
         let ordered: Vec<QuestionId> = self.ordered().iter().map(|q| q.id).collect();
         self.questions.retain(|q| q.id != id);
+        self.refresh_groups();
         self.widths.remove(&id);
         self.reasons.remove(&id);
         self.advices.remove(&id);
@@ -769,9 +755,14 @@ pub(crate) mod tests {
         let mut other = read(4, "cargo", "/h/r/c", "/h/r");
         other.ask.session = SessionId(2);
         m.apply(Message::Question(other));
-        assert_eq!(m.group_covered(&group), 2);
+        assert_eq!(m.selected_group().map(|g| g.members.len()), Some(2));
+        // With the scope `remember`, the group shows the question of the
+        // other run, and the status counts it.
         m.key(Key::Char('s'));
-        assert_eq!(m.group_covered(&group), 3);
+        assert_eq!(
+            m.selected_group().map(|g| g.members.clone()),
+            Some(vec![QuestionId(1), QuestionId(3), QuestionId(4)])
+        );
         let actions = m.key(Key::Char('A'));
         assert_eq!(
             actions,
@@ -783,8 +774,10 @@ pub(crate) mod tests {
                 source: Source::Human,
             }))]
         );
-        assert_eq!(m.status(), Some("a group of 2: allow sent"));
-        // A question in no group: a group answer sends nothing.
+        assert_eq!(m.status(), Some("a group of 3: allow sent"));
+        // A question in no group: a group answer sends nothing. Question 4
+        // shows in the group, so question 2 is the fourth line.
+        m.key(Key::Down);
         m.key(Key::Down);
         m.key(Key::Down);
         assert_eq!(m.selected().map(|q| q.id.0), Some(2));

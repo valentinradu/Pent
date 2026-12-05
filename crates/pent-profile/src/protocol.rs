@@ -837,6 +837,30 @@ impl Message {
         encode_frame(PROTOCOL_VERSION, self)
     }
 
+    /// Encode the message as one line, as [`Message::encode_line`]. An
+    /// [`Ask`] or a [`Question`] that is too long only with its context
+    /// loses the context, and the line has none: the facts help the human,
+    /// but the question must go. The second value is true when the context
+    /// went; the message then has no context either.
+    ///
+    /// # Errors
+    /// The errors of [`Message::encode_line`], for the message without its
+    /// context when the context went.
+    pub fn encode_line_shedding_context(&mut self) -> Result<(String, bool), ProtocolError> {
+        let line = self.encode_line();
+        let context = match self {
+            Self::Ask(ask) | Self::Question(Question { ask, .. }) => &mut ask.context,
+            _ => return line.map(|l| (l, false)),
+        };
+        match line {
+            Err(ProtocolError::TooLong(_)) if !context.is_empty() => {
+                *context = Context::default();
+                self.encode_line().map(|l| (l, true))
+            }
+            other => other.map(|l| (l, false)),
+        }
+    }
+
     /// Decode one line. A final `\n` (or `\r\n`) is optional.
     ///
     /// # Errors
@@ -899,6 +923,68 @@ mod tests {
             request,
             decided_by,
         })
+    }
+
+    /// An ask that fits on one line only without its context: a long path
+    /// of control characters (six bytes each in JSON) in the request and in
+    /// the menu, and a full context of the same characters.
+    fn too_long_with_context() -> Ask {
+        let part = "\u{1}".repeat(255);
+        let p = path(&format!("/{}", vec![part.as_str(); 15].join("/")));
+        let word = "\u{1}".repeat(crate::context::MAX_TEXT_LEN);
+        Ask {
+            context: Context::new(
+                vec![crate::context::ProcessFacts {
+                    name: "cargo".into(),
+                    exe: None,
+                    command: vec![word.clone(); crate::context::MAX_ARGS],
+                }],
+                Some(word),
+                Vec::new(),
+            ),
+            request: Request::File {
+                kind: FileKind::Read,
+                path: p.clone(),
+            },
+            menu: vec![Target::File {
+                kind: FileKind::Read,
+                width: PathWidth::Exact(p),
+            }],
+            ..ask()
+        }
+    }
+
+    #[test]
+    fn a_message_too_long_with_its_context_loses_only_the_context() {
+        let long = too_long_with_context();
+        for mut message in [
+            Message::Ask(long.clone()),
+            Message::Question(Question {
+                id: QuestionId(CODE_SPACE - 1),
+                ask: long.clone(),
+            }),
+        ] {
+            assert!(message.encode_line().is_err());
+            let Ok((line, true)) = message.encode_line_shedding_context() else {
+                panic!("the context must go");
+            };
+            assert!(Message::decode_line(&line).is_ok());
+            let ask = match &message {
+                Message::Ask(ask) | Message::Question(Question { ask, .. }) => ask,
+                _ => panic!("another message"),
+            };
+            assert!(ask.context.is_empty());
+            assert_eq!(ask.request, long.request);
+        }
+        // A message that fits keeps its context.
+        let mut short = Message::Ask(Ask {
+            context: Context::new(Vec::new(), Some("/w".into()), Vec::new()),
+            ..ask()
+        });
+        let Ok((_, false)) = short.encode_line_shedding_context() else {
+            panic!("the context must stay");
+        };
+        assert!(matches!(short, Message::Ask(a) if !a.context.is_empty()));
     }
 
     fn domain_request(name: &DomainName) -> Request {

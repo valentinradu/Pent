@@ -13,7 +13,11 @@
 //! not matter. Each fact is text that the program chose, so it is untrusted.
 //!
 //! Each read is relative to one descriptor of a `/proc` directory, with
-//! `openat(2)` and `readlinkat(2)`. No access that asks a question comes
+//! `openat(2)` and `readlinkat(2)`. The facts of one process come through
+//! one descriptor of its own directory (`/proc/PID`), so a PID that ends
+//! and goes to another process gives errors, not the facts of the new
+//! process. A parent counts only when its child still names it after the
+//! open. No access that asks a question comes
 //! from a page fault (the FUSE server asks only for an open, a create, a
 //! change of a name or of the attributes), so the read of `cmdline` does not
 //! wait for a lock that the request holds.
@@ -143,6 +147,24 @@ pub(crate) fn read_comm(dir: BorrowedFd<'_>, pid: u32) -> Option<String> {
     Some(String::from_utf8_lossy(&bytes).trim_end().to_string())
 }
 
+/// An `O_PATH` descriptor of the directory of the process `pid` below the
+/// `/proc` directory `dir`.
+fn open_pid_dir(dir: BorrowedFd<'_>, pid: u32) -> Option<OwnedFd> {
+    let name = CString::new(pid.to_string()).ok()?;
+    // SAFETY: `name` is NUL-terminated; `dir` is an open descriptor.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+    let fd = unsafe {
+        libc::openat(
+            dir.as_raw_fd(),
+            name.as_ptr(),
+            libc::O_PATH | libc::O_DIRECTORY | libc::O_CLOEXEC | libc::O_NOFOLLOW,
+        )
+    };
+    // SAFETY: `openat` returned a new descriptor that nothing else owns.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+    (fd >= 0).then(|| unsafe { OwnedFd::from_raw_fd(fd) })
+}
+
 /// The working directory of the task `tid` of the host.
 pub(crate) fn host_task_cwd(tid: u32) -> Option<PathBuf> {
     let dir = open_host_proc()?;
@@ -193,44 +215,69 @@ impl Caller {
         let Some(dir) = root.open() else {
             return (Vec::new(), None);
         };
-        let dir = dir.fd();
-        let cwd =
-            read_link_at(dir, &format!("{pid}/cwd")).map(|p| p.to_string_lossy().into_owned());
-        (chain(dir, *pid), cwd)
+        let Some(first) = open_pid_dir(dir.fd(), *pid) else {
+            return (Vec::new(), None);
+        };
+        let cwd = read_link_at(first.as_fd(), "cwd").map(|p| p.to_string_lossy().into_owned());
+        (chain(dir.fd(), first), cwd)
     }
 }
 
-/// The chain from `pid` up, in the user namespace of `pid`, without the
+/// The status of the process of the directory `pid_dir`.
+fn status_of(pid_dir: BorrowedFd<'_>) -> Option<Status> {
+    let bytes = read_at(pid_dir, "status", MAX_STATUS_READ)?;
+    Some(parse_status(&String::from_utf8_lossy(&bytes)))
+}
+
+/// The chain from the process of `first` (a directory below the `/proc`
+/// directory `dir`) up, in the user namespace of that process, without the
 /// init of a PID namespace.
-fn chain(dir: BorrowedFd<'_>, mut pid: u32) -> Vec<ProcessFacts> {
+fn chain(dir: BorrowedFd<'_>, first: OwnedFd) -> Vec<ProcessFacts> {
     let mut out = Vec::new();
-    let Some(userns) = read_link_at(dir, &format!("{pid}/ns/user")) else {
-        return out;
-    };
+    let mut userns: Option<PathBuf> = None;
+    let mut current = first;
     while out.len() < MAX_CHAIN {
-        let Some(status) = read_at(dir, &format!("{pid}/status"), MAX_STATUS_READ) else {
+        let Some(status) = status_of(current.as_fd()) else {
             break;
         };
-        let parsed = parse_status(&String::from_utf8_lossy(&status));
-        // A process in another user namespace is no part of the program:
-        // pent, the graft helper or a process of the host.
-        let same_ns = read_link_at(dir, &format!("{pid}/ns/user")).is_some_and(|n| n == userns);
-        if parsed.init || !same_ns {
+        let Some(ns) = read_link_at(current.as_fd(), "ns/user") else {
+            break;
+        };
+        // A process in another user namespace than the program is no part
+        // of the program: pent, the graft helper or a process of the host.
+        let same_ns = match &userns {
+            Some(program) => *program == ns,
+            None => {
+                userns = Some(ns);
+                true
+            }
+        };
+        if status.init || !same_ns {
             break;
         }
-        out.push(process_facts(dir, pid, parsed.name));
-        match parsed.ppid {
-            Some(ppid) if ppid != 0 => pid = ppid,
-            _ => break,
+        out.push(process_facts(current.as_fd(), status.name));
+        let Some(ppid) = status.ppid.filter(|p| *p != 0) else {
+            break;
+        };
+        let Some(parent) = open_pid_dir(dir, ppid) else {
+            break;
+        };
+        // The parent can end, and its PID can go to another process, before
+        // the open. A child whose parent ended gets another parent, so the
+        // open counts only when the child still names the same one.
+        if status_of(current.as_fd()).and_then(|s| s.ppid) != Some(ppid) {
+            break;
         }
+        current = parent;
     }
     out
 }
 
-/// The name, the program file and the command line of the process `pid`.
-fn process_facts(dir: BorrowedFd<'_>, pid: u32, name: String) -> ProcessFacts {
-    let exe = read_link_at(dir, &format!("{pid}/exe")).map(|p| p.to_string_lossy().into_owned());
-    let command = read_at(dir, &format!("{pid}/cmdline"), MAX_CMDLINE_READ)
+/// The name, the program file and the command line of the process of the
+/// directory `pid_dir`.
+fn process_facts(pid_dir: BorrowedFd<'_>, name: String) -> ProcessFacts {
+    let exe = read_link_at(pid_dir, "exe").map(|p| p.to_string_lossy().into_owned());
+    let command = read_at(pid_dir, "cmdline", MAX_CMDLINE_READ)
         .map(|bytes| {
             bytes
                 .split(|b| *b == 0)

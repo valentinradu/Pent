@@ -95,8 +95,9 @@ struct Recent {
     /// The newest decisions of each program, oldest first, at most
     /// [`pent_profile::MAX_EARLIER`] for each one.
     by_program: std::collections::HashMap<String, std::collections::VecDeque<Earlier>>,
-    /// The programs in the order of their first decision. Above
-    /// [`MAX_PROGRAMS`], the oldest program goes.
+    /// The programs in the order of their last decision. Above
+    /// [`MAX_PROGRAMS`], the program with the oldest last decision goes, so
+    /// a program that stays busy keeps its history.
     order: std::collections::VecDeque<String>,
 }
 
@@ -105,6 +106,11 @@ impl Recent {
     /// of the newest decision of the program adds nothing.
     fn record(&mut self, program: &str, request: &Request, decision: Decision) {
         if let Some(list) = self.by_program.get_mut(program) {
+            if let Some(place) = self.order.iter().position(|p| p == program) {
+                if let Some(name) = self.order.remove(place) {
+                    self.order.push_back(name);
+                }
+            }
             if list
                 .back()
                 .is_some_and(|e| e.request == *request && e.decision == decision)
@@ -2025,11 +2031,14 @@ mod tests {
             rustc.last().map(|e| e.request.clone()),
             Some(read("/home/u/r999"))
         );
-        // Above the limit of programs, the oldest program goes.
-        for i in 0..MAX_PROGRAMS {
+        // Above the limit of programs, the program with the oldest last
+        // decision goes: cargo stays busy, so rustc goes.
+        for i in 0..MAX_PROGRAMS.saturating_sub(1) {
             recent.record(&format!("p{i}"), &read("/home/u/a"), Decision::Deny);
+            recent.record("cargo", &read(&format!("/home/u/c{i}")), Decision::Allow);
         }
-        assert!(recent.of("cargo").is_empty());
+        assert!(recent.of("rustc").is_empty());
+        assert!(!recent.of("cargo").is_empty());
         assert_eq!(recent.by_program.len(), MAX_PROGRAMS);
         assert_eq!(recent.order.len(), MAX_PROGRAMS);
     }

@@ -16,18 +16,20 @@
 //! key and one session, so the scope `run` resolves each one. A group of
 //! rules 1 to 3 has one target: the narrowest entry of the menu of its
 //! first question that resolves each question of the group, with the rule
-//! of pentd ([`Resolving`]). Its answer is one ordinary answer to that
+//! of pentd ([`Resolving`]), and that stays inside the part of its rule
+//! (the root of the tool place, the directory, the base domain). Its answer is one ordinary answer to that
 //! question, so pentd checks it as each answer (`docs/security/pentd.md`).
-//! The target can resolve more open questions than the rule found: they go
-//! into the group too, so the screen shows each question that the answer
-//! decides. A group of rule 4 has no common target: its answer gives each
+//! The target can resolve more open questions than the rule found, also
+//! the questions of other runs of the key with the scope `remember`: they
+//! go into the group too, so the screen shows each question that the
+//! answer decides. A group of rule 4 has no common target: its answer gives each
 //! question its exact target.
 
 use std::path::{Path, PathBuf};
 
 use pent_profile::{
-    psl, safe, tool_root, Class, Decision, FileKind, Question, QuestionId, Request, RuleKey, Scope,
-    SessionId, Target,
+    psl, safe, tool_root, Class, Decision, DomainWidth, FileKind, PathWidth, Question, QuestionId,
+    Request, RuleKey, Scope, SessionId, Target,
 };
 
 use crate::daemon::queue::Resolving;
@@ -126,8 +128,10 @@ fn add<'a, T: PartialEq>(buckets: &mut Vec<Bucket<'a, T>>, question: &'a Questio
 }
 
 /// The groups of `questions` (in the order of the asks). `home` is the
-/// home directory of the user, for the tool places.
-pub(crate) fn groups(questions: &[Question], home: Option<&Path>) -> Vec<Group> {
+/// home directory of the user, for the tool places. `scope` is the scope of
+/// the next answer: with `remember`, the target of a group also resolves
+/// the questions of the other runs of the key, and they go into the group.
+pub(crate) fn groups(questions: &[Question], home: Option<&Path>, scope: Scope) -> Vec<Group> {
     let mut free: Vec<&Question> = questions
         .iter()
         .filter(|q| q.ask.class == Class::Normal)
@@ -144,7 +148,15 @@ pub(crate) fn groups(questions: &[Question], home: Option<&Path>) -> Vec<Group> 
         }
     }
     for bucket in tools {
-        width_group(&mut free, &mut out, GroupRule::ToolPlace, &bucket.members);
+        let (_, root) = &bucket.part;
+        let within = |t: &Target| file_target_below(t, root);
+        width_group(
+            &mut free,
+            &mut out,
+            (GroupRule::ToolPlace, scope),
+            &bucket.members,
+            &within,
+        );
     }
 
     // 2. The directory trees: the deepest directory first, so a group is
@@ -160,7 +172,15 @@ pub(crate) fn groups(questions: &[Question], home: Option<&Path>) -> Vec<Group> 
     }
     trees.sort_by_key(|b| std::cmp::Reverse(b.part.1.components().count()));
     for bucket in trees {
-        width_group(&mut free, &mut out, GroupRule::Tree, &bucket.members);
+        let (_, dir) = &bucket.part;
+        let within = |t: &Target| file_target_below(t, dir);
+        width_group(
+            &mut free,
+            &mut out,
+            (GroupRule::Tree, scope),
+            &bucket.members,
+            &within,
+        );
     }
 
     // 3. The base domains.
@@ -173,7 +193,14 @@ pub(crate) fn groups(questions: &[Question], home: Option<&Path>) -> Vec<Group> 
         }
     }
     for bucket in domains {
-        width_group(&mut free, &mut out, GroupRule::Domain, &bucket.members);
+        let within = |t: &Target| domain_target_below(t, &bucket.part);
+        width_group(
+            &mut free,
+            &mut out,
+            (GroupRule::Domain, scope),
+            &bucket.members,
+            &within,
+        );
     }
 
     // 4. The programs.
@@ -212,14 +239,42 @@ fn base_dir(kind: FileKind, path: &Path) -> &Path {
     }
 }
 
+/// Return true if `target` is a file target at `dir` or below it.
+fn file_target_below(target: &Target, dir: &Path) -> bool {
+    match target {
+        Target::File { width, .. } => match width {
+            PathWidth::Exact(p) | PathWidth::Subtree(p) => p.as_path().starts_with(dir),
+        },
+        _ => false,
+    }
+}
+
+/// Return true if `target` is a domain target whose name is `base` or a
+/// name below it.
+fn domain_target_below(target: &Target, base: &str) -> bool {
+    let Target::Domain(width) = target else {
+        return false;
+    };
+    let name = match width {
+        DomainWidth::Exact(n) | DomainWidth::OneLabel(n) | DomainWidth::AnyDepth(n) => n.as_str(),
+    };
+    name == base
+        || name
+            .strip_suffix(base)
+            .is_some_and(|head| head.ends_with('.'))
+}
+
 /// Make a group of `members` with one target, when at least two of them
-/// are still free and a target of the menu of the first one resolves each.
-/// The group takes each free question that the target resolves.
+/// are still free and a target of the menu of the first one resolves each
+/// and `within` accepts it: the target stays inside the part of the rule
+/// (the root, the directory, the domain). The group takes each free
+/// question that the target resolves with `scope`.
 fn width_group(
     free: &mut Vec<&Question>,
     out: &mut Vec<Group>,
-    rule: GroupRule,
+    (rule, scope): (GroupRule, Scope),
     members: &[&Question],
+    within: &dyn Fn(&Target) -> bool,
 ) {
     let members: Vec<&Question> = members
         .iter()
@@ -229,7 +284,7 @@ fn width_group(
     if members.len() < 2 {
         return;
     }
-    let Some((anchor, width, target)) = covering(&members) else {
+    let Some((anchor, width, target)) = covering(&members, within) else {
         return;
     };
     let answer = Resolving::new(
@@ -237,7 +292,7 @@ fn width_group(
         anchor.ask.session,
         &target,
         Decision::Allow,
-        Scope::Run,
+        scope,
     );
     let mut taken = Vec::new();
     free.retain(|q| {
@@ -260,11 +315,19 @@ fn width_group(
 }
 
 /// The first question of `members`, the narrowest place of its menu that
-/// resolves each question of `members`, and its target.
-fn covering<'a>(members: &[&'a Question]) -> Option<(&'a Question, u16, Target)> {
+/// `within` accepts and that resolves each question of `members`, and its
+/// target. The questions of `members` have one session, so the scope
+/// `run` is enough for the check.
+fn covering<'a>(
+    members: &[&'a Question],
+    within: &dyn Fn(&Target) -> bool,
+) -> Option<(&'a Question, u16, Target)> {
     let anchor = *members.first()?;
     let ask = &anchor.ask;
     ask.menu.iter().enumerate().find_map(|(i, target)| {
+        if !within(target) {
+            return None;
+        }
         let answer = Resolving::new(&ask.key, ask.session, target, Decision::Allow, Scope::Run);
         let all = members
             .iter()
@@ -278,8 +341,7 @@ fn covering<'a>(members: &[&'a Question]) -> Option<(&'a Question, u16, Target)>
 #[allow(clippy::unwrap_used)] // a test fails on a value that it must not get
 mod tests {
     use pent_profile::{
-        Ask, Classifier, Context, Deadline, PathWidth, RulePath, Sensitive, Timestamp,
-        FILE_DEADLINE,
+        Ask, Classifier, Context, Deadline, RulePath, Sensitive, Timestamp, FILE_DEADLINE,
     };
 
     use super::*;
@@ -356,7 +418,7 @@ mod tests {
             read(4, "/home/u/.cargo/git/db/x/HEAD"),
             read(5, "/home/u/.cargo/git/checkouts/x/Cargo.toml"),
         ];
-        let groups = groups(&qs, Some(Path::new(HOME)));
+        let groups = groups(&qs, Some(Path::new(HOME)), Scope::Run);
         assert_eq!(groups.len(), 2, "{groups:?}");
         let first = groups.first().unwrap();
         assert_eq!(first.rule, GroupRule::ToolPlace);
@@ -377,6 +439,27 @@ mod tests {
         );
     }
 
+    /// The target of a tool place stays below its root. A menu that
+    /// skips the root (pentd makes no such menu, so the test makes it)
+    /// offers only `~/.cache/**`: that makes no tool group, but a tree
+    /// group of the parent directory, with its own title.
+    #[test]
+    fn the_target_of_a_tool_place_stays_below_its_root() {
+        let mut first = read(1, "/home/u/.cache/foo/a");
+        let exact = first.ask.menu.first().cloned().unwrap();
+        first.ask.menu = vec![exact, subtree(FileKind::Read, "/home/u/.cache")];
+        let qs = vec![first, read(2, "/home/u/.cache/foo/b")];
+        let found = groups(&qs, Some(Path::new(HOME)), Scope::Run);
+        assert!(
+            found.iter().all(|g| g.rule != GroupRule::ToolPlace),
+            "{found:?}"
+        );
+        assert_eq!(
+            found.first().map(Group::title).as_deref(),
+            Some("tree: read /home/u/.cache/**")
+        );
+    }
+
     #[test]
     fn a_tree_groups_one_directory_or_the_directories_of_one_parent() {
         let qs = vec![
@@ -387,7 +470,7 @@ mod tests {
             read(4, "/srv/app/x/y/z/deep.rs"),
             read(5, "/srv/other/z.rs"),
         ];
-        let groups = groups(&qs, Some(Path::new(HOME)));
+        let groups = groups(&qs, Some(Path::new(HOME)), Scope::Run);
         // The deepest directory first: `src` takes 1 and 2. Then 3 has no
         // free partner left in `app`, so no tree takes it; the rest is a
         // group of their program, with exact answers.
@@ -409,7 +492,7 @@ mod tests {
             read(1, "/srv/app/src/main.rs"),
             read(2, "/srv/app/tests/a.rs"),
         ];
-        let groups = groups(&qs, None);
+        let groups = groups(&qs, None, Scope::Run);
         let group = groups.first().unwrap();
         assert_eq!(ids(group), [1, 2]);
         assert_eq!(target(group), Some(&subtree(FileKind::Read, "/srv/app")));
@@ -447,7 +530,7 @@ mod tests {
             qs.get(4).map(|q| q.ask.class),
             Some(Class::Sensitive(Sensitive::Credential))
         ));
-        let found = groups(&qs, Some(Path::new(HOME)));
+        let found = groups(&qs, Some(Path::new(HOME)), Scope::Run);
         // No width group: each other question has another kind, key or
         // session. 1 and 2 are a group of their program, with exact answers.
         assert!(
@@ -459,7 +542,7 @@ mod tests {
         // The same file from the first session makes a tree group, and the
         // sensitive questions stay alone.
         qs.push(read(7, "/srv/app/src/e.rs"));
-        let found = groups(&qs, Some(Path::new(HOME)));
+        let found = groups(&qs, Some(Path::new(HOME)), Scope::Run);
         assert!(found.iter().all(|g| !g.members.contains(&QuestionId(5))));
         assert!(found.iter().all(|g| !g.members.contains(&QuestionId(6))));
         let tree = found.iter().find(|g| g.rule == GroupRule::Tree).unwrap();
@@ -473,7 +556,7 @@ mod tests {
             domain(2, "static.crates.io"),
             domain(3, "example.org"),
         ];
-        let found = groups(&qs, None);
+        let found = groups(&qs, None, Scope::Run);
         assert_eq!(found.len(), 1, "{found:?}");
         let group = found.first().unwrap();
         assert_eq!(group.rule, GroupRule::Domain);
@@ -495,13 +578,13 @@ mod tests {
                 Request::Localhost(std::num::NonZeroU16::new(p).unwrap()),
             )
         };
-        let found = groups(&[port(1, 5432), port(2, 6379)], None);
+        let found = groups(&[port(1, 5432), port(2, 6379)], None, Scope::Run);
         assert_eq!(found.len(), 1);
         let group = found.first().unwrap();
         assert_eq!(group.rule, GroupRule::Program);
         assert_eq!(group.reach, Reach::Each);
         assert_eq!(group.program.as_deref(), Some("psql"));
         // One question alone is no group.
-        assert!(groups(&[port(1, 5432)], None).is_empty());
+        assert!(groups(&[port(1, 5432)], None, Scope::Run).is_empty());
     }
 }

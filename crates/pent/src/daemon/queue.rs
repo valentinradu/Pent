@@ -324,6 +324,14 @@ impl Queue {
         self.take(id);
     }
 
+    /// Remove the context of the open question `id`: its line with the
+    /// context is too long.
+    pub(crate) fn drop_context(&mut self, id: QuestionId) {
+        if let Some(entry) = self.seq_of.get(&id).and_then(|seq| self.open.get_mut(seq)) {
+            entry.question.ask.context = pent_profile::Context::default();
+        }
+    }
+
     /// The open question `id`.
     fn entry(&self, id: QuestionId) -> Option<&Entry> {
         self.seq_of.get(&id).and_then(|seq| self.open.get(seq))
@@ -586,6 +594,19 @@ mod tests {
     /// consult cannot replace the advice that read the reason of the
     /// agent, but an old advice shows while the newer consult runs, and
     /// stays when the newer one fails.
+    #[test]
+    fn a_question_can_lose_its_context_in_the_queue() {
+        let mut q = Queue::default();
+        let mut ask = read("/home/u/a");
+        ask.context = pent_profile::Context::new(Vec::new(), Some("/w".into()), Vec::new());
+        let (a, _) = q.ask(S1, &key("cargo"), ask).unwrap();
+        assert!(!a.ask.context.is_empty());
+        q.drop_context(a.id);
+        assert!(q.question(a.id).unwrap().ask.context.is_empty());
+        // An unknown number changes nothing.
+        q.drop_context(QuestionId(a.id.0.wrapping_add(1)));
+    }
+
     #[test]
     fn only_the_newest_consult_keeps_its_advice() {
         let mut q = Queue::default();
