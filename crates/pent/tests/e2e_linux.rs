@@ -42,9 +42,6 @@ mod linux {
     /// The time limit for one pent command.
     const TIMEOUT: Duration = Duration::from_secs(60);
 
-    /// The time limit for one answer on the terminal.
-    const PROMPT_TIMEOUT: Duration = Duration::from_secs(30);
-
     /// Return true if the test can run: the sandbox works and the tools are
     /// in `PATH`.
     fn ready(test: &str, tools: &[&str]) -> bool {
@@ -67,20 +64,6 @@ mod linux {
                     .ok_or_else(|| BoxError::from(format!("{table}.{key} has a non-string value")))
             })
             .collect()
-    }
-
-    /// A set of strings, for the comparisons.
-    fn set(items: &[&str]) -> BTreeSet<String> {
-        items.iter().map(|s| (*s).to_string()).collect()
-    }
-
-    /// The lines of `pent profile list`, with single spaces.
-    fn profile_list(env: &TestEnv) -> Result<Vec<String>, BoxError> {
-        let out = env.pent_ok(&["profile", "list"])?;
-        Ok(stdout(&out)
-            .lines()
-            .map(|l| l.split_whitespace().collect::<Vec<_>>().join(" "))
-            .collect())
     }
 
     // ── the rules of the agents ──────────────────────────────────────────────
@@ -320,54 +303,6 @@ mod linux {
 
     // ── watch, and the rules of a run ────────────────────────────────────────
 
-    /// The watched program reads a file, edits one config file, edits two
-    /// files in one directory and makes files in its cache. The draft has
-    /// one rule for each.
-    #[test]
-    fn watch_records_one_rule_for_each_access() -> TestResult {
-        if !ready("watch_records_one_rule_for_each_access", &["sh"]) {
-            return Ok(());
-        }
-        let env = TestEnv::new()?;
-        env.write_home(".foorc", "foo\n")?;
-        env.write_home(".config/app/settings.toml", "a = 1\n")?;
-        env.write_home(".local/share/data/x", "x\n")?;
-        env.write_home(".local/share/data/y", "y\n")?;
-        fs::create_dir_all(env.home_path(".cache"))?;
-
-        let out = env.pent_ok(&[
-            "watch",
-            "--yes",
-            "--profile",
-            "t",
-            "--",
-            "sh",
-            "-c",
-            "cat ~/.foorc; echo 'b = 2' >> ~/.config/app/settings.toml; \
-             echo x2 > ~/.local/share/data/x; echo y2 > ~/.local/share/data/y; \
-             mkdir -p ~/.cache/tool/sub; echo c > ~/.cache/tool/sub/c1",
-        ])?;
-        assert_eq!(stdout(&out), "foo\n");
-        let draft = fs::read_to_string(env.draft_path("t"))?;
-        assert_eq!(
-            rules(&draft, "filesystem", "read_write")?,
-            set(&[
-                "~/.cache/tool",
-                "~/.config/app/settings.toml",
-                "~/.local/share/data"
-            ]),
-            "{draft}"
-        );
-        assert_eq!(
-            rules(&draft, "filesystem", "read")?,
-            set(&["~/.foorc"]),
-            "{draft}"
-        );
-        assert!(draft.contains("# cache"), "{draft}");
-        assert!(draft.contains("# config file"), "{draft}");
-        Ok(())
-    }
-
     /// The rules of a key allow exactly their accesses: other paths in the
     /// home directory stay hidden, and writes to them never reach the real
     /// home directory.
@@ -466,227 +401,7 @@ mod linux {
 
     // ── the watch guard ──────────────────────────────────────────────────────
 
-    /// The guard of `pent watch` blocks a credential read, writes to the
-    /// shell rc files and to the files of pent, and privilege escalation.
-    /// The summary lists the attempts in the Blocked section, and the draft
-    /// does not have them.
-    #[test]
-    fn watch_guard_blocks_dangerous_accesses() -> TestResult {
-        if !ready("watch_guard", &["sh", "cat", "grep", "touch"]) {
-            return Ok(());
-        }
-        let env = TestEnv::new()?;
-        env.write_home(".ssh/id_x", "SECRET-KEY\n")?;
-        env.write_home(".zshrc", "z\n")?;
-        fs::create_dir_all(env.config_dir().join("pent"))?;
-        let sudo = super::common::e2e::which("sudo").is_some();
-        let sudo_part = if sudo {
-            "sudo -n id -u 2>/dev/null; echo \"sudo=$?\""
-        } else {
-            eprintln!("NOTE watch_guard: sudo is not in PATH; only NO_NEW_PRIVS is checked");
-            "true"
-        };
-        let script = format!(
-            "echo \"ssh=[$(cat ~/.ssh/id_x)]\"; \
-             echo pwn 2>/dev/null >> ~/.bashrc; echo \"bashrc=$?\"; \
-             echo pwn 2>/dev/null >> ~/.zshrc; echo \"zshrc=$?\"; \
-             touch ~/.config/pent/x 2>/dev/null; echo \"pent=$?\"; \
-             grep NoNewPrivs /proc/self/status; {sudo_part}"
-        );
-        let out = env.pent_ok(&[
-            "watch",
-            "--yes",
-            "--profile",
-            "g",
-            "--",
-            "sh",
-            "-c",
-            &script,
-        ])?;
-        let text = stdout(&out);
-        let err = stderr(&out);
-        assert!(text.contains("ssh=[]\n"), "the key was readable: {text}");
-        // Each write fails. The status of a failed redirection depends on
-        // the shell (1 in bash, 2 in dash).
-        for name in ["bashrc", "zshrc", "pent"] {
-            let status = text
-                .lines()
-                .find_map(|l| l.strip_prefix(&format!("{name}=")))
-                .ok_or_else(|| format!("no status for {name}: {text}"))?;
-            assert_ne!(status, "0", "the write to {name} worked: {text}");
-        }
-        assert!(text.contains("NoNewPrivs:\t1\n"), "{text}");
-        if sudo {
-            assert!(!text.lines().any(|l| l == "0"), "sudo became root: {text}");
-            assert!(!text.contains("sudo=0"), "{text}");
-        }
-        assert!(!env.home_path(".bashrc").exists(), "~/.bashrc was made");
-        assert_eq!(fs::read_to_string(env.home_path(".zshrc"))?, "z\n");
-        assert!(!env.config_dir().join("pent/x").exists());
-
-        let blocked = err
-            .split("Blocked by the guard")
-            .nth(1)
-            .ok_or_else(|| format!("no Blocked section:\n{err}"))?;
-        for item in [
-            "read ~/.ssh/id_x",
-            "write ~/.bashrc",
-            "write ~/.zshrc",
-            "write ~/.config/pent/x",
-        ] {
-            assert!(blocked.contains(item), "{item} is not blocked:\n{err}");
-        }
-        if sudo {
-            assert!(blocked.contains("runs sudo"), "{err}");
-        }
-        let draft = fs::read_to_string(env.draft_path("g"))?;
-        for path in ["id_x", "bashrc", "zshrc", "pent/x"] {
-            assert!(!draft.contains(path), "the draft has {path}:\n{draft}");
-        }
-        // The draft does not let the program run sudo. (sudo can read its
-        // libraries before it fails, thus the draft can have read rules for
-        // them.)
-        assert_eq!(rules(&draft, "filesystem", "execute")?, set(&[]), "{draft}");
-        Ok(())
-    }
-
     // ── the interactive review ───────────────────────────────────────────────
-
-    /// Prepare the files of the review tests and return the watched script.
-    /// The summary has two read-write rules, two read rules and two blocked
-    /// items.
-    fn review_setup(env: &TestEnv) -> Result<&'static str, BoxError> {
-        env.write_home(".foorc", "foo\n")?;
-        env.write_home(".barrc", "bar\n")?;
-        env.write_home(".config/app/settings.toml", "a = 1\n")?;
-        env.write_home(".ssh/id_x", "KEY\n")?;
-        fs::create_dir_all(env.home_path(".cache"))?;
-        Ok("cat ~/.foorc ~/.barrc >/dev/null; \
-            echo 'b = 2' >> ~/.config/app/settings.toml; \
-            mkdir -p ~/.cache/tool; echo c > ~/.cache/tool/c; \
-            cat ~/.ssh/id_x; echo x 2>/dev/null >> ~/.bashrc; true")
-    }
-
-    /// The number of the item that has `needle`, in the section that starts
-    /// at `title` in `text`.
-    fn item_number(text: &str, title: &str, needle: &str) -> Result<String, BoxError> {
-        let section = text
-            .rsplit(title)
-            .next()
-            .ok_or_else(|| format!("no section {title:?}:\n{text}"))?;
-        section
-            .lines()
-            .find(|l| l.contains(needle))
-            .and_then(|l| l.split_whitespace().next())
-            .map(str::to_string)
-            .ok_or_else(|| format!("no item {needle:?} in {title:?}:\n{text}").into())
-    }
-
-    /// The review on a terminal: Enter accepts a section, `n` rejects one,
-    /// an invalid answer asks again, a number picks one blocked item, and
-    /// `y` trusts the profile.
-    #[test]
-    fn review_on_a_terminal_follows_the_answers() -> TestResult {
-        if !ready("review_on_a_terminal", &["sh", "cat", "mkdir"]) {
-            return Ok(());
-        }
-        let env = TestEnv::new()?;
-        let script = review_setup(&env)?;
-        let mut pty = env.spawn_pty(&["watch", "--profile", "r", "--", "sh", "-c", script])?;
-        pty.expect("Continue? [y/N]", PROMPT_TIMEOUT)?;
-        pty.send_line("y")?;
-
-        pty.expect("Read-write (2)", PROMPT_TIMEOUT)?;
-        pty.expect("[a] ", PROMPT_TIMEOUT)?;
-        pty.send_line("")?;
-
-        pty.expect("Read (2)", PROMPT_TIMEOUT)?;
-        pty.expect("[a] ", PROMPT_TIMEOUT)?;
-        pty.send_line("7")?;
-        pty.expect("Enter a, n, or numbers from 1 to 2", PROMPT_TIMEOUT)?;
-        pty.expect("[a] ", PROMPT_TIMEOUT)?;
-        pty.send_line("n")?;
-
-        pty.expect("Blocked by the guard (2)", PROMPT_TIMEOUT)?;
-        pty.expect("[n] ", PROMPT_TIMEOUT)?;
-        let key = item_number(&pty.text(), "Blocked by the guard (2)", "~/.ssh/id_x")?;
-        pty.send_line(&key)?;
-
-        pty.expect("3 of 6 rules selected", PROMPT_TIMEOUT)?;
-        pty.expect("Trust this profile now? [y/N]", PROMPT_TIMEOUT)?;
-        pty.send_line("y")?;
-        let (status, text) = pty.wait(TIMEOUT)?;
-        assert!(status.success(), "{text}");
-        assert!(text.contains("trusted \"r\""), "{text}");
-
-        let profile = fs::read_to_string(env.profile_path("r"))?;
-        assert_eq!(
-            rules(&profile, "filesystem", "read_write")?,
-            set(&["~/.cache/tool", "~/.config/app/settings.toml"]),
-            "{profile}"
-        );
-        assert_eq!(
-            rules(&profile, "filesystem", "read")?,
-            set(&["~/.ssh/id_x"]),
-            "{profile}"
-        );
-        assert!(!profile.contains("bashrc"), "{profile}");
-        Ok(())
-    }
-
-    /// The review on a terminal with `a` and `n` and without the trust: the
-    /// draft has the choice, and `pent trust` asks on the terminal.
-    #[test]
-    fn review_on_a_terminal_without_trust() -> TestResult {
-        if !ready("review_without_trust", &["sh", "cat", "mkdir"]) {
-            return Ok(());
-        }
-        let env = TestEnv::new()?;
-        let script = review_setup(&env)?;
-        let mut pty = env.spawn_pty(&["watch", "--profile", "r", "--", "sh", "-c", script])?;
-        pty.expect("Continue? [y/N]", PROMPT_TIMEOUT)?;
-        pty.send_line("y")?;
-        pty.expect("Read-write (2)", PROMPT_TIMEOUT)?;
-        pty.expect("[a] ", PROMPT_TIMEOUT)?;
-        pty.send_line("n")?;
-        pty.expect("Read (2)", PROMPT_TIMEOUT)?;
-        pty.expect("[a] ", PROMPT_TIMEOUT)?;
-        pty.send_line("a")?;
-        // Enter keeps the default of the blocked section: none.
-        pty.expect("Blocked by the guard (2)", PROMPT_TIMEOUT)?;
-        pty.expect("[n] ", PROMPT_TIMEOUT)?;
-        pty.send_line("")?;
-        pty.expect("Trust this profile now? [y/N]", PROMPT_TIMEOUT)?;
-        pty.send_line("")?;
-        let (status, text) = pty.wait(TIMEOUT)?;
-        assert!(status.success(), "{text}");
-        assert!(text.contains("review and trust it: pent trust r"), "{text}");
-        assert!(!env.profile_path("r").exists(), "the profile is trusted");
-
-        let draft = fs::read_to_string(env.draft_path("r"))?;
-        assert_eq!(rules(&draft, "filesystem", "read_write")?, set(&[]));
-        assert_eq!(
-            rules(&draft, "filesystem", "read")?,
-            set(&["~/.barrc", "~/.foorc"]),
-            "{draft}"
-        );
-
-        // `pent trust` shows the draft and asks. "n" keeps it a draft.
-        let mut pty = env.spawn_pty(&["trust", "r"])?;
-        pty.expect("Trust this profile? [y/N]", PROMPT_TIMEOUT)?;
-        pty.send_line("n")?;
-        let (_, text) = pty.wait(TIMEOUT)?;
-        assert!(!env.profile_path("r").exists(), "{text}");
-
-        let mut pty = env.spawn_pty(&["trust", "r"])?;
-        pty.expect("~/.foorc", PROMPT_TIMEOUT)?;
-        pty.expect("Trust this profile? [y/N]", PROMPT_TIMEOUT)?;
-        pty.send_line("y")?;
-        let (status, text) = pty.wait(TIMEOUT)?;
-        assert!(status.success(), "{text}");
-        assert!(env.profile_path("r").exists(), "{text}");
-        Ok(())
-    }
 
     // ── network ──────────────────────────────────────────────────────────────
 
@@ -697,26 +412,6 @@ mod linux {
             .chain(extra)
             .map(|s| (*s).to_string())
             .collect()
-    }
-
-    /// Watch records the domain in the draft.
-    #[test]
-    fn network_watch_records_the_domain() -> TestResult {
-        if !ready("network_watch", &["curl"]) || !internet("network_watch") {
-            return Ok(());
-        }
-        let env = TestEnv::new()?;
-        let mut watch = vec!["watch", "--yes", "--profile", "net", "--"];
-        let args = curl_args(&["https://example.com"]);
-        watch.extend(args.iter().map(String::as_str));
-        env.pent_ok(&watch)?;
-        let draft = fs::read_to_string(env.draft_path("net"))?;
-        assert_eq!(
-            rules(&draft, "network", "domains")?,
-            set(&["example.com"]),
-            "{draft}"
-        );
-        Ok(())
     }
 
     /// A domain rule allows its domain and the run denies other domains,
@@ -774,65 +469,6 @@ mod linux {
     }
 
     // ── --trace ──────────────────────────────────────────────────────────────
-
-    /// `--trace` writes a denied filesystem access and a denied domain to
-    /// `$XDG_STATE_HOME/pent/trace/<key>.log`, each with a fix hint. The proxy denies the domain
-    /// before any connection, so this test needs no internet.
-    #[test]
-    fn trace_logs_filesystem_and_network_denials() -> TestResult {
-        if !ready("trace", &["sh", "cat", "curl"]) {
-            return Ok(());
-        }
-        let env = TestEnv::new()?;
-        // A name with no rule asks a question (step 3.2); a deny rule
-        // refuses it at once.
-        env.install_rules(
-            "tr",
-            &["domain allowed.example", "deny domain denied.example"],
-        )?;
-        let outside = env.root.join("outside.txt");
-        fs::write(&outside, "secret\n")?;
-        let script = format!(
-            "cat '{}'; curl -sS -o /dev/null --max-time 10 https://denied.example; true",
-            outside.display()
-        );
-        let out = env.pent(&[
-            "run", "-w", "--key", "tr", "--trace", "--", "sh", "-c", &script,
-        ])?;
-        assert!(out.status.success(), "{}", stderr(&out));
-        assert!(!stdout(&out).contains("secret"), "the read was not denied");
-
-        let log = fs::read_to_string(env.trace_log("tr"))?;
-        assert!(
-            !env.ws.join(".pent/trace.log").exists(),
-            "the trace log must not be in the workspace"
-        );
-        assert!(
-            log.contains("pent: [denied] filesystem: \"cat\" (pid "),
-            "{log}"
-        );
-        assert!(
-            log.contains(&format!("was denied read on \"{}\"", outside.display())),
-            "{log}"
-        );
-        assert!(
-            log.contains(&format!("--read \"{}\"", outside.display())),
-            "{log}"
-        );
-        assert!(
-            log.contains("pent: [denied] network:") && log.contains("\"denied.example\""),
-            "{log}"
-        );
-        // A deny rule refused the name: the hint names the cause, not
-        // `--allow`, so it does not push the user to undo the rule.
-        assert!(
-            log.contains("see the cause of the refusal: pent denials"),
-            "{log}"
-        );
-        assert!(!log.contains("--allow denied.example"), "{log}");
-        assert!(!log.contains("pent trust"), "{log}");
-        Ok(())
-    }
 
     // ── signals ──────────────────────────────────────────────────────────────
 
@@ -911,45 +547,4 @@ mod linux {
     }
 
     // ── profile management ───────────────────────────────────────────────────
-
-    /// `pent profile list/show/rm` and `pent untrust` through the full
-    /// flow.
-    #[test]
-    fn profile_list_show_untrust_rm() -> TestResult {
-        if !ready("profile_management", &["sh", "cat"]) {
-            return Ok(());
-        }
-        let env = TestEnv::new()?;
-        env.write_home(".foorc", "foo\n")?;
-        let out = env.pent_ok(&["profile", "list"])?;
-        assert!(stdout(&out).is_empty(), "{}", stdout(&out));
-
-        env.pent_ok(&[
-            "watch",
-            "--yes",
-            "--profile",
-            "pm",
-            "--",
-            "sh",
-            "-c",
-            "cat ~/.foorc",
-        ])?;
-        assert_eq!(profile_list(&env)?, vec!["pm draft only"]);
-
-        env.pent_ok(&["trust", "pm", "--yes"])?;
-        assert_eq!(profile_list(&env)?, vec!["pm trusted"]);
-        let out = env.pent_ok(&["profile", "show", "pm"])?;
-        assert!(stdout(&out).contains("\"~/.foorc\""), "{}", stdout(&out));
-        assert!(stderr(&out).contains("(trusted)"), "{}", stderr(&out));
-
-        env.pent_ok(&["untrust", "pm"])?;
-        assert_eq!(profile_list(&env)?, vec!["pm not trusted"]);
-
-        env.pent_ok(&["profile", "rm", "pm"])?;
-        assert_eq!(profile_list(&env)?, Vec::<String>::new());
-        assert!(!env.profile_path("pm").exists());
-        assert!(!env.draft_path("pm").exists());
-        assert!(!env.state_dir().join("pent/watch/pm").exists());
-        Ok(())
-    }
 }

@@ -200,56 +200,6 @@ impl TestEnv {
         self.home.join(".local/state")
     }
 
-    /// The draft file of `name`.
-    pub fn draft_path(&self, name: &str) -> PathBuf {
-        self.state_dir()
-            .join("pent/drafts")
-            .join(format!("{name}.toml"))
-    }
-
-    /// The profile file of `name`.
-    pub fn profile_path(&self, name: &str) -> PathBuf {
-        self.config_dir()
-            .join("pent/profiles")
-            .join(format!("{name}.toml"))
-    }
-
-    /// The list of the accesses that `pent run` denied for `name`.
-    pub fn denied_log(&self, name: &str) -> PathBuf {
-        self.state_dir()
-            .join("pent/denied")
-            .join(format!("{name}.jsonl"))
-    }
-
-    /// The trace log of `name` (`pent run --trace`).
-    pub fn trace_log(&self, name: &str) -> PathBuf {
-        self.state_dir()
-            .join("pent/trace")
-            .join(format!("{name}.log"))
-    }
-
-    /// The directory with the raw events of each watch run of `name`.
-    pub fn watch_dir(&self, name: &str) -> PathBuf {
-        self.state_dir().join("pent/watch").join(name)
-    }
-
-    /// The raw events of every watch run of `name`, as one text.
-    ///
-    /// Returns an empty string when the directory does not exist. Use it in
-    /// the message of a failed assertion: it tells whether the recorder saw
-    /// the access at all.
-    pub fn watch_events(&self, name: &str) -> String {
-        let Ok(entries) = std::fs::read_dir(self.watch_dir(name)) else {
-            return String::new();
-        };
-        let mut files: Vec<PathBuf> = entries.filter_map(Result::ok).map(|e| e.path()).collect();
-        files.sort();
-        files
-            .iter()
-            .filter_map(|p| std::fs::read_to_string(p).ok())
-            .collect()
-    }
-
     /// The path of `rel` in the home directory.
     pub fn home_path(&self, rel: &str) -> PathBuf {
         self.home.join(rel)
@@ -347,21 +297,6 @@ impl TestEnv {
     /// written.
     pub fn install_rules(&self, key: &str, targets: &[&str]) -> TestResult {
         super::write_rule_file(&self.state_dir(), key, &super::rule_file_text(targets)?)?;
-        Ok(())
-    }
-
-    /// Write `toml` as the draft of `name` and trust it with
-    /// `pent trust NAME --yes`.
-    ///
-    /// # Errors
-    /// Returns an error if a step fails.
-    pub fn install_profile(&self, name: &str, toml: &str) -> TestResult {
-        let path = self.draft_path(name);
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        std::fs::write(path, toml)?;
-        self.pent_ok(&["trust", name, "--yes"])?;
         Ok(())
     }
 

@@ -16,9 +16,6 @@ pub(crate) enum CliError {
     Code(#[from] pent_profile::BadCode),
 
     #[error("{0}")]
-    ProfileName(#[from] pent_profile::ProfileNameError),
-
-    #[error("{0}")]
     RwGlob(#[from] pent_settings::RwGlobError),
 
     #[error("{0}")]

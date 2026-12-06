@@ -6,8 +6,8 @@
 //! runs the helper program `pent-dirs-probe` in a child process with the
 //! environment that the test wants.
 //!
-//! The helper prints one line for each location: `config=`, `state=` and
-//! `trust=`, with a path or the word `none`.
+//! The helper prints one line for each location: `config=` and `state=`,
+//! with a path or the word `none`.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -62,10 +62,6 @@ fn the_locations_follow_the_home_directory() -> TestResult {
         fields.get("state").map(Path::new),
         Some(home.path().join(".local/state/pent").as_path())
     );
-    assert_eq!(
-        fields.get("trust").map(Path::new),
-        Some(home.path().join(".config/pent/trusted.toml").as_path())
-    );
     Ok(())
 }
 
@@ -85,10 +81,6 @@ fn an_absolute_xdg_variable_wins_over_the_home_directory() -> TestResult {
     assert_eq!(
         fields.get("state").map(Path::new),
         Some(root.path().join("state/pent").as_path())
-    );
-    assert_eq!(
-        fields.get("trust").map(Path::new),
-        Some(root.path().join("cfg/pent/trusted.toml").as_path())
     );
     Ok(())
 }
@@ -127,6 +119,5 @@ fn no_home_and_no_xdg_variable_give_none() -> TestResult {
         return Ok(());
     }
     assert_eq!(fields.get("state").map(String::as_str), Some("none"));
-    assert_eq!(fields.get("trust").map(String::as_str), Some("none"));
     Ok(())
 }

@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use pent_proxy::{ProxyConfig, ProxyServer};
 use pent_sandbox::check_availability;
-use pent_settings::{ConfigLoader, ProfileStore};
+use pent_settings::{ConfigLoader, PentDirs};
 
 use crate::error::CliError;
 use crate::ui;
@@ -72,7 +72,7 @@ pub(crate) async fn check(cwd: PathBuf) -> Result<(), CliError> {
         }
     }
 
-    // 4. Config and profile paths
+    // 4. Config and rule paths
     match ConfigLoader::global_config_path(pent_settings::PentDirs::from_env().as_ref()) {
         Some(path) => {
             let found = if path.exists() { "found" } else { "not found" };
@@ -80,13 +80,14 @@ pub(crate) async fn check(cwd: PathBuf) -> Result<(), CliError> {
         }
         None => ui::status("global", "n/a (home directory not available)"),
     }
-    match ProfileStore::open_default() {
-        Ok(store) => {
-            ui::status("profiles", store.dirs().config.join("profiles").display());
-            ui::status("state", store.dirs().state.display());
+    match PentDirs::from_env() {
+        Some(dirs) => {
+            ui::status("rules", dirs.rules_dir().display());
+            ui::status("profiles", dirs.profiles_dir().display());
+            ui::status("state", dirs.state.display());
         }
-        Err(e) => {
-            ui::error(format!("profiles: {e}"));
+        None => {
+            ui::error(format!("rules: {}", pent_settings::StoreError::NoHome));
             all_ok = false;
         }
     }

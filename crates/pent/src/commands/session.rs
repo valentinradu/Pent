@@ -409,22 +409,19 @@ pub(crate) trait Teardown {
 /// The Linux resources of one session.
 pub(crate) struct LinuxResources {
     pub overlay: Option<pent_sandbox::OverlayHandle>,
-    /// Show the writes that the overlay discards (trace mode).
-    pub trace: bool,
 }
 
 impl Teardown for LinuxResources {
     fn teardown(self) {
         if let Some(handle) = self.overlay {
             let report = teardown_overlay(handle);
-            show_overlay_report(&report, self.trace);
+            show_overlay_report(&report);
         }
     }
 }
 
-/// Tell the user about edits that pent could not save, and (in trace mode)
-/// about writes that the overlay discards.
-fn show_overlay_report(report: &pent_sandbox::OverlayTeardownReport, trace: bool) {
+/// Tell the user about edits that pent could not save.
+fn show_overlay_report(report: &pent_sandbox::OverlayTeardownReport) {
     for failure in &report.failures {
         ui::error(format!(
             "edit not saved: {}: {}",
@@ -440,11 +437,6 @@ fn show_overlay_report(report: &pent_sandbox::OverlayTeardownReport, trace: bool
             "pent stopped {} sandbox processes that still ran after the command exited",
             report.killed_descendants
         ));
-    }
-    if trace {
-        for discarded in &report.discarded {
-            ui::warn(discarded);
-        }
     }
 }
 

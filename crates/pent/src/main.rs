@@ -17,10 +17,10 @@ use error::CliError;
 #[tokio::main]
 async fn main() {
     let cli = Cli::parse();
-    // The child owns the terminal in `run` and `watch`, and the screen owns
-    // it in `monitor`.
+    // The child owns the terminal in `run`, and the screen owns it in
+    // `monitor`.
     let quiet = match cli.command {
-        Command::Run(_) | Command::Watch(_) => Quiet::Warnings,
+        Command::Run(_) => Quiet::Warnings,
         Command::Monitor => Quiet::All,
         _ => Quiet::No,
     };
@@ -39,10 +39,6 @@ async fn dispatch(cli: Cli) -> Result<(), CliError> {
     let cwd = std::env::current_dir()?;
     match cli.command {
         Command::Run(args) => commands::run::run(args, cwd).await,
-        Command::Watch(args) => commands::watch::watch(args, cwd).await,
-        Command::Trust(args) => commands::trust::trust(&args, cwd),
-        Command::Untrust(args) => commands::trust::untrust(&args),
-        Command::Profile(args) => commands::trust::profile(&args),
         Command::Check => commands::check::check(cwd).await,
         Command::Config(args) => commands::config::config(args, &cwd),
         Command::Daemon(args) => daemon::daemon(&args).await,

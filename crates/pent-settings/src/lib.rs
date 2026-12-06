@@ -1,11 +1,10 @@
-//! TOML configuration and the profile store of pent.
+//! The settings and the stores of pent.
 //!
 //! This crate provides:
 //! - The global settings `pent.toml` ([`PentConfig`]): the `[proxy]` tunables
 //!   and the `[[sandbox.mounts]]`. The file has no paths and no domains.
-//! - The profile store ([`ProfileStore`]): the recorded profiles, the drafts,
-//!   the raw watch logs, the logs of denied accesses and the trust of each
-//!   profile.
+//! - The rule files of each key and the profiles ([`RuleStore`],
+//!   [`ProfileLinks`]).
 //! - The shared sandbox types ([`SandboxPaths`], [`NetworkMode`], [`Mount`]).
 //!
 //! Pent finds its files with the XDG rules (see [`PentDirs`]):
@@ -23,17 +22,13 @@
 //! ```
 
 mod loader;
+mod private_file;
 mod runtime;
 mod store;
-mod trust;
 
 pub use loader::ConfigLoader;
 pub use runtime::{current_uid, RuntimeDir, RuntimeDirError, HIDDEN_ROOTS};
-pub use store::{
-    open_log_nofollow, EventLog, LinksError, LoadedProfile, LogOpen, PentDirs, ProfileEntry,
-    ProfileLinks, ProfileStatus, ProfileStore, RuleStore, StoreError, WatchLock, WatchRunMode,
-};
-pub use trust::{TrustError, TrustStatus, TrustStore};
+pub use store::{LinksError, PentDirs, ProfileLinks, RuleStore, StoreError};
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};

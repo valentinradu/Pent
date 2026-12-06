@@ -7,7 +7,7 @@
 pub mod e2e;
 
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::Command;
 
 use tempfile::TempDir;
 
@@ -161,30 +161,6 @@ impl Xdg {
             .env("PENT_FILE_DEADLINE_MS", "300")
     }
 
-    /// The draft file of `name`.
-    pub fn draft_path(&self, name: &str) -> PathBuf {
-        self.state.join("pent/drafts").join(format!("{name}.toml"))
-    }
-
-    /// The profile file of `name`.
-    pub fn profile_path(&self, name: &str) -> PathBuf {
-        self.config
-            .join("pent/profiles")
-            .join(format!("{name}.toml"))
-    }
-
-    /// Write `toml` as the draft of `name`.
-    ///
-    /// # Errors
-    /// Returns an error if the file cannot be written.
-    pub fn write_draft(&self, name: &str, toml: &str) -> std::io::Result<()> {
-        let path = self.draft_path(name);
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        std::fs::write(path, toml)
-    }
-
     /// Write the allow rules `targets` as the rule file of `key`. See
     /// [`rule_file_text`] for the form of a target.
     ///
@@ -197,32 +173,6 @@ impl Xdg {
         targets: &[&str],
     ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         write_rule_file(&self.state, key, &rule_file_text(targets)?)?;
-        Ok(())
-    }
-
-    /// Write `toml` as the draft of `name` and trust it with
-    /// `pent trust NAME --yes`.
-    ///
-    /// # Errors
-    /// Returns an error if a step fails.
-    pub fn install_profile(
-        &self,
-        name: &str,
-        toml: &str,
-    ) -> Result<(), Box<dyn std::error::Error>> {
-        self.write_draft(name, toml)?;
-        let out = self
-            .apply(&mut Command::new(PENT))
-            .args(["trust", name, "--yes"])
-            .stdin(Stdio::null())
-            .output()?;
-        if !out.status.success() {
-            return Err(format!(
-                "pent trust {name} --yes failed: {}",
-                String::from_utf8_lossy(&out.stderr)
-            )
-            .into());
-        }
         Ok(())
     }
 }

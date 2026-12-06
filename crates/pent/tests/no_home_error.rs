@@ -43,7 +43,7 @@ fn pent_without_a_home(args: &[&str]) -> std::io::Result<std::process::Output> {
 /// status 1.
 #[test]
 fn pent_reports_a_clear_error_and_does_not_panic() {
-    let Ok(probe) = pent_without_a_home(&["profile", "list"]) else {
+    let Ok(probe) = pent_without_a_home(&["rules", "list"]) else {
         println!("SKIP: this machine has no `unshare` program");
         return;
     };
@@ -58,9 +58,10 @@ fn pent_reports_a_clear_error_and_does_not_panic() {
     }
 
     for args in [
-        vec!["profile", "list"],
-        vec!["profile", "show", "tool"],
-        vec!["untrust", "tool"],
+        vec!["rules", "list"],
+        vec!["rules", "show", "tool"],
+        vec!["rules", "profile", "list"],
+        vec!["rules", "profile", "use", "rust", "tool"],
     ] {
         let out = pent_without_a_home(&args);
         assert!(out.is_ok(), "cannot run pent {args:?}: {out:?}");

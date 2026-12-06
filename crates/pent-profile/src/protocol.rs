@@ -60,8 +60,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::class::Class;
 use crate::context::Context;
-use crate::render::safe;
 use crate::rule::{Access, Decision, DomainName, FileKind, RuleKey, RulePath, Source, Target};
+use crate::text::safe;
 
 /// The version of the protocol that this code speaks.
 pub const PROTOCOL_VERSION: u32 = 1;

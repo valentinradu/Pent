@@ -28,36 +28,8 @@ doc = false
 bench = false
 
 [[bin]]
-name = "doc_parse"
-path = "fuzz_targets/doc_parse.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
 name = "domain_filter"
 path = "fuzz_targets/domain_filter.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "draft_reasons"
-path = "fuzz_targets/draft_reasons.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "draft_roundtrip"
-path = "fuzz_targets/draft_roundtrip.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "event_line"
-path = "fuzz_targets/event_line.rs"
 test = false
 doc = false
 bench = false

@@ -95,7 +95,6 @@ printf 'CODE=%s\n' "$code"
             "-w",
             "--key",
             KEY,
-            "--trace",
             "--",
             "sh",
             "-c",
@@ -197,63 +196,6 @@ printf 'CODE=%s\n' "$code"
             "{test}: the network of this machine did not answer, so the test \
              proves nothing. This is not a disagreement of the layers:\n{}",
             no_answer.join("\n")
-        );
-        Ok(())
-    }
-
-    /// DIFF-8. The proxy must tell pent about every connection that it
-    /// refuses.
-    ///
-    /// A domain that the allowlist does not hold reaches the trace log and
-    /// the count of the denied accesses. Before the fix a destination that
-    /// is not public reached neither, because a client sends an `http://`
-    /// URL as a plain proxy request and the proxy answered 400 before any
-    /// check of the destination.
-    #[test]
-    fn diff_8_a_refused_destination_is_not_recorded() -> TestResult {
-        let test = "net_diff_8_silent_refusal";
-        if !ready(test) {
-            return Ok(());
-        }
-        let env = TestEnv::new()?;
-        // `example.com` gets a deny rule, so its refusal does not wait for
-        // a question.
-        install_domain_rules(&env, &["www.iana.org", "10-0-0-1.sslip.io"], "example.com")?;
-        let out = env.pent(&[
-            "run",
-            "-w",
-            "--key",
-            KEY,
-            "--trace",
-            "--",
-            "sh",
-            "-c",
-            "printf 'PENT_CHILD_RAN\\n'\n\
-             curl -sS -o /dev/null --max-time 20 https://example.com/ 2>&1 | head -1\n\
-             curl -sS -o /dev/null --max-time 20 http://10-0-0-1.sslip.io/ 2>&1 | head -1\n",
-            "pent-probe",
-        ])?;
-        let text = format!("{}{}", stdout(&out), stderr(&out));
-        assert!(text.contains(RAN), "the child did not run:\n{text}");
-        let log = std::fs::read_to_string(env.trace_log(KEY)).unwrap_or_default();
-        // The positive control: a domain outside the allowlist is in the
-        // log, so an empty log means "not recorded", not "no recorder".
-        assert!(
-            log.contains("example.com"),
-            "the positive control failed: pent did not record the refusal \
-             of a domain outside the allowlist\n{text}\nlog: {log}"
-        );
-        assert!(
-            log.contains("10-0-0-1.sslip.io"),
-            "the proxy refused the connection to an allowed name that \
-             resolves to a private address, and recorded nothing. The user \
-             sees no denial and `pent denials` shows nothing.\n\
-             {text}\nlog: {log}"
-        );
-        // The refusals are denials of the run.
-        assert!(
-            text.contains("accesses denied; see them: pent denials"),
-            "pent must count each refusal of the proxy as a denial:\n{text}"
         );
         Ok(())
     }

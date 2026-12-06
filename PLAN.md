@@ -1041,6 +1041,17 @@ the user, 2026-11-29).
     `clear_denied`, `--review`), the copies of the guard map (D4), the
     parse of a refusal text of the trace (D15), the `open_how` of
     overlayfs (D19), the old lexical normalizers (D20).
+  - Split into two commits (2026-12-06): 9.1a removes the commands
+    (`watch`, `trust`, `untrust`, `profile`, `--trace`, the review), the
+    old modules of `pent-profile` (`doc`, `name`, `summary`, `review`,
+    `render`; `safe` moved to `text.rs`, `is_generic` onto `RuleKey`) and
+    of `pent-settings` (the profile store, the trust store, the event
+    logs, the denied log; `write_atomic_private` moved to
+    `private_file.rs`), their tests and the fuzz targets `doc_parse`,
+    `draft_reasons`, `draft_roundtrip` and `event_line`. It closes D4 (the
+    copy of the summary) and D15. 9.1b removes watch mode, the overlay
+    and the file trap of the recorder in `pent-sandbox` (the copy of D4 in
+    `linux_watch.rs`, D19, the old normalizers of D20).
 - [ ] **9.2 The crates.** Give `pent-profile` a name that fits its new
   content, for example `pent-rules`. Merge `GuardClass` into the classes
   (audit 7.9, D22).

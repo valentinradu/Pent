@@ -7,17 +7,16 @@
 //! run.
 
 use std::collections::{HashMap, HashSet};
-use std::io::Write as _;
 use std::num::NonZeroU16;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use pent_profile::{Outcome, ProfileName, RuleKey, RuleSet, WatchEvent};
-use pent_proxy::{ProxyPolicy, TraceEvent};
+use pent_profile::{Outcome, RuleKey, RuleSet, WatchEvent};
+use pent_proxy::ProxyPolicy;
 use pent_sandbox::{
     build_env, check_availability, spawn_sandboxed, LocalhostPorts, NetworkMode, SandboxConfig,
 };
-use pent_settings::{ConfigLoader, ProfileStore, RuleStore};
+use pent_settings::{ConfigLoader, RuleStore};
 
 use crate::cli::{NetworkModeArg, RunArgs};
 use crate::commands::decide::{
@@ -34,10 +33,8 @@ use crate::ui;
 /// the forwarders stop.
 const FINAL_DRAIN: Duration = Duration::from_secs(2);
 
-/// One event of the run: a line for the trace log, or a structured access
-/// event for pentd.
+/// One event of the run: a structured access event for pentd.
 enum RunEvent {
-    Trace(TraceLine),
     Access(WatchEvent),
 }
 
@@ -62,11 +59,7 @@ fn run_key(flag: Option<&str>, command: &[String]) -> Result<RuleKey, CliError> 
 /// The warning for a key that comes from a generic command (a shell or an
 /// interpreter), or `None`.
 fn generic_key_warning(key: &RuleKey, flag: Option<&str>) -> Option<String> {
-    let generic = flag.is_none()
-        && key
-            .as_str()
-            .parse::<ProfileName>()
-            .is_ok_and(|name| name.is_generic());
+    let generic = flag.is_none() && key.is_generic();
     generic.then(|| {
         format!(
             "the key \"{key}\" comes from a generic command: all programs that run \
@@ -234,16 +227,13 @@ pub(crate) async fn run(args: RunArgs, cwd: PathBuf) -> Result<(), CliError> {
     } else {
         merge_ports(&grants.ports, &flag_ports)
     };
-    let trace_log_path = open_trace_log(args.trace, &key);
-
-    for warning in network_warnings(decision, &args.allow, args.trace) {
+    for warning in network_warnings(decision, &args.allow) {
         ui::warn(warning);
     }
 
     // ── Events ───────────────────────────────────────────────────────────────
-    // All event sources send into one channel: the proxy (trace lines and
-    // structured events), the supervisor and the recorder of the sandbox
-    // (`--trace`).
+    // All event sources send into one channel: the proxy, the FUSE server
+    // and the supervisor of the sandbox.
     let (event_tx, event_rx) = tokio::sync::mpsc::unbounded_channel::<RunEvent>();
     let stop = ForwardStop::default();
 
@@ -251,20 +241,8 @@ pub(crate) async fn run(args: RunArgs, cwd: PathBuf) -> Result<(), CliError> {
     let proxy = if decision.choice == NetworkChoice::Proxy {
         let (access_tx, access_rx) = tokio::sync::mpsc::unbounded_channel::<WatchEvent>();
         forward_tokio(access_rx, event_tx.clone(), RunEvent::Access, &stop);
-        let trace_tx = if args.trace {
-            let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<TraceEvent>();
-            forward_tokio(
-                rx,
-                event_tx.clone(),
-                |e| RunEvent::Trace(proxy_trace_line(e)),
-                &stop,
-            );
-            Some(tx)
-        } else {
-            None
-        };
         let channels = ProxyChannels {
-            trace: trace_tx,
+            trace: None,
             events: Some(access_tx),
         };
         Some(
@@ -303,7 +281,6 @@ pub(crate) async fn run(args: RunArgs, cwd: PathBuf) -> Result<(), CliError> {
         SandboxConfig::from_sandbox_settings(settings.sandbox, paths, workspace, cwd.clone())
             .with_network(resolved_network)
             .with_env(env_map);
-    sandbox_cfg.record_events = args.trace;
     sandbox_cfg.file_areas = pent_sandbox::FuseAreas::Listed(areas);
     sandbox_cfg.unix_sockets = unix_socket_paths(&grants.unix_sockets, &args.unix_socket, &cwd);
     if let Some(agent) = &agent {
@@ -366,7 +343,6 @@ pub(crate) async fn run(args: RunArgs, cwd: PathBuf) -> Result<(), CliError> {
         sandbox_child.child.id(),
         crate::commands::session::LinuxResources {
             overlay: sandbox_child.overlay,
-            trace: args.trace,
         },
     );
     // The child made the proxy listeners in its network namespace. If the
@@ -389,13 +365,7 @@ pub(crate) async fn run(args: RunArgs, cwd: PathBuf) -> Result<(), CliError> {
 
     let mut denied = DeniedCount::default();
     let mut sink = |event: RunEvent| match event {
-        RunEvent::Trace(line) => write_trace_line(trace_log_path.as_deref(), &line),
         RunEvent::Access(event) => {
-            // The recorder sends the filesystem denials only with --trace.
-            // Write them to the trace log too.
-            if let Some(line) = access_trace_line(&event) {
-                write_trace_line(trace_log_path.as_deref(), &line);
-            }
             decider.report_watch(&event);
             denied.record(&event);
         }
@@ -687,31 +657,6 @@ fn build_run_env(args_env: &[String]) -> HashMap<String, String> {
     env_map
 }
 
-/// Create the trace log of `key` when `trace` is true; emit a warning on
-/// failure.
-///
-/// The log is in the state directory of pent, not in the workspace: the
-/// sandboxed process can write the workspace, so it could put a symbolic link
-/// there and make pent write to another file.
-fn open_trace_log(trace: bool, key: &RuleKey) -> Option<PathBuf> {
-    if !trace {
-        return None;
-    }
-    let result = ProfileStore::open_default()
-        .map_err(|e| e.to_string())
-        .and_then(|store| store.create_trace_log(key).map_err(|e| e.to_string()));
-    match result {
-        Ok(path) => {
-            ui::status("tracing", path.display());
-            Some(path)
-        }
-        Err(e) => {
-            ui::warn(format!("could not create the trace log: {e}"));
-            None
-        }
-    }
-}
-
 // ── Denied accesses ──────────────────────────────────────────────────────────
 
 /// Counts the distinct refusals of this run.
@@ -798,7 +743,6 @@ pub(crate) struct NetworkDecision {
 /// 4. The default: proxy mode, where DNS and the proxy ask a question for a
 ///    name that no rule answers.
 ///
-/// `--trace` is not an input: tracing never changes the network mode.
 /// `rule_domains` must not contain the `--allow` values.
 pub(crate) fn resolve_network(
     network_flag: Option<NetworkModeArg>,
@@ -834,11 +778,7 @@ pub(crate) const fn base_network_mode(choice: NetworkChoice) -> NetworkMode {
 }
 
 /// Return the warnings to show for a network decision.
-pub(crate) fn network_warnings(
-    decision: NetworkDecision,
-    allow_flags: &[String],
-    trace: bool,
-) -> Vec<String> {
+pub(crate) fn network_warnings(decision: NetworkDecision, allow_flags: &[String]) -> Vec<String> {
     let mut warnings = Vec::new();
     if decision.source == NetworkSource::NetworkFlag
         && decision.choice != NetworkChoice::Proxy
@@ -846,13 +786,6 @@ pub(crate) fn network_warnings(
     {
         warnings.push(format!(
             "--allow has no effect: --network {} has precedence",
-            decision.choice.flag_value()
-        ));
-    }
-    if trace && decision.choice != NetworkChoice::Proxy {
-        warnings.push(format!(
-            "--trace records network events only in proxy mode; the network mode is {}, \
-             so this run records no network events",
             decision.choice.flag_value()
         ));
     }
@@ -868,146 +801,6 @@ pub(crate) fn network_status(mode: &NetworkMode) -> Option<&'static str> {
         NetworkMode::LocalhostOnly => Some("localhost only"),
         NetworkMode::Unrestricted => Some("unrestricted"),
     }
-}
-
-// ── Trace log ────────────────────────────────────────────────────────────────
-
-/// One entry in the trace log.
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum TraceLine {
-    /// The proxy allowed an access.
-    Allowed(String),
-    /// The sandbox or the proxy denied an access, with an optional fix hint.
-    Denied {
-        message: String,
-        fix: Option<String>,
-    },
-}
-
-/// Format a trace line as the text for the log file. Each text goes
-/// through [`pent_profile::safe`]: a program name, a path or a domain comes
-/// from the program, and a user reads the log on a terminal.
-fn format_trace_line(line: &TraceLine) -> String {
-    use pent_profile::safe;
-    match line {
-        TraceLine::Allowed(msg) => format!("pent: [allowed] {}\n\n", safe(msg)),
-        TraceLine::Denied { message, fix } => match fix {
-            Some(fix) => format!(
-                "pent: [denied] {}\npent: fix: {}\n\n",
-                safe(message),
-                safe(fix)
-            ),
-            None => format!("pent: [denied] {}\n\n", safe(message)),
-        },
-    }
-}
-
-/// Append a trace line to the log file, if there is a log file.
-///
-/// Opens the log in append mode and writes each entry with one call, so
-/// entries do not mix.
-fn write_trace_line(log_path: Option<&Path>, line: &TraceLine) {
-    let Some(log_path) = log_path else { return };
-    let result = pent_settings::open_log_nofollow(log_path, pent_settings::LogOpen::Append)
-        .and_then(|mut f| f.write_all(format_trace_line(line).as_bytes()));
-    if let Err(e) = result {
-        tracing::warn!(path = %log_path.display(), error = %e, "could not write to the trace log");
-    }
-}
-
-/// Convert one proxy event into a trace line with a fix hint.
-fn proxy_trace_line(event: TraceEvent) -> TraceLine {
-    match event {
-        TraceEvent::Access(msg) => TraceLine::Allowed(msg),
-        TraceEvent::Violation(msg) => TraceLine::Denied {
-            fix: Some(proxy_violation_fix(&msg)),
-            message: msg,
-        },
-        TraceEvent::LocalhostClosed { message, port } => TraceLine::Denied {
-            fix: Some(localhost_fix(port)),
-            message,
-        },
-    }
-}
-
-/// Convert a denied filesystem access into a trace line with a fix hint.
-///
-/// Returns `None` for other events and for accesses that the sandbox did not
-/// deny.
-fn access_trace_line(event: &WatchEvent) -> Option<TraceLine> {
-    if let WatchEvent::LocalhostConnect {
-        port,
-        process,
-        outcome: Outcome::Denied,
-    } = event
-    {
-        return Some(TraceLine::Denied {
-            message: format!(
-                "network: \"{}\" (pid {}) was denied a connection to port {port} on localhost",
-                process.name, process.pid
-            ),
-            fix: Some(localhost_fix(*port)),
-        });
-    }
-    let WatchEvent::Fs {
-        op,
-        path,
-        process,
-        outcome: Outcome::Denied,
-    } = event
-    else {
-        return None;
-    };
-    let (verb, flag) = match op {
-        // A read grant covers the listings in its width.
-        pent_profile::FsOp::List => ("list", "--read"),
-        pent_profile::FsOp::Read => ("read", "--read"),
-        pent_profile::FsOp::Write => ("write", "--write"),
-        pent_profile::FsOp::Create => ("create", "--write"),
-        pent_profile::FsOp::Delete => ("delete", "--write"),
-        pent_profile::FsOp::Exec => ("exec", "--execute"),
-    };
-    let path = path.display();
-    Some(TraceLine::Denied {
-        message: format!(
-            "filesystem: \"{}\" (pid {}) was denied {verb} on \"{path}\"",
-            process.name, process.pid
-        ),
-        fix: Some(format!("allow it for one run with {flag} \"{path}\"")),
-    })
-}
-
-/// The fix hint for a closed port on localhost.
-fn localhost_fix(port: u16) -> String {
-    format!("allow it for one run with --localhost {port}")
-}
-
-/// Compute a fix hint for a proxy violation message.
-fn proxy_violation_fix(violation: &str) -> String {
-    let Some(rest) = violation.strip_prefix("network: ") else {
-        return "see the denied accesses: pent denials".to_string();
-    };
-    // The message names the domain in quotes, for example:
-    //   DNS query for "x.com" (A) blocked: the domain is not in the allowlist
-    //   SOCKS5 connection to "x.com" port 443 blocked: the domain is not in ...
-    let quoted_domain = rest
-        .split_once('"')
-        .and_then(|(_, tail)| tail.split_once('"'))
-        .map(|(domain, _)| domain);
-    if rest.contains("the domain is denied") {
-        return "see the cause of the refusal: pent denials".to_string();
-    }
-    if rest.contains("the domain is not in the allowlist") {
-        if let Some(domain) = quoted_domain {
-            return format!("allow it for one run with --allow {domain}");
-        }
-    }
-    if rest.contains("the domain resolves to the") || rest.contains("blocked: the address is") {
-        return "the destination address is not public; if you trust it, set \
-                private_destinations = \"allow\" in the [proxy] section of pent.toml"
-            .to_string();
-    }
-    "make sure that the process uses DNS names, and allow the domain with --allow".to_string()
 }
 
 #[cfg(test)]
@@ -1178,7 +971,7 @@ mod tests {
     #[test]
     fn warns_when_allow_is_ignored() {
         let d = decision(NetworkChoice::Blocked, NetworkSource::NetworkFlag);
-        let w = network_warnings(d, &domains(), false);
+        let w = network_warnings(d, &domains());
         assert_eq!(w.len(), 1);
         assert!(w.iter().any(|m| m.contains("--allow has no effect")));
     }
@@ -1186,15 +979,7 @@ mod tests {
     #[test]
     fn no_warning_for_proxy_mode() {
         let d = decision(NetworkChoice::Proxy, NetworkSource::RuleDomains);
-        assert!(network_warnings(d, &[], false).is_empty());
-        assert!(network_warnings(d, &[], true).is_empty());
-    }
-
-    #[test]
-    fn trace_note_without_proxy() {
-        let d = decision(NetworkChoice::Blocked, NetworkSource::Default);
-        let w = network_warnings(d, &[], true);
-        assert!(w.iter().any(|m| m.contains("only in proxy mode")), "{w:?}");
+        assert!(network_warnings(d, &[]).is_empty());
     }
 
     #[test]
@@ -1267,116 +1052,6 @@ mod tests {
         assert!(warning.contains("--key NAME"), "{warning}");
     }
 
-    // ── trace log ────────────────────────────────────────────────────────────
-
-    #[test]
-    fn proxy_fix_names_the_domain_for_connect() {
-        let fix = proxy_violation_fix(
-            "network: SOCKS5 connection to \"evil.example\" port 443 blocked: \
-             the domain is not in the allowlist",
-        );
-        assert_eq!(fix, "allow it for one run with --allow evil.example");
-    }
-
-    /// A refusal of a rule, an answer or a deadline names `pent denials`,
-    /// not `--allow`: the hint must not push the user to undo an answer.
-    #[test]
-    fn a_denied_domain_names_pent_denials_not_allow() {
-        let fix = proxy_violation_fix(
-            "network: DNS query for \"evil.example\" (A) blocked: \
-             the domain is denied (see the cause: pent denials)",
-        );
-        assert_eq!(fix, "see the cause of the refusal: pent denials");
-    }
-
-    #[test]
-    fn proxy_fix_names_private_destinations() {
-        let fix = proxy_violation_fix(
-            "network: CONNECT connection to \"intra.example\" port 443 blocked: \
-             the domain resolves to the private address 10.0.0.5",
-        );
-        assert!(fix.contains("private_destinations"), "{fix}");
-    }
-
-    #[test]
-    fn trace_line_without_fix_has_no_fix_line() {
-        let line = TraceLine::Denied {
-            message: "network: x".to_string(),
-            fix: None,
-        };
-        assert_eq!(format_trace_line(&line), "pent: [denied] network: x\n\n");
-        let line = TraceLine::Denied {
-            message: "m".to_string(),
-            fix: Some("f".to_string()),
-        };
-        assert_eq!(
-            format_trace_line(&line),
-            "pent: [denied] m\npent: fix: f\n\n"
-        );
-    }
-
-    #[test]
-    fn fs_denial_gives_a_trace_line() {
-        let event = |outcome| WatchEvent::Fs {
-            op: pent_profile::FsOp::Create,
-            path: PathBuf::from("/srv/out.txt"),
-            process: pent_profile::ProcessInfo {
-                pid: 7,
-                name: "sh".to_string(),
-            },
-            outcome,
-        };
-        let line = access_trace_line(&event(Outcome::Denied));
-        assert_eq!(
-            line.map(|l| format_trace_line(&l)).as_deref(),
-            Some(
-                "pent: [denied] filesystem: \"sh\" (pid 7) was denied create on \"/srv/out.txt\"\n\
-                 pent: fix: allow it for one run with --write \"/srv/out.txt\"\n\n"
-            )
-        );
-        assert_eq!(access_trace_line(&event(Outcome::Allowed)), None);
-    }
-
-    /// A program name or a path with a control character cannot change
-    /// the terminal of a user who reads the trace log.
-    #[test]
-    fn a_trace_line_escapes_the_text_of_the_program() {
-        let line = TraceLine::Denied {
-            message: "filesystem: \"evil\u{1b}[2J\" was denied read on \"/a\u{7}\"".to_string(),
-            fix: Some("allow it with --read \"/a\u{7}\"".to_string()),
-        };
-        let text = format_trace_line(&line);
-        assert!(
-            !text.contains('\u{1b}') && !text.contains('\u{7}'),
-            "{text:?}"
-        );
-        assert!(text.contains("\\u{1b}"), "{text:?}");
-        let allowed = format_trace_line(&TraceLine::Allowed("ok \u{9b}".to_string()));
-        assert!(!allowed.contains('\u{9b}'), "{allowed:?}");
-    }
-
-    #[test]
-    fn a_denied_localhost_port_gives_a_trace_line_with_the_flag() {
-        let event = |outcome| WatchEvent::LocalhostConnect {
-            port: 5432,
-            process: pent_profile::ProcessInfo {
-                pid: 9,
-                name: "psql".to_string(),
-            },
-            outcome,
-        };
-        let line = access_trace_line(&event(Outcome::Denied));
-        assert_eq!(
-            line.map(|l| format_trace_line(&l)).as_deref(),
-            Some(
-                "pent: [denied] network: \"psql\" (pid 9) was denied a connection to port 5432 \
-                 on localhost\n\
-                 pent: fix: allow it for one run with --localhost 5432\n\n"
-            )
-        );
-        assert_eq!(access_trace_line(&event(Outcome::Allowed)), None);
-    }
-
     #[test]
     fn the_localhost_status_names_the_ports() {
         let port = |n: u16| NonZeroU16::MIN.saturating_add(n - 1);
@@ -1422,21 +1097,5 @@ mod tests {
             closed_ports_source(&[], &[port(1)]),
             Some("the --localhost flags")
         );
-    }
-
-    /// A closed port on localhost gets the flag that opens it, not the
-    /// setting that opens every private network.
-    #[test]
-    fn a_closed_localhost_port_gets_the_localhost_flag() {
-        let event = TraceEvent::LocalhostClosed {
-            message: "network: SOCKS5 connection to 127.0.0.1 port 5432 blocked".to_string(),
-            port: 5432,
-        };
-        let fix = match proxy_trace_line(event) {
-            TraceLine::Denied { fix, .. } => fix.unwrap_or_default(),
-            TraceLine::Allowed(line) => format!("a closed port must be a denial: {line}"),
-        };
-        assert!(fix.contains("--localhost 5432"), "{fix}");
-        assert!(!fix.contains("private_destinations"), "{fix}");
     }
 }

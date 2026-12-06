@@ -468,19 +468,14 @@ fn pent_denials_shows_the_refusals_of_a_real_run() -> TestResult {
     assert!(rt.wait_for_socket());
     let env = TestEnv::new()?;
     env.install_rules("sh", &["deny domain bad.example"])?;
-    let outside = env.root.join("outside.txt");
-    std::fs::write(&outside, "secret\n")?;
-    let outside = outside.to_str().ok_or("the path is not UTF-8")?;
     // `--allow` starts the proxy. The rule refuses the name, so no query
-    // goes upstream, and the test needs no network. `--trace` records the
-    // refusal of Landlock, which no rule and no question decides: the
-    // base. (A name with no rule asks a question since step 3.3.)
-    let script = format!("cat '{outside}'; getent hosts bad.example; true");
+    // goes upstream, and the test needs no network. A name with no rule
+    // asks a question since step 3.3, so `good.example` is the flag.
+    let script = "getent hosts bad.example; true".to_string();
     let out = env
         .command(&[
             "run",
             "-w",
-            "--trace",
             "--allow",
             "good.example",
             "--",
@@ -504,12 +499,6 @@ fn pent_denials_shows_the_refusals_of_a_real_run() -> TestResult {
             .find(|l| l.contains(needle))
             .map(str::to_string)
     };
-    let read = line(&format!("read {outside}"))
-        .ok_or_else(|| format!("no refusal of the read: {text}"))?;
-    assert!(
-        read.contains("by cat") && read.ends_with("(the base)"),
-        "{read}"
-    );
     let bad =
         line("domain bad.example").ok_or_else(|| format!("no refusal of bad.example: {text}"))?;
     assert!(bad.contains("by sh") && bad.ends_with("(a rule)"), "{bad}");
@@ -2791,148 +2780,6 @@ fn a_flag_that_names_a_parent_does_not_bring_back_the_socket_of_pentd() -> TestR
         env.runtime.join("pent/pentd.sock").exists()
             || env.runtime.join("pent/pentd.lock").exists()
     );
-    let line = text
-        .lines()
-        .find(|l| l.starts_with("PENTLS"))
-        .ok_or("no listing")?;
-    assert_eq!(
-        line.trim(),
-        "PENTLS",
-        "the child sees the files of pent: {line}"
-    );
-    Ok(())
-}
-
-#[test]
-fn pent_watch_also_hides_the_socket_of_pentd_under_a_bound_parent() -> TestResult {
-    let test = "pent_watch_also_hides_the_socket_of_pentd_under_a_bound_parent";
-    if !sandbox_ready(test) {
-        return Ok(());
-    }
-    let env = TestEnv::new()?;
-    let runtime = env.runtime.display().to_string();
-    // A global mount brings back the parent of `pent/`, as a mount of
-    // `/run/user/<uid>` does.
-    let settings = env.config_dir().join("pent/pent.toml");
-    std::fs::create_dir_all(env.config_dir().join("pent"))?;
-    std::fs::write(
-        &settings,
-        format!("[[sandbox.mounts]]\npath = \"{runtime}\"\n"),
-    )?;
-    std::fs::write(env.runtime.join("visible"), "PENT_VISIBLE")?;
-    let _pentd = Reap(
-        env.command(&["daemon"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()?,
-    );
-    let deadline = Instant::now() + WAIT;
-    while !env.runtime.join("pent/pentd.sock").exists() {
-        if Instant::now() >= deadline {
-            return Err("pentd never listened".into());
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    let script = format!(
-        "cat '{runtime}/visible'; echo; echo PENTLS $(ls -A '{runtime}/pent' 2>&1 | tr '\\n' ' ')"
-    );
-    let out = env
-        .command(&[
-            "watch",
-            "--yes",
-            "--profile",
-            "w",
-            "--",
-            "sh",
-            "-c",
-            &script,
-        ])
-        .output()?;
-    let text = String::from_utf8_lossy(&out.stdout);
-    // The positive control: the mount brought the directory back.
-    assert!(text.contains("PENT_VISIBLE"), "{text}");
-    let line = text
-        .lines()
-        .find(|l| l.starts_with("PENTLS"))
-        .ok_or("no listing")?;
-    assert_eq!(
-        line.trim(),
-        "PENTLS",
-        "pent watch shows the files of pent: {line}"
-    );
-    Ok(())
-}
-
-#[test]
-fn a_runtime_directory_that_appears_after_the_start_stays_hidden() -> TestResult {
-    let test = "a_runtime_directory_that_appears_after_the_start_stays_hidden";
-    if !sandbox_ready(test) {
-        return Ok(());
-    }
-    let env = TestEnv::new()?;
-    let runtime = env.runtime.display().to_string();
-    // `pent run` makes the runtime directory before the sandbox when it
-    // starts pentd. `pent watch` holds no pentd, so only the sandbox can
-    // make the directory before the masks. A global mount brings back its
-    // parent, as a mount of `/run/user/<uid>` does.
-    std::fs::create_dir_all(env.config_dir().join("pent"))?;
-    std::fs::write(
-        env.config_dir().join("pent/pent.toml"),
-        format!("[[sandbox.mounts]]\npath = \"{runtime}\"\n"),
-    )?;
-    // No `pent/` yet when the run starts.
-    if env.runtime.join("pent").exists() {
-        std::fs::remove_dir_all(env.runtime.join("pent"))?;
-    }
-    std::fs::write(env.runtime.join("visible"), "PENT_VISIBLE")?;
-    let script = format!(
-        "cat '{runtime}/visible'; echo; i=0; while [ $i -lt 50 ]; do ls -A '{runtime}/pent' 2>/dev/null | grep -q sock && break; \
-         sleep 0.1; i=$((i+1)); done; echo PENTLS $(ls -A '{runtime}/pent' 2>&1 | tr '\\n' ' ')"
-    );
-    let mut child = Reap(
-        env.command(&[
-            "watch",
-            "--yes",
-            "--profile",
-            "w",
-            "--",
-            "sh",
-            "-c",
-            &script,
-        ])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?,
-    );
-    // A pentd that starts after the sandbox, as another `pent run` starts
-    // it.
-    std::thread::sleep(Duration::from_millis(300));
-    let _pentd = Reap(
-        Command::new(PENT)
-            .args(["daemon"])
-            .env("XDG_RUNTIME_DIR", &env.runtime)
-            .env("PENTD_LINGER_MS", LINGER_MS)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()?,
-    );
-    // The loop of the script starts about 150 programs under the recorder
-    // of `pent watch`, which traces each call; that takes several seconds.
-    let status = wait_exit(&mut child.0, Duration::from_secs(30))?.ok_or("the run did not end")?;
-    let mut text = String::new();
-    if let Some(mut out) = child.0.stdout.take() {
-        out.read_to_string(&mut text)?;
-    }
-    let mut err = String::new();
-    if let Some(mut stream) = child.0.stderr.take() {
-        stream.read_to_string(&mut err)?;
-    }
-    assert!(status.success(), "{status:?}: {text}: {err}");
-    // The positive control: the mount brought the directory back.
-    assert!(text.contains("PENT_VISIBLE"), "{text}");
-    assert!(env.runtime.join("pent/pentd.lock").exists(), "no pentd ran");
     let line = text
         .lines()
         .find(|l| l.starts_with("PENTLS"))

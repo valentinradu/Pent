@@ -21,16 +21,6 @@ pub(crate) struct Cli {
 pub(crate) enum Command {
     /// Run a command in the sandbox with the rules of its key
     Run(RunArgs),
-    /// Record what a command does and make a draft profile from it.
-    /// Watch mode does not sandbox the command
-    Watch(WatchArgs),
-    /// Show the draft of a profile, then trust it.
-    /// With --review, review the accesses that `pent run` denied
-    Trust(TrustArgs),
-    /// Remove the trust of a profile. `pent run` then does not apply it
-    Untrust(UntrustArgs),
-    /// List, show or remove profiles
-    Profile(ProfileArgs),
     /// Check that sandboxing and proxy are available on this system
     Check,
     /// Manage the global settings (pent.toml)
@@ -253,14 +243,7 @@ pub(crate) struct RunArgs {
     #[arg(long = "env", value_name = "KEY[=VALUE]")]
     pub env: Vec<String>,
 
-    /// Write sandbox and proxy events to ~/.local/state/pent/trace/NAME.log,
-    /// and record the
-    /// filesystem accesses that the sandbox denies. The process continues
-    /// after a denial. Tracing does not change the network mode
-    #[arg(long)]
-    pub trace: bool,
-
-    /// Disable filesystem sandbox (no Landlock, no overlayfs).
+    /// Disable filesystem sandbox (no Landlock, no FUSE).
     /// Network isolation is preserved unless --network unrestricted is also set.
     #[arg(long)]
     pub no_sandbox: bool,
@@ -274,81 +257,6 @@ pub(crate) struct RunArgs {
 pub(crate) enum NetworkModeArg {
     Unrestricted,
     Blocked,
-}
-
-#[derive(Args)]
-pub(crate) struct WatchArgs {
-    /// The profile to record. The default is the file name of the command
-    #[arg(long, value_name = "NAME")]
-    pub profile: Option<String>,
-
-    /// Merge this run into the current draft. Without this flag, the run
-    /// starts a new draft
-    #[arg(long)]
-    pub append: bool,
-
-    /// Do not ask before the start (for scripts)
-    #[arg(long, short = 'y')]
-    pub yes: bool,
-
-    /// Network containment mode. This flag has precedence over --allow.
-    /// Without it and without --allow, the network is open: the proxy
-    /// observes each request and allows each domain
-    #[arg(long, value_enum)]
-    pub network: Option<NetworkModeArg>,
-
-    /// Add a domain to the proxy allowlist for this run. The proxy then
-    /// enforces the allowlist and refuses each other domain (repeatable)
-    #[arg(long = "allow", value_name = "DOMAIN")]
-    pub allow: Vec<String>,
-
-    /// Command and arguments to record
-    #[arg(trailing_var_arg = true, required = true, value_name = "COMMAND")]
-    pub command: Vec<String>,
-}
-
-#[derive(Args)]
-pub(crate) struct TrustArgs {
-    /// The profile name
-    pub name: String,
-
-    /// Trust the profile without a question
-    #[arg(long, short = 'y')]
-    pub yes: bool,
-
-    /// Review the accesses that `pent run` denied since the last trust, and
-    /// add the selected rules to the profile
-    #[arg(long)]
-    pub review: bool,
-}
-
-#[derive(Args)]
-pub(crate) struct UntrustArgs {
-    /// The profile name
-    pub name: String,
-}
-
-#[derive(Args)]
-pub(crate) struct ProfileArgs {
-    #[command(subcommand)]
-    pub subcommand: ProfileSubcommand,
-}
-
-#[derive(Subcommand)]
-pub(crate) enum ProfileSubcommand {
-    /// List the profiles, their trust status and the drafts
-    List,
-    /// Print a profile (or its draft, if no profile exists)
-    Show {
-        /// The profile name
-        name: String,
-    },
-    /// Remove a profile, its draft, its trust entry and its logs
-    #[command(name = "rm")]
-    Remove {
-        /// The profile name
-        name: String,
-    },
 }
 
 #[derive(Args)]

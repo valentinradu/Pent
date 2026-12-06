@@ -86,7 +86,22 @@ impl From<RuleKey> for String {
     }
 }
 
+/// Commands whose file name is a bad key, because many different programs
+/// run through them. `pent run` shows a warning when one of these names is
+/// the key and the user did not give `--key`.
+const GENERIC_COMMANDS: &[&str] = &[
+    "bash", "sh", "zsh", "fish", "dash", "env", "python", "python3", "node", "deno", "bun", "ruby",
+    "perl", "php", "java", "npx", "uvx", "pipx", "sudo", "nix", "xargs",
+];
+
 impl RuleKey {
+    /// Return true if the key is a generic interpreter or shell, for which
+    /// the user should give `--key`.
+    #[must_use]
+    pub fn is_generic(&self) -> bool {
+        GENERIC_COMMANDS.contains(&self.as_str())
+    }
+
     /// Make a key from the command that the user gave. Pent uses the file
     /// name as typed, not the resolved path, so a new version directory of
     /// the program does not change the key.

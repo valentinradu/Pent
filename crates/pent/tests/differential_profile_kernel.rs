@@ -611,12 +611,6 @@ printf 'rc=%s\n' "$?"
         Ok(())
     }
 
-    /// The trace log of the last run of [`KEY`]. Each run with `--trace`
-    /// makes a new log.
-    fn trace_log(env: &TestEnv) -> String {
-        std::fs::read_to_string(env.trace_log(KEY)).unwrap_or_default()
-    }
-
     /// The list of `pent denials`: the refusals of each run since pentd
     /// started.
     fn denials(env: &TestEnv) -> Result<String, BoxError> {
@@ -630,13 +624,13 @@ printf 'rc=%s\n' "$?"
         Ok(stdout(&out))
     }
 
-    /// Assert that the trace log `log` of one run and the list of
-    /// `pent denials` both name `name`. `what` says what failed.
-    fn assert_recorded(env: &TestEnv, log: &str, name: &str, what: &str) -> TestResult {
+    /// Assert that the list of `pent denials` names `name`. `what` says
+    /// what failed.
+    fn assert_recorded(env: &TestEnv, name: &str, what: &str) -> TestResult {
         let denials = denials(env)?;
         assert!(
-            log.contains(name) && denials.contains(name),
-            "{what}\n--- trace log ---\n{log}\n--- pent denials ---\n{denials}"
+            denials.contains(name),
+            "{what}\n--- pent denials ---\n{denials}"
         );
         Ok(())
     }
@@ -664,7 +658,7 @@ printf 'rc=%s\n' "$?"
         std::fs::write(env.home.join("secret.txt"), "SECRET\n")?;
         let hidden = env.home.join("secret.txt").to_string_lossy().into_owned();
         let out = env.pent(&run_args(
-            &["--trace"],
+            &[],
             &[
                 "sh",
                 "-c",
@@ -690,13 +684,12 @@ printf 'rc=%s\n' "$?"
     /// DIFF-1. The kernel must tell pent about every access that it
     /// blocks.
     ///
-    /// `pent run --trace` records a Landlock denial in the trace log, and
-    /// `pent denials` shows it. Before the fix pent recorded nothing when
-    /// the overlay hid the path: the program got `ENOENT`, and the user
-    /// never saw the access.
+    /// A refused read of a file in the home directory is an event of the
+    /// FUSE server, and `pent denials` shows it. Before FUSE the overlay hid
+    /// the path: the program got `ENOENT`, and pent recorded nothing.
     #[test]
-    fn diff_1_a_hidden_path_is_not_a_recorded_denial() -> TestResult {
-        let test = "fs_diff_1_hidden_denial";
+    fn diff_1_a_refused_path_is_a_recorded_denial() -> TestResult {
+        let test = "fs_diff_1_refused_denial";
         if !ready(test) {
             return Ok(());
         }
@@ -707,40 +700,19 @@ printf 'rc=%s\n' "$?"
         std::fs::write(&open, format!("{MARKER}\n"))?;
         std::fs::write(env.home.join("secret.txt"), "SECRET\n")?;
         let hidden = env.home.join("secret.txt").to_string_lossy().into_owned();
-        let out = env.pent(&run_args(
-            &["--trace"],
-            &["sh", "-c", READ_PROBE, "p", &hidden],
-        ))?;
+        let out = env.pent(&run_args(&[], &["sh", "-c", READ_PROBE, "p", &hidden]))?;
         let combined = format!("{}{}", stdout(&out), stderr(&out));
         assert!(combined.contains(RAN), "the child did not run:\n{combined}");
-        let hidden_log = trace_log(&env);
-        // The positive control: a path outside the home directory gives a
-        // Landlock denial, and pent records it.
-        let outside = env.root.join("outside.txt");
-        std::fs::write(&outside, "SECRET\n")?;
-        let outside = outside.to_string_lossy().into_owned();
-        let control = env.pent(&run_args(
-            &["--trace"],
-            &["sh", "-c", READ_PROBE, "p", &outside],
-        ))?;
-        let control_text = format!("{}{}", stdout(&control), stderr(&control));
+        assert!(
+            !combined.contains("SECRET"),
+            "the program read a file that no rule allows:\n{combined}"
+        );
         assert_recorded(
             &env,
-            &trace_log(&env),
-            "outside.txt",
-            &format!(
-                "the positive control failed: pent did not record the \
-                 Landlock denial, so this test proves nothing\n{control_text}"
-            ),
-        )?;
-        assert_recorded(
-            &env,
-            &hidden_log,
             "secret.txt",
             &format!(
-                "the overlay hid \"secret.txt\" and the program got ENOENT, \
-                 but pent recorded no denial, so `pent denials` never shows \
-                 the access:\n{combined}"
+                "the read of \"secret.txt\" was refused, but pent recorded no \
+                 denial, so `pent denials` never shows the access:\n{combined}"
             ),
         )
     }
