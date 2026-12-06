@@ -13,8 +13,6 @@ The scope is every parser that reads bytes which an attacker chooses:
 | The TLS ClientHello reader | `crates/pent-proxy/src/inspect.rs` | The sandboxed program |
 | The domain filter and the host normalization | `crates/pent-proxy/src/filter.rs` | The sandboxed program |
 | The address classification | `crates/pent-proxy/src/netaddr.rs` | The upstream DNS answer and the request |
-| The profile document and the draft | `crates/pent-profile/src/{doc.rs,render.rs}` | The recorder, thus the watched program |
-| The event line of the watch log | `crates/pent-profile/src/event.rs` | A program with write access to the state directory |
 | The HTTP reply of the advisor server (`parse_reply`) | `crates/pent/src/advisor/http.rs` | The process that serves the port of the advisor |
 
 A finding has a test. A test that passes proves the behaviour of today. A
@@ -136,7 +134,6 @@ path whose last name is `**`.
   `process_upstream_response` moves forward by at least twelve bytes for
   each record; the extension loop of `extract_sni` takes at least three
   bytes for each name.
-- No draft that fails to parse back, and no draft with a control character,
-  for any rule text.
-- No event line that holds a line break, so one crafted path cannot write a
-  second event into the watch log.
+- Step 9.1 removed the profile document, the draft and the watch log, with
+  their targets (`doc_parse`, `draft_reasons`, `draft_roundtrip`,
+  `event_line`) and the results of those targets.

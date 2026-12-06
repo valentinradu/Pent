@@ -4,10 +4,12 @@ This report covers the containment that landed after the audit of
 `linux-sandbox.md`: the private mount namespace with the empty tmpfs over
 `/tmp`, `/var/tmp` and `/run`, the PID namespace with a private `proc`,
 the seccomp supervisor that controls each call to a Unix socket, and
-the guard of watch mode with its recorder.
+the guard of watch mode with its recorder. Step 9.1 (2026-12-06) removed
+`pent watch`, the guard of watch mode, the recorder of the files and the
+overlay, with their tests (`containment_guard.rs`).
 
-The work started from the properties that `README.md`,
-`docs/design/watch.md` and the other reports in `docs/security/` claim.
+The work started from the properties that `README.md`, the design of
+`pent watch` and the other reports in `docs/security/` claim.
 For each property the audit asked how a program could make it false, and
 then wrote the test that states the property.
 
@@ -29,7 +31,6 @@ question.
 | `crates/pent/tests/containment_private_dirs.rs` | The private `/tmp`, `/var/tmp` and `/run`, the binds, the masks and the mounts |
 | `crates/pent/tests/containment_pid_namespace.rs` | The PID namespace, the exit status, the signals and the end of the session |
 | `crates/pent/tests/containment_supervisor.rs` | The control of `connect(2)` and of an addressed send to a Unix socket |
-| `crates/pent/tests/containment_guard.rs` | The guard of watch mode and the recorder |
 | `crates/pent/tests/containment_doc_claims.rs` | The other limits that the documents claim |
 
 Each test runs the real `pent` binary with its own `HOME` and XDG
@@ -216,7 +217,6 @@ host.
 
 | Document | Sentence | What is true |
 |----------|----------|--------------|
-| `README.md`, "Processes" | (corrected) "Watch mode (`pent watch`) does not take a PID namespace: it must not change how the program runs." | Watch mode does take a PID namespace with a private `proc`. `linux.rs` sets `CLONE_NEWPID` for `enforce \|\| watch`, `docs/design/watch.md` and `docs/security/linux-sandbox.md` (LS-3) both describe it, and the test `watch_mode_also_hides_the_processes_of_the_host` proves it. Only the end differs (`Orphans::Wait`). Remove the sentence. |
 | `README.md`, "Processes" | "The exit code and the signal of the command reach you unchanged." | True now for each signal, `SIGKILL` included. CT-3 is fixed. |
 | `README.md`, "Unix sockets" | "If your configuration names one of these paths, Pent does not hide it." | True now for a path rule and for `unix_sockets` and `--unix-socket`. CT-4 is fixed. |
 
@@ -233,8 +233,7 @@ Each test below passes. It guards a property that holds.
 | A `[[sandbox.mounts]]` entry for `/tmp` does not share the host `/tmp`. | `no_setting_shares_tmp_with_the_host` |
 | `XDG_RUNTIME_DIR` and a `TMPDIR` below a private directory are empty; a `TMPDIR` outside them stays. | `the_runtime_dir_is_empty_and_tmpdir_follows_the_rule` |
 | Each private directory is a tmpfs with `nosuid`, `nodev` and no size limit. | `each_private_directory_is_nosuid_and_nodev` |
-| The child cannot reach the staging directory of the overlay. | `the_child_cannot_reach_the_staging_directory_of_the_overlay` |
-| The child cannot read or change the profiles and the trust store of pent. | `the_child_cannot_read_or_change_the_store_of_pent` |
+| The child cannot read or change the rule files and the settings of pent. | `the_child_cannot_read_or_change_the_store_of_pent` |
 | An agent socket of the home directory is covered and not reachable. | `an_agent_socket_of_the_home_directory_is_covered` |
 | A symbolic link in a bound path does not lead outside. | `a_symbolic_link_in_a_bound_path_does_not_lead_outside` |
 | The child cannot undo a mount (`umount`, lazy `umount`, `unshare`, `mount`, `pivot_root`). | `the_child_cannot_undo_a_mount` |
@@ -253,6 +252,7 @@ Each test below passes. It guards a property that holds.
 | A grandchild does not outlive a command that exits at once. | `a_grandchild_does_not_outlive_a_command_that_exits_at_once` |
 | A process of the sandbox cannot signal a process of the host, by PID, by group or by broadcast. | `a_process_of_the_sandbox_cannot_signal_a_process_of_the_host` |
 | Pent forwards `SIGTERM`, `SIGHUP`, `SIGUSR1` and `SIGUSR2` to the command. | `pent_forwards_its_signals_to_the_command` |
+| A descriptor that pent inherits from its own caller does not reach the command: the supervisor of the PID namespace closes each descriptor above the standard streams. | `an_inherited_descriptor_does_not_reach_the_command` (in `containment_guard.rs` until step 9.1) |
 
 ### The supervisor (`containment_supervisor.rs`)
 
@@ -268,17 +268,14 @@ Each test below passes. It guards a property that holds.
 | A symbolic link that moves after the check cannot change the target (400 tries). | `a_symbolic_link_cannot_change_the_target_after_the_check` |
 | An empty allowlist still lets the child make an `AF_UNIX` socket for its own use; `socketpair(2)` and `AF_INET` work, and each path that no rule allows gets `EACCES` (NET-4). | `an_empty_allowlist_keeps_the_family_and_refuses_each_path` |
 
-### The guard and the recorder (`containment_guard.rs`)
+### The guard and the recorder
 
-| Property | Test |
-|----------|------|
-| The summary and the kernel agree: the credential read at the top of `~/.ssh`, the one in a subdirectory, and the write of `~/.bashrc` are blocked in both; a file that no rule covers is blocked in neither. | `the_summary_and_the_kernel_agree_on_the_blocked_accesses` |
-| A write rule on a path that does not exist at the start is still enforced. | `a_write_rule_on_a_missing_path_is_still_enforced` |
-| The guard protects the store of pent in the XDG directories of the session. | `the_guard_protects_the_store_of_pent_in_the_xdg_directories` |
-| A hidden credential is not readable through a second path, a symbolic link, `/proc/self/root`, a path with `..`, a hard link (`EXDEV`), or a nested user namespace with a recursive bind. | `a_hidden_credential_is_not_readable_by_any_route` |
-| A descriptor that pent inherits from its own caller does not reach the command. | `an_inherited_descriptor_does_not_reach_the_command` |
-| The recorder keeps the events of an orphan that PID 1 of the sandbox adopts. | `the_recorder_keeps_the_events_of_an_orphan` |
-| Watch mode also hides the processes of the host. | `watch_mode_also_hides_the_processes_of_the_host` |
+Step 9.1 removed `pent watch`, the guard mounts, the recorder of the
+files and `containment_guard.rs`. The test file held the claims of the
+guard and the recorder of watch mode, and of the summary. The guard list
+stays: CL-9 in `rules.md` holds it. The staging directory of the overlay
+is gone too, with its test
+(`the_child_cannot_reach_the_staging_directory_of_the_overlay`).
 
 ### The other claims of the documents (`containment_doc_claims.rs`)
 
@@ -304,4 +301,4 @@ Each finding of this report is fixed. What stays open is smaller, and
    credentials of the child.
 3. A performed send comes from a socket of the supervisor, which has no
    name, so an answer of the server reaches nobody.
-4. Correct the three sentences in the table above.
+4. Correct the two sentences in the table above.

@@ -1,6 +1,6 @@
 # The rules, the classes and the rule files
 
-Status: the branch `next`, steps 1.1 to 1.3 of `PLAN.md` (2026-11-22), and steps 8.3 (2026-12-05) and 8.4 (2026-12-06).
+Status: the branch `next`, steps 1.1 to 1.3 of `PLAN.md` (2026-11-22), and steps 8.3 (2026-12-05) and 8.4 (2026-12-06), and step 9.1 (2026-12-06).
 This report lists the security properties of the rule model, of the classes
 and the width menu, and of the rule files, the test of each property, and
 the properties that later steps must add.
@@ -15,6 +15,9 @@ the properties of the rules in `pent run`.
 - `crates/pent-profile/src/rule_file.rs`: the TOML form of a set of rules.
 - `crates/pent-profile/src/class.rs`: the class of an access and the width
   menu of a question.
+- `crates/pent-profile/src/guard.rs`: the guard list, the source of the
+  sensitive class.
+- `crates/pent-profile/src/psl.rs`: the subset of the public suffix list.
 - `crates/pent-settings/src/store.rs`, the type `RuleStore`: the files in
   `~/.local/state/pent/rules/`, and the profiles in
   `~/.local/state/pent/profiles/` with the file of the links
@@ -45,6 +48,8 @@ question. Thus:
 ```bash
 cargo test -p pent-profile rule
 cargo test -p pent-profile class
+cargo test -p pent-profile psl
+cargo test -p pent-profile --test guard_list
 cargo test -p pent-settings store::tests::rules
 
 # In the dev shell (nix develop), and only for a fuzz run that you want:
@@ -76,6 +81,8 @@ devkit fuzz rule_file 150
 | CL-6 | A file menu has no subtree on `/`, on a directory directly below `/`, on the home directory or on a parent of it, or on a directory that holds a directory of pent or a location of the guard list (for example `~/.config/**`, `~/.local/**`, `~/.cargo/**`). | `a_file_menu_goes_up_to_the_home_directory`, `a_file_menu_outside_home_stops_below_the_root`, `a_list_menu_starts_with_the_directory_itself`, `a_file_menu_offers_no_subtree_that_holds_pent_or_a_credential` |
 | CL-7 | A domain menu stops at the registrable domain, and no wildcard covers a public suffix or a shared host (`*.github.io`). | `a_domain_menu_stops_at_the_registrable_domain` |
 | CL-8 | Each entry of a menu covers the access that made the menu, so an answer always answers its question. | `each_menu_entry_covers_the_access` |
+| CL-9 | The guard list covers each location that the design names: the SSH keys (also with other names than `id_*`, and in a subdirectory), the cloud and registry credentials and the other credential stores, the keyrings, the browser profiles, the shell history, the shell rc files and the session start files, `authorized_keys`, the autostart and systemd user directories, the directories of `PATH` in the home directory, the tool files that run code (the Python user site, the editor and git configurations), the schedulers, the files of pent and the privilege escalation tools. Each such location gets the class of its kind of access. Each rule below `~/.config` and `~/.local/state` follows `$XDG_CONFIG_HOME` and `$XDG_STATE_HOME`. These rows came from the review of the old flow (G-1 to G-10, H-14, 2026-10-25). | `guard_list::p4_guard_covers_the_named_locations`, the ten `p4_gap_*` tests, `p4_persistence_rules_follow_the_xdg_config_directory` |
+| CL-10 | The public suffix subset holds the common tunnel and hosting services (`trycloudflare.com`, `ngrok.dev`, `app.github.dev`, `hf.space` and more, from the list of 2026-10-22), also six names that left the list but still give one name to each customer (`psl::FORMER_SUFFIXES`), and the platforms with a wildcard rule (`psl::NO_WILDCARD_BELOW`). Thus no menu and no rule file gets a wildcard such as `*.trycloudflare.com` (RU-6, CL-7). Compare the subset with the current <https://publicsuffix.org/list/public_suffix_list.dat> from time to time. | `psl::tests::common_services_give_no_wildcard_on_the_suffix`, `psl::tests::platforms_with_a_wildcard_rule_give_no_wildcard` |
 
 ## The rule files
 

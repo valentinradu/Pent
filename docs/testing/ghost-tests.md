@@ -57,11 +57,15 @@ All three are fixed.
 
 ### The marks today
 
-The workspace has **1** `#[ignore]` attribute: the benchmark.
+At the audit the workspace had **1** `#[ignore]` attribute: the benchmark.
+Step 9.1 removed the benchmark with the recorder of the files. This section
+records the audit only: later steps added other `#[ignore]` tests (for
+example the measurements of the advisor in `crates/pent/src/advisor/`),
+and rule 6 below applies to each of them.
 
 | File | Test | Reason | Fails today? |
 |------|------|--------|--------------|
-| `crates/pent-sandbox/src/linux_watch.rs` | `bench_recorder_overhead` | `a benchmark, not a check` | n/a |
+| `crates/pent-sandbox/src/linux_watch.rs` | `bench_recorder_overhead` (removed in step 9.1) | `a benchmark, not a check` | n/a |
 
 The three tests that had an `OPEN` mark have no mark now, and they pass:
 
@@ -82,8 +86,8 @@ on the audit host.
 | I2 | `crates/pent/tests/e2e_linux.rs:181` | `linux::network_claude` | `needs the internet` | **Passes** | **Remove the ignore.** | Not in this scope |
 | I3 | `crates/pent/tests/e2e_linux.rs:187` | `linux::network_codex` | `needs the internet` | **Passes** | **Remove the ignore.** | Not in this scope |
 | I4 | `crates/pent/tests/e2e_linux.rs:193` | `linux::network_gemini` | `needs the internet` | **Passes** | **Remove the ignore.** | Not in this scope |
-| I5 | `crates/pent/tests/e2e_linux.rs:608` | `linux::network_watch_trust_run_review` (since step 3.1: `network_watch_records_the_domain` and `network_rules_allow_the_domain_and_deny_others`) | `needs the internet` | **Passes** | **Remove the ignore.** | Not in this scope |
-| I9 | `crates/pent-sandbox/src/linux_watch.rs:2102` | `linux_watch::tests::bench_recorder_overhead` | `a benchmark, not a check` | **Passes** | **Keep the ignore, and give the test a threshold.** | Not in this scope |
+| I5 | `crates/pent/tests/e2e_linux.rs:608` | `linux::network_watch_trust_run_review` (since step 3.1: `network_watch_records_the_domain` and `network_rules_allow_the_domain_and_deny_others`; since step 9.1: `network_rules_allow_the_domain_and_deny_others` only) | `needs the internet` | **Passes** | **Remove the ignore.** | Not in this scope |
+| I9 | `crates/pent-sandbox/src/linux_watch.rs:2102` | `linux_watch::tests::bench_recorder_overhead` | `a benchmark, not a check` | **Passes** | **Keep the ignore, and give the test a threshold.** | Gone: step 9.1 removed the test |
 
 ### I1 — the failing assertion
 
@@ -117,22 +121,22 @@ the internet.
 
 ### Conventions that no test used
 
-Four suites documented an `#[ignore]` convention that no test in them used:
+These suites documented an `#[ignore]` convention that no test in them used:
 
 | File | The documented mark | Tests with the mark |
 |------|---------------------|---------------------|
 | `crates/pent-proxy/tests/security_network.rs:7` | `OPEN VULN NET-<n>` | 0 |
 | `crates/pent/tests/security_network_e2e.rs:8` | `OPEN VULN NET-<n>` | 1 (NET-3) |
-| `crates/pent/tests/hardening_pipeline.rs:14` | `OPEN H-<n>` | 0 |
-| `crates/pent-profile/tests/hardening_profile.rs:9` | `OPEN H-<n>`, `GAP G-<n>` | 1 (H-14) |
-| `crates/pent-settings/tests/hardening_store.rs:7` | `OPEN H-<n>` | 0 |
+| `crates/pent-profile/tests/guard_list.rs:4` (in `tests/hardening_profile.rs` until step 9.1) | `GAP G-<n>` | 0 (H-14 is fixed) |
 
-For `NET-1`, `NET-2` and `H-1` to `H-12` the empty column is correct: the
-reports mark each one `Fixed`, and a fixed finding keeps its test without an
-ignore.
+For `NET-1` and `NET-2` the empty column is correct: the reports mark each
+one `Fixed`, and a fixed finding keeps its test without an ignore.
 
-`docs/security/watch-and-profiles.md` listed H-13 (Medium) and H-14 (Low) as
-open with no test. Both are fixed now: H-13 by `842ad66` and H-14 by
+Step 9.1 (2026-12-06) removed `hardening_pipeline.rs`,
+`hardening_profile.rs` and `hardening_store.rs` with the old flow, and the
+report of H-1 to H-14. The guard tests of `hardening_profile.rs` moved to
+`crates/pent-profile/tests/guard_list.rs` (CL-9 in
+`docs/security/rules.md`). H-13 is fixed by `842ad66`, and H-14 by
 `918b6db`.
 
 ## Every finding
@@ -159,7 +163,7 @@ property come first.
 | `crates/pent/tests/security_network_e2e.rs:121` | `system_dbus_socket_is_masked` | 3 | The guard needs `/run/dbus/system_bus_socket`. The Docker image has no system bus. It is the proof of NET-2 (High, "Fixed"). | Same fix: the test makes its own victim socket. | Fixed: the test binds its own socket. `test(network): let each end-to-end test make the sockets that it needs` |
 | `crates/pent/tests/security_network_e2e.rs:200` | `child_cannot_reach_a_host_abstract_unix_socket` | 3 | The setup uses one fixed abstract name. When the bind fails the test prints `skip: cannot bind the abstract socket` and passes. It did skip in the audit run. | Put the process id in the name, and make a failed bind a failure of the test. | Fixed: the name has the process id, and a failed bind fails the test. `test(network): let each end-to-end test make the sockets that it needs` |
 | `crates/pent-proxy/tests/security_network.rs:395` | `non_connect_http_proxy_request_is_rejected` | 4 | The assertion accepts an empty answer: `status.is_empty() \|\| status.contains("400") \|\| status.contains("403")`. A read error or a timeout gives `n = 0` and passes. | Assert that the proxy closes the connection, or that it answers 400 or 403. Do not accept a read error. | Fixed: a read error is a failure now. `test(proxy): give the DNS tests a fake upstream and a real assertion` |
-| `crates/pent/tests/profile_test.rs:387` | `test_watch_yes_records_a_draft` | 4 | The test accepts both results. When `pent watch` fails it asserts only that the message names a platform limit, so a broken recorder passes. | Split it. Keep one test that needs the recorder, with a guard that prints a reason. | Fixed: two tests now, and the recorder one has a probe guard. `test(cli): prove the denial, not the exit status` |
+| `crates/pent/tests/profile_test.rs:387` | `test_watch_yes_records_a_draft` | 4 | The test accepts both results. When `pent watch` fails it asserts only that the message names a platform limit, so a broken recorder passes. | Split it. Keep one test that needs the recorder, with a guard that prints a reason. | Fixed: two tests now, and the recorder one has a probe guard. `test(cli): prove the denial, not the exit status`. Step 9.1 removed the tests with `pent watch`. |
 | `crates/pent-sandbox/src/linux.rs:2488`, `:2501`, `:2511`, `:2529` | `test_build_landlock_ruleset_basic`, `..._with_path_dirs`, `..._with_mounts`, `..._skips_nonexistent_paths` | 3 | The only assertion sits inside `if check_available().is_ok()`. On a kernel without Landlock the four tests assert nothing and print nothing. | Assert the content of the ruleset, which needs no kernel. Print a reason when the test skips. | Open |
 
 ### The rest
@@ -243,27 +247,24 @@ the behaviour changes.
   exact SOCKS5 reply code or the exact RCODE. The three `inherent_*` tests
   document a limit of the design and assert the current behaviour. One row
   of the finding table covers the single weak assertion at line 395.
-- **`crates/pent-profile`** (67 unit tests, 45 in
-  `tests/hardening_profile.rs`). The summary, the guard list, the renderers,
-  the public suffix subset and the control-character escapes. Pure logic, no
-  guards, exact assertions.
-- **`crates/pent-settings`** (44 unit tests, 17 in
-  `tests/hardening_store.rs`). The profile store, the trust store, the
-  atomic write, the symbolic-link traps and the file modes.
-- **`crates/pent/tests/hardening_pipeline.rs`** (6 tests). It runs the real
-  binary in a new session and checks the text of the output for bidi and
-  control characters.
-- **`crates/pent/tests/e2e_linux.rs`** (15 tests). It runs the real binary
-  with the real sandbox. The guard `ready()` probes the host and prints a
-  reason. Each test asserts the content of the draft, of the profile and of
-  the message, not only the exit status.
-- **`crates/pent/tests/profile_test.rs`** (21 tests). The messages and the
-  state of `pent run`, `pent trust`, `pent profile` and `pent config`. One
-  row of the finding table covers `test_watch_yes_records_a_draft`.
-- **`crates/pent-sandbox/src/linux_overlayfs.rs`** (18 tests) and
-  **`crates/pent-sandbox/src/linux_watch.rs`** (19 tests). The overlay
-  staging, the flush, the whiteouts and the recorder. The guards probe the
-  host and print a reason.
+- **`crates/pent-profile`** (67 unit tests at the audit). The guard list
+  (`tests/guard_list.rs` since step 9.1), the public suffix subset and the
+  control-character escapes. Pure logic, no guards, exact assertions.
+- **`crates/pent-settings`** (44 unit tests at the audit). The atomic write,
+  the symbolic-link traps and the file modes (`private_file.rs` since
+  step 9.1).
+- **`crates/pent/tests/e2e_linux.rs`** (15 tests at the audit, 10 since
+  step 9.1). It runs the real binary with the real sandbox. The guard
+  `ready()` probes the host and prints a reason. Each test asserts the
+  content of the output, not only the exit status.
+- Step 9.1 removed `crates/pent/tests/hardening_pipeline.rs`,
+  `crates/pent/tests/profile_test.rs` and the tests of the summary, the
+  renderers, the profile store and the trust store, with the old flow.
+- **`crates/pent-sandbox/src/linux_watch.rs`** (19 tests at the audit).
+  The supervisor. The guards probe the host and print a reason. Step 9.1
+  removed `linux_overlayfs.rs` (18 tests) and the tests of the recorder of
+  the files; `linux_watch.rs` keeps the tests of the control of the Unix
+  sockets and of the loopback.
 - **`crates/pent-proxy/src/netaddr.rs`** (5), **`inspect.rs`** (7) and
   **`crates/pent/src/commands/`** (38). Small, pure and exact.
 

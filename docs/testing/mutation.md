@@ -130,7 +130,7 @@ No `cargo-mutants` run covered the new code.
 | 2.5 | A watcher that answers gets its batch after the broadcast. | `hub::tests::a_watcher_that_answers_gets_rule_not_kept_before_the_verdicts` |
 | 2.5 | The monitor ignores `gone`. | `model::tests::a_gone_or_unknown_question_leaves_the_screen` |
 | 2.5 | An answer with the scope `run` resolves the questions of other sessions. | `model::tests::the_cover_count_follows_the_width`, `queue::tests::the_scope_decides_which_sessions_share_the_answer` |
-| 2.5 | `pent watch` gets no mask of the runtime directory. | `pent_watch_also_hides_the_socket_of_pentd_under_a_bound_parent` |
+| 2.5 | `pent watch` gets no mask of the runtime directory. | `pent_watch_also_hides_the_socket_of_pentd_under_a_bound_parent` (removed in step 9.1 with `pent watch`) |
 | 2.5 | The socket policy takes a path inside the runtime directory. | `linux_unixconn::tests::the_policy_never_takes_a_socket_in_the_files_of_pent` |
 | 2.5 | pentd classifies only the path as the session sent it. | `classes::tests::each_name_of_a_credential_is_sensitive`, `each_name_of_a_file_of_pent_is_in_the_pent_class` |
 | 2.5 | pentd knows only one form of the home directory. | `classes::tests::each_name_of_a_credential_is_sensitive`, `a_normal_file_gets_the_shortest_menu_of_each_name_of_the_home` |
@@ -169,13 +169,13 @@ No `cargo-mutants` run covered the new code.
 | 3.4 | The supervisor waits for the question itself, with no worker thread. | `a_question_does_not_stop_the_other_connections` |
 | 3.4 | A resolver socket asks. | `linux_unixconn::tests::a_question_asks_only_for_an_existing_path_outside_pent` |
 | 3.4 | `--network blocked` asks. | `network_blocked_asks_no_question_for_a_socket` |
-| 3.4 | The supervisor sends no event without `--trace`. | `a_unix_socket_question_decides_the_connection` |
+| 3.4 | The supervisor sends no event without `--trace` (the flag went in step 9.1). | `a_unix_socket_question_decides_the_connection` |
 | 3.5 | The default mode is `blocked`. | `a_dns_question_waits_for_a_deny`, `run::tests::the_default_is_the_proxy_which_asks` |
 | 3.5 (review) | A port asks when the host does not serve it. | `a_port_that_the_host_does_not_serve_asks_no_question` |
 | 3.5 (review) | The path as the program wrote it does not count. | `a_known_decision_of_a_socket_asks_no_question` |
 | 3.5 (review) | A TLS SNI name waits for a question. | `proxy::tests::a_sni_name_never_waits_for_a_question` |
 | 3.5 (review) | An old hook decision names a later event. | `decide::tests::an_old_hook_decision_names_no_later_event` |
-| 3.5 (review) | A denied domain gets the hint `--allow`. | `linux::trace_logs_filesystem_and_network_denials` |
+| 3.5 (review) | A denied domain gets the hint `--allow`. | `linux::trace_logs_filesystem_and_network_denials` (removed in step 9.1 with the trace log, which held the hint) |
 | 4.1 | `/dev/shm` is not a private directory. | `test_dev_shm_is_private` |
 | 4.1 | Landlock gives no right on `/dev/shm`. | `test_python_multiprocessing_works` |
 | 4.1 | The base gives no right on `/sys/devices/system/cpu`. | `test_cpu_and_cgroup_limits_are_readable` |
@@ -351,7 +351,8 @@ hook now counts the questions with a `watch` channel. The first form of
 its mutant: the background session of `pent run` made the directory before
 the sandbox computed its masks. The test then ran a program whose file name
 was not a valid key, so `pent run` held no pentd. Since step 3.1 such a name
-stops the run, so the test runs `pent watch`, which holds no pentd. A mutation by hand also
+stops the run, so the test ran `pent watch`, which holds no pentd. Step 9.1
+removed the test with `pent watch`. A mutation by hand also
 leaves a restored file with an older time than the last build, so the next
 `cargo test` can run the mutant: touch each restored file. A check of the pent
 directories in `subtree_allowed` survived its mutant: the guard list holds
@@ -366,6 +367,14 @@ session right after the flush.
 
 These are the commands of the two runs of 2026-10-25, before devkit. They
 stay as the record of those runs; a new run uses `devkit mutate` (above).
+
+Step 9.1 (2026-12-06) removed `summary.rs`, `name.rs`, `doc.rs`,
+`render.rs` and `review.rs` of `pent-profile`, `trust.rs` and the profile
+store of `store.rs` in `pent-settings`. The commands and the tables of the
+two runs below still name these files: they are the record of the runs.
+The atomic write and its nonce moved from `trust.rs` to `private_file.rs`,
+with their tests. The text below names `private_file.rs` where the
+survivor still applies, and it drops the survivors of the removed code.
 
 `cargo-mutants` needed no setting in the repository then. It runs the tests of
 the crate that holds the mutant, so a run on one crate does not start the
@@ -506,7 +515,8 @@ The column **before** gives the number of the table above, and the column
 | `pent-profile/src/summary.rs` | 232 | 11 | 4 | 2 |
 | **Total** | **594** | **48** | **24** | **12** |
 
-Each of the twelve survivors is in the list "Equivalent" below. Thus no
+Each of the twelve survivors was in the list "Equivalent" below. Step 9.1
+removed the two of `summary.rs` from that list. Thus no
 mutant of these five files stays that can change a behaviour.
 
 The second run also found seven survivors that the list of the first run
@@ -525,8 +535,8 @@ The seams of the second change:
 
 | File | Seam |
 |---|---|
-| `trust.rs` | `create_new_private_from` takes the source of the names. `create_new_private` keeps the behaviour of today and gives it the names of `temp_names`. |
-| `trust.rs` | `nonce_from` takes the value of the clock. `nonce` reads the clock and calls it. |
+| `trust.rs` (now `private_file.rs`) | `create_new_private_from` takes the source of the names. `create_new_private` keeps the behaviour of today and gives it the names of `temp_names`. |
+| `trust.rs` (now `private_file.rs`) | `nonce_from` takes the value of the clock. `nonce` reads the clock and calls it. |
 | `dns.rs` | `DnsServerConfig::read_resolvers` takes the path of the resolver file. `read_system_resolvers` gives it `/etc/resolv.conf`. |
 | `inspect.rs` | `InspectPorts` holds the two ports of the inspection, with 443 and 80 as the default. `Inspect::for_port_in` takes the value, and `Inspect::for_port` reads the value of the process. |
 | `pent-settings` | The helper program `pent-dirs-probe` prints the pent directories. A test runs it in a child process with the environment that the test wants. |
@@ -542,15 +552,15 @@ The seams of the second change:
    complete, but nothing proved that the proxy calls it.
 
 2. **`canonical_key` could return an empty path**
-   (`trust.rs:247:5`). This function gives the key of an entry in the trust
-   store. With one key for every file, the approval of one profile applies
+   (`trust.rs:247:5`). This function gave the key of an entry in the trust
+   store, which step 9.1 removed. With one key for every file, the approval of one profile applies
    to another profile with the same content, and a profile that the user
    never saw looks `Changed` in place of `Untrusted`.
 
 3. **The name of the temporary file could be a constant**
    (`trust.rs:350:5`, and `trust.rs:353:54` with `&`, which makes the seed
-   always zero). Pent writes the trust store and each profile through a
-   temporary file in the same directory. A name that another process can
+   always zero). Pent writes each rule file through a temporary file in
+   the same directory (`private_file.rs` since step 9.1). A name that another process can
    guess lets that process put a symbolic link there before pent opens it.
    The `O_EXCL` and `O_NOFOLLOW` flags still stop the write, but the
    session then fails in place of working.
@@ -580,32 +590,14 @@ query to the client.
 | Mutant | Why |
 |---|---|
 | `psl.rs:262:26` `||` to `&&` in `wildcard_allowed` | The guard reads `domain.is_empty() \|\| !domain.contains('.') \|\| is_public_suffix(domain)`. A name with no dot is always its own public suffix, so the second test implies the third. The mutant gives `(a && b) \|\| c`, which has the same value for every input. |
-| `summary.rs:934:31` `>` to `<` in `rw_reason` | The line `written > 0 \|\| deleted > 0` is reached only when the line above (`deleted > 0 && written == 0`) was false. With `written == 0` the first line already returned, so `deleted` is zero here and the second test is always false. |
-| `summary.rs:1008:57` `&&` to `\|\|` in `blocked_items` | The test is `access == Execute && !binaries.is_empty()`. Only an `Exec` event makes an `Execute` key, and it always adds the name of the binary. Thus the two tests have the same value. |
 | `dns.rs:326:66`, `dns.rs:499:27`, `dns.rs:499:36`, `dns.rs:500:27`, `dns.rs:861:31`, `dns.rs:864:30`, `inspect.rs:163:17`, `inspect.rs:164:17` (`\|` to `^`) | Each one joins bit fields that do not overlap (`0x80` with `0x0F`, a high byte with a low byte). For disjoint bits, `\|` and `^` give the same result. The second run finds the same mutants at `dns.rs:346:66`, `dns.rs:519:27`, `dns.rs:519:36`, `dns.rs:520:27`, `dns.rs:883:31`, `dns.rs:886:30`, `inspect.rs:227:17` and `inspect.rs:228:17`. |
 | `inspect.rs:162:39` `<<` to `>>` in `Cursor::u24` | The high byte of the 24-bit handshake length is always zero: a TLS record body is at most 16,384 bytes plus the permitted expansion, so the length never reaches 65,536. |
-| `trust.rs:353` `^` to `\|` in `nonce` | The seed is `nanos ^ secs.rotate_left(32)`. The rotation puts the seconds in the bits 32 to 63, and the nanoseconds are below 2^30. The two parts have no common bit, thus `^` and `\|` give the same value. This holds while the clock is below 2^32 seconds, that is before the year 2106. The test of the nonce passes with this mutant, as it must. |
+| `trust.rs:353` (now `private_file.rs`) `^` to `\|` in `nonce` | The seed is `nanos ^ secs.rotate_left(32)`. The rotation puts the seconds in the bits 32 to 63, and the nanoseconds are below 2^30. The two parts have no common bit, thus `^` and `\|` give the same value. This holds while the clock is below 2^32 seconds, that is before the year 2106. The test of the nonce passes with this mutant, as it must. |
 
 ### The two filters that do not hide each other
 
-The first run called `summary.rs:720:57` (`includes`) and
-`summary.rs:822:78` (`wider_exists`) a pair of filters that remove the same
-rules. They are not a pair. The second change took each one away and looked
-at the result.
-
-- `wider_exists` stays. It drops a read below a read-write rule or below an
-  execute rule **before** the grouping. A read that stays counts for the
-  grouping of the directory above it. The test
-  `a_read_below_a_read_write_rule_does_not_widen_a_read_rule` shows the
-  difference: with the filter the profile gets `r ~/.tool/x`, `r ~/.tool/y`
-  and `r ~/.tool/z`; without it the profile gets `r ~/.tool`, which is the
-  whole directory.
-- The read part of `includes` is gone. After `wider_exists` no read rule
-  has a read-write rule or an execute rule above it, thus the condition
-  `narrow == Read && wide != Read` was always false. `hidden` now looks
-  only for the same access above a rule, and it still removes a read-write
-  rule below a read-write rule. The suite of `pent-profile` passes, and a
-  `hidden` that always answers false makes five tests fail.
+This section described two filters of `summary.rs`. Step 9.1 removed the
+file.
 
 ### The survivors that the second run added to the list
 
@@ -613,17 +605,15 @@ at the result.
 |---|---|
 | `dns.rs:322:29` `>` to `>=` in `read_name` | `dns.rs`: `a_name_of_255_wire_bytes_is_accepted_and_256_is_not`. The longest name in wire format is 255 bytes, and the byte of the root label counts. |
 | `dns.rs:409:22` (two mutants) the guard of the length of a reply, `dns.rs:415:35` the QR bit, `dns.rs:447:18` the count of the answer section | `dns.rs`: `the_upstream_reply_gives_the_code_and_only_the_answer_addresses`. The test gives the parser a reply with one answer and one record in the authority section, a message with no QR bit, a message with only a header, and a message that is shorter than a header. |
-| `summary.rs:776:5` `covers_path` with `false`, and `summary.rs:777:9` `\|\|` to `&&` | `summary.rs`: `a_normal_rule_that_covers_a_blocked_path_goes_away`. The mutant `\|\|` to `&&` has the same value as `false`: with `rule == guarded` the rest of the path is empty, and an empty rest does not start with `/`. |
 
 ### The survivors that a test now kills
 
 | Mutant | The test that kills it |
 |---|---|
-| `store.rs:561:23` (the `NotFound` guard of `remove_dir_all`) | `store.rs`: `remove_reports_the_error_when_it_cannot_delete_the_watch_directory`. The test gives the parent of the watch directory the mode `0500`. The deletion then fails with a permission error, not with "not found". The test ends with a line when the user can write such a directory (root). |
-| `trust.rs:331:20` (two mutants), `trust.rs:331:29`, `trust.rs:332:21`, `trust.rs:332:41` (the retry guard of `create_new_private`) | `trust.rs`: `the_next_name_wins_when_the_first_name_exists` and `the_next_name_wins_when_the_first_name_is_a_symbolic_link`. Each test gives the names to `create_new_private_from`, makes the first name exist, and looks at the name that pent takes. `no_free_name_gives_an_error` and `an_error_that_is_not_a_name_conflict_stops_the_retry` hold the two ends of the guard. |
-| `trust.rs:353` `^` to `&` in `nonce` | `trust.rs`: `ten_thousand_nonces_hold_no_duplicate_and_the_low_bits_vary`. The test gives ten thousand values of the clock to `nonce_from`. With the mutant the seed is always zero, and the ten thousand nonces are one value. |
+| `trust.rs:331:20` (two mutants), `trust.rs:331:29`, `trust.rs:332:21`, `trust.rs:332:41` (the retry guard of `create_new_private`) | `private_file.rs` (in `trust.rs` until step 9.1): `the_next_name_wins_when_the_first_name_exists` and `the_next_name_wins_when_the_first_name_is_a_symbolic_link`. Each test gives the names to `create_new_private_from`, makes the first name exist, and looks at the name that pent takes. `no_free_name_gives_an_error` and `an_error_that_is_not_a_name_conflict_stops_the_retry` hold the two ends of the guard. |
+| `trust.rs:353` `^` to `&` in `nonce` | `private_file.rs` (in `trust.rs` until step 9.1): `ten_thousand_nonces_hold_no_duplicate_and_the_low_bits_vary`. The test gives ten thousand values of the clock to `nonce_from`. With the mutant the seed is always zero, and the ten thousand nonces are one value. |
 | `dns.rs`: `read_system_resolvers` and `read_resolvers` with `None` | `dns.rs`: `the_resolver_file_gives_the_resolvers_or_nothing` (a file that is absent, a directory, an empty file, a file with no nameserver line, a file with an address that does not parse, and a good file) and `the_system_resolvers_come_from_the_file_of_the_system`. |
-| `store.rs:100:9`: `PentDirs::from_env`, and `trust.rs:145:9`: `TrustStore::default_path` | `pent-settings/tests/dirs_without_home.rs`: `the_locations_follow_the_home_directory` and `an_absolute_xdg_variable_wins_over_the_home_directory`. Each test runs the helper program in a child process, thus no test changes the environment of the test process. |
+| `store.rs:100:9`: `PentDirs::from_env`, and `trust.rs:145:9`: `TrustStore::default_path` (removed in step 9.1) | `pent-settings/tests/dirs_without_home.rs`: `the_locations_follow_the_home_directory` and `an_absolute_xdg_variable_wins_over_the_home_directory`. Each test runs the helper program in a child process, thus no test changes the environment of the test process. |
 | `inspect.rs:58:9`: `Inspect::for_port` with `None`, for the whole path | `inspect.rs`: `the_proxy_does_not_relay_a_fronted_host`. The test puts the port of the inspection on the port of its own server, thus it needs no port below 1024. |
 
 ### The mutants that the second change removed
@@ -736,8 +726,9 @@ timed out. Of the 6 that stay, 5 need a seam and 1 is equivalent.
    the contract is that the shutdown waits for the tasks.
 
 4. **A name that does not resolve could get the outcome `Denied`**
-   (`proxy.rs:488:21`, which deletes the arm for `DnsResolution`). The
-   watch summary shows a denial as a rule that the user must accept. A
+   (`proxy.rs:488:21`, which deletes the arm for `DnsResolution`). Until
+   step 9.1 the watch summary showed a denial as a rule that the user must
+   accept. A
    name that the policy permits, and that only fails to resolve, must
    not appear as a denial. The new test asks for a name under
    `.invalid` and reads the watch event.
@@ -822,7 +813,7 @@ numbers above are still the numbers of the measurement.
 
 | File | Mutants | Why |
 |---|---:|---|
-| `crates/pent-sandbox/src/*.rs` (`lib.rs`, `config.rs`, `env.rs`, `linux*.rs`) | not counted | The tests of these files start real sandboxes: they unshare namespaces, they mount an overlay and they run a seccomp supervisor. One mutant can leave a mount or a process behind, and the run is slow. This is the largest hole: `linux_overlayfs.rs` and `linux_watch.rs` hold most of the containment. |
+| `crates/pent-sandbox/src/*.rs` (`lib.rs`, `config.rs`, `env.rs`, `linux*.rs`) | not counted | The tests of these files start real sandboxes: they unshare namespaces, they mount FUSE and tmpfs and they run a seccomp supervisor. One mutant can leave a mount or a process behind, and the run is slow. This is the largest hole: `linux.rs`, `linux_fuse.rs` and `linux_watch.rs` hold most of the containment (`linux_overlayfs.rs` until step 9.1). |
 | `crates/pent/src/**` | not counted | The CLI. Its tests are end-to-end: each one starts a child process under the sandbox. |
 | `crates/pent-profile/src/fixture.rs` | not counted | Test data only. A mutant of it changes no behaviour of the product. |
 | `crates/pent-profile/src/lib.rs` | not counted | The module list and the re-exports. |

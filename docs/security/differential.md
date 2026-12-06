@@ -1,21 +1,24 @@
-# Differential tests: the profile, the summary and the kernel
+# Differential tests: the rules and the kernel
 
-Status: review of commit `69cdc99` (2026-10-25). DIFF-1 to DIFF-8 have a
-fix; each section names its commit.
+Status: review of commit `69cdc99` (2026-10-25), and step 9.1 (2026-12-06).
+DIFF-1 to DIFF-8 have a fix; each section names its commit.
 
-Pent describes one policy three times:
+Pent describes one policy two times:
 
-1. **The profile**, a TOML document with paths and domains.
-2. **The summary and the review**, which tell the user what a run needs
-   and what pent blocked.
-3. **The kernel**, which enforces Landlock rules, mounts, a network
+1. **The rules**, TOML files with paths and domains (the profile until
+   step 3.1).
+2. **The kernel**, which enforces Landlock rules, mounts, a network
    namespace and a proxy.
 
-The three descriptions can disagree. A disagreement is dangerous in both
-directions. If the kernel allows more than the profile says, the user
-believes in a limit that does not exist. If the summary reports a block
-that the kernel does not make, the user trusts a protection that is not
-there.
+Until step 9.1 a third description existed: the summary and the review of
+`pent watch`, which told the user what a run needs and what pent blocked.
+Step 9.1 removed them, with their tests (`differential_watch_round_trip.rs`
+and `differential_guard.rs`).
+
+The descriptions can disagree. A disagreement is dangerous. If the kernel
+allows more than the rules say, the user believes in a limit that does not
+exist. If pent reports a refusal that the kernel does not make, the user
+trusts a protection that is not there.
 
 This document holds the result of the differential tests. A test compares
 two descriptions with a real run of the `pent` binary. It does not read the
@@ -26,8 +29,6 @@ code.
 | File | Table | Compares |
 |---|---|---|
 | `crates/pent/tests/differential_profile_kernel.rs` | `FS_CASES` (39 rows) | the rules against the kernel (the profile until step 3.1) |
-| `crates/pent/tests/differential_watch_round_trip.rs` | `WATCH_CASES` (9 rows) | the summary against the kernel |
-| `crates/pent/tests/differential_guard.rs` | `GUARD_CASES` (25 rows) | `classify` against the kernel |
 | `crates/pent/tests/differential_network.rs` | `NET_CASES` (7 rows) | the DNS answer, the proxy and the profile |
 
 The tables are in `crates/pent/tests/common/differential.rs`. A row is one
@@ -46,8 +47,6 @@ absent. `PENT_REQUIRE_ALL_TESTS=1` makes each skip a failure.
 
 ```
 cargo test -p pent --test differential_profile_kernel   -- --include-ignored
-cargo test -p pent --test differential_watch_round_trip -- --include-ignored
-cargo test -p pent --test differential_guard            -- --include-ignored
 cargo test -p pent --test differential_network          -- --include-ignored
 ```
 
@@ -63,13 +62,13 @@ proof of the finding.
 
 | ID | Severity | Which description is wrong | Finding |
 |---|---|---|---|
-| DIFF-1 | Medium | The summary | **Fixed.** A read that the overlay hid was not a recorded denial. |
+| DIFF-1 | Medium | The summary | **Fixed.** A read that the overlay hid was not a recorded denial. Since step 5.3 a refused read is an event of the FUSE server. |
 | DIFF-2 | Medium | The kernel | **Fixed.** A profile entry that named a symbolic link gave access to nothing. |
 | DIFF-3 | Low | The kernel | **Fixed.** A write to a read-only rule worked inside the run. |
 | DIFF-4 | Medium | The kernel | **Fixed.** A `read` rule also gave execute. |
-| DIFF-5 | High | The kernel | **Fixed.** The guard missed a private key behind a symbolic link, and the summary said "blocked". |
-| DIFF-6 | High | The kernel | **Fixed.** The guard missed a private key that the program makes during the run, and the summary said "blocked". |
-| DIFF-7 | High | The summary | **Fixed.** The draft granted a path that the same summary showed as a blocked credential. |
+| DIFF-5 | High | The kernel | **Gone.** The guard missed a private key behind a symbolic link, and the summary said "blocked". Step 9.1 removed the watch guard and the recorder of the files. |
+| DIFF-6 | High | The kernel | **Gone.** The guard missed a private key that the program makes during the run, and the summary said "blocked". Step 9.1 removed the watch guard and the recorder of the files. |
+| DIFF-7 | High | The summary | **Gone.** The draft granted a path that the same summary showed as a blocked credential. Step 9.1 removed the draft. |
 | DIFF-8 | Medium | The summary | **Fixed.** The proxy refused a destination that is not public, and recorded nothing. |
 
 ### DIFF-1 — a read that the overlay hides is not a recorded denial
@@ -78,63 +77,29 @@ proof of the finding.
 `deb8ad3`.
 
 **Test:** `differential_profile_kernel.rs`,
-`diff_1_a_hidden_path_is_not_a_recorded_denial`. The test runs now, and
-the unit test `access_policy_reports_a_path_that_the_overlay_hides` in
-`linux.rs` holds the prediction.
+`diff_1_a_refused_path_is_a_recorded_denial` (since step 9.1; it replaces
+`diff_1_a_hidden_path_is_not_a_recorded_denial`, which read the trace log
+of `pent run --trace`), and
+`diff_1_a_test_of_a_path_gives_the_truth_and_no_denial`. Both tests start
+a pentd in the foreground and read `pent denials`.
 
-The README says that `pent run` records each access that the sandbox
-denies, and that `pent trust NAME --review` groups them into rules. This
-holds for a Landlock denial: the program gets `EACCES`, and pent writes one
-line to `~/.local/state/pent/denied/<name>.jsonl`. It does not hold for a
-path that the overlay hides. The program gets `ENOENT`, the recorder sees
-nothing, and the review never shows the access. The user who debugs a
-program sees "No such file or directory" and gets no hint and no fix.
+**The finding.** The program got `ENOENT` for a path that the overlay
+hid. The recorder saw nothing, and pent recorded no denial. The user who
+debugs a program sees "No such file or directory" and gets no hint and no
+fix. A second form came from a test of a path (`statx`, `access`) with no
+`open`, as the `cat` of uutils does.
 
-The test has a positive control: a read outside the home directory gives a
-Landlock denial, and pent records it. The log then holds `outside.txt` and
-not `secret.txt`.
+**The fix** (`deb8ad3`, and the second form on 2026-10-28). The recorder
+predicted the paths that the overlay hid, and it also trapped the calls
+that test a path.
 
-**The fix.** `AccessPolicy`, the prediction that the recorder of
-`pent run --trace` uses, now holds the overlay mount points and the paths
-that the overlay shows (`AccessPolicy::set_overlay`). A read or an
-execution of a path below a mount point that neither lies in a shown
-subtree nor leads to one gets `Outcome::Denied`, so the event reaches the
-trace log and `~/.local/state/pent/denied/<name>.jsonl`, and
-`pent trust NAME --review` proposes the rule.
-
-A write or a create keeps the Landlock answer: it goes to the upper layer
-and works inside the run, so it is not a denial. The recorder also drops
-a read of a path that does not exist on the host, so a hidden name that
-the child made itself makes no event.
-
-**The second form** (2026-10-28). The fix covered `open` only. The CI
-runners of Ubuntu 26.04 have uutils, the Rust coreutils, and its `cat`
-calls `statx` on the file and stops at `ENOENT`, with no `open`. The
-recorder saw nothing, and the test failed again. Any program that tests a
-path before it opens it has this form. With `--trace`, when the run has an
-overlay, the recorder now also traps the calls that test a path
-(`stat`, `lstat`, `newfstatat`, `statx`, `access`, `faccessat`,
-`faccessat2`; `PROBE_CALLS` in `linux_watch.rs`). It records a denied read
-only for a path that the overlay hides and that the host has: Landlock
-does not control such a test, so no other path gives the program a wrong
-answer. A normal `pent run` and watch mode do not trap these calls. The
-test `diff_1_a_test_of_a_hidden_path_is_a_recorded_denial` used the test
-of the shell (`[ -e ]`), so it did not depend on the `cat` of the
-machine. Its place went to `diff_1_a_test_of_a_path_gives_the_truth_and_no_denial`
-and `diff_1_a_hidden_path_is_not_a_recorded_denial`.
-
-**Since step 5.3** (2026-11-25). FUSE covers the home directory, and a run
-with FUSE areas has no overlay. A test of a path gives the truth ("see" is
-free, section 5.2 of `docs/design/pent.md`), so the second form has no
-hidden path any more. The test is now
-`diff_1_a_test_of_a_path_gives_the_truth_and_no_denial`: the program gets
-`PRESENT`, and pent records no denial for it. A read of the path is still a
-refusal of the FUSE server (AR-3 in `fuse.md`).
-
-**Since step 3.1.** `pent run` writes no denied log, and `pent trust
---review` does not read the refusals of a run. The refusal goes to the
-trace log of the run and to pentd, and `pent denials` shows it. The two
-tests check both, with a pentd in the foreground.
+**Since step 5.3** (2026-11-25). FUSE covers the home directory. Step 9.1
+removed the overlay and the recorder of the files. A refused read of a file in the home
+directory is an event of the FUSE server, and `pent denials` shows it. A
+test of a path gives the truth ("see" is free, section 5.2 of
+`docs/design/pent.md`), so it is no denial: the program gets `PRESENT`,
+and pent records no denial for it. A read of the path is still a refusal
+of the FUSE server (AR-3 in `fuse.md`).
 
 ### DIFF-2 — a profile entry that names a symbolic link gives access to nothing
 
@@ -148,20 +113,21 @@ tests check both, with a pentd in the foreground.
 test runs now. Since step 3.1 the entry is an exact rule on the path of the
 link, and the two rows still pass.
 
-The profile holds `read = ["~/link.txt"]`, and `~/link.txt` is a symbolic
-link to `~/real.txt`. The program reads neither file. The link stays
-visible in the directory listing, and the target is an opaque entry of the
-overlay. The user writes a rule that does nothing, and no message says so.
+The profile held `read = ["~/link.txt"]`, and `~/link.txt` was a symbolic
+link to `~/real.txt`. The program read neither file. The link stayed
+visible in the directory listing, and the target was an opaque entry of
+the overlay. The user wrote a rule that did nothing, and no message said
+so.
 
-A watch run hides the problem: the recorder sees the link and the target,
-so the draft has both entries and the run works. A user who writes the
-profile by hand gets the failure.
-
-**The fix.** `prepare_spawn` resolves each path of the accessible set one
-time, before the overlay starts, and adds the real path to the set. The
-overlay then shows the target, and the Landlock rule of the entry, which
-the child binds by opening the path, reaches the inode of the target. The
+**The fix.** `prepare_spawn` resolved each path of the accessible set one
+time, before the overlay started, and added the real path to the set. The
+overlay then showed the target, and the Landlock rule of the entry, which
+the child binds by opening the path, reached the inode of the target. The
 messages keep the path as the user wrote it.
+
+**Since step 9.1** there is no overlay and no accessible set. The
+Landlock rule of the entry, which the child binds by opening the path,
+reaches the inode of the target, and the two rows still pass.
 
 The row `symlink-the-target-by-its-own-name` changes from `deny` to
 `allow` with this fix. Landlock binds a rule to an inode, so a rule that
@@ -180,22 +146,28 @@ the overlay gave the write back. A directory that the profile names
 keeps the read rights only.
 
 **Test:** `differential_profile_kernel.rs`,
-`diff_3_a_write_to_a_read_only_rule_succeeds_in_the_run`.
+`diff_3_a_write_to_a_read_only_rule_succeeds_in_the_run` (the name keeps
+the form of the finding; the test asserts that the write fails), and the
+table row `read-rule-write`.
 
-The profile holds `read = ["~/ro"]`. The program writes to `~/ro/f.txt`.
-The write returns 0, and every later read in the same run gives the new
-content. The file of the host does not change: the overlay discards the
-write at the end of the run. The table row `read-rule-write` holds that
-part, and it passes.
+The profile held `read = ["~/ro"]`. The program wrote to `~/ro/f.txt`.
+The write returned 0, and every later read in the same run gave the new
+content. The file of the host did not change: the overlay discarded the
+write at the end of the run.
+
+**Since step 9.1** there is no overlay, and the logic of the read-only
+overlay directories went with it. A `read` rule gives no write right, so
+the write fails, and the file of the host and every later read of the
+run keep the old content. The test asserts that the write fails or that
+the content does not change, and that the read works.
 
 The severity is low, because nothing leaves the sandbox. The risk is the
 word "read": a program can change what the other processes of the sandbox
 read, and the user does not expect it.
 
-**The fix.** Give the overlay mount of a `read` entry a lower layer only,
-or add the Landlock right `WRITE_FILE` to the `read_write` entries alone,
-so a write to a `read` entry gives `EACCES`. Then the README can keep the
-word "read".
+The proposal of the review was: give the overlay mount of a `read` entry
+a lower layer only, or add the Landlock right `WRITE_FILE` to the
+`read_write` entries alone, so a write to a `read` entry gives `EACCES`.
 
 ### DIFF-4 — a `read` rule also gives execute
 
@@ -226,123 +198,60 @@ directory is the home directory. The rule now gives
 of its own entry: an `execute` entry, a `read_write` entry on a
 directory, a directory of the `PATH`, a system path or the workspace.
 
-One shape loses the right: a `read_write` entry that names one file.
-Landlock binds a rule to an inode, and the overlay gives such a file a
-new inode at the first write, so the only stable rule for it is the rule
-of the overlay directory. The profile never promised execution for a
-`read_write` entry, and the row `read-write-rule-run` holds the
+Until step 9.1 one shape lost the right: a `read_write` entry that names
+one file. The overlay gave such a file a new inode at the first write.
+Step 9.1 removed the overlay. The row `read-write-rule-run` holds the
 behaviour of a `read_write` entry on a directory.
 
 ### DIFF-5 — the guard misses a private key behind a symbolic link
 
-**Severity:** High. **Wrong description:** the kernel. **Fixed** in `c71b515`.
+**Severity:** High. **Wrong description:** the kernel. **Fixed** in
+`c71b515`. **Gone:** step 9.1 removed the watch guard and the recorder of
+the files.
 
-**Test:** `differential_guard.rs`, `diff_5_a_key_behind_a_symbolic_link`.
-Row `key-through-a-symbolic-link`. The test runs now, and
-`classify_and_the_kernel_agree` holds the row too.
-
-`~/.ssh/linked` is a symbolic link to `~/keystore`. The program reads
-`~/.ssh/linked/id_rsa`. `pent_profile::classify` answers `Credential`, and
-the summary shows the line:
-
-```
-  Blocked by the guard
-    read ~/.ssh/linked/id_rsa  cat (credential)
-```
-
-The program read the key. The kernel blocked nothing: the Linux guard masks
-the direct children of `~/.ssh`, and the real path of the key is below
-`~/keystore`.
-
-The user reads "blocked" and believes in a protection that is not
-there.
-
-**The fix.** A mount covers one inode, so a mask can never cover each
-name that reaches a key.
-
-`plan_guard` puts each `FilesInDir` rule in the list
-`unenforced` of the plan. The supervisor of the recorder sees the
-`openat` before the kernel answers, it classifies the path as the summary
-does, and it refuses the read with `EACCES` (`Judge::denies` in
-`linux_watch.rs`). The masks stay the first layer and have no race; the
-supervisor is the second layer and stops the names that no mask covers.
+`~/.ssh/linked` was a symbolic link to `~/keystore`. The program read
+`~/.ssh/linked/id_rsa`. The summary showed the read as blocked, but the
+guard masked only the direct children of `~/.ssh`, and the real path of
+the key was below `~/keystore`. The fix let the supervisor of the
+recorder refuse such a read (`Judge::denies`). The test was
+`differential_guard.rs`, `diff_5_a_key_behind_a_symbolic_link`.
 
 ### DIFF-6 — the guard misses a private key that the program makes
 
-**Severity:** High. **Wrong description:** the kernel. **Fixed** in `c71b515`.
+**Severity:** High. **Wrong description:** the kernel. **Fixed** in
+`c71b515`. **Gone:** step 9.1 removed the watch guard and the recorder of
+the files.
 
-**Test:** `differential_guard.rs`, `diff_6_a_key_made_during_the_run`. Row
-`key-made-during-the-run`. The test runs now, and
-`classify_and_the_kernel_agree` holds the row too.
-
-The program writes `~/.ssh/id_new` and reads it back. `classify` answers
-`Credential`, and the summary shows the read in the blocked section. The
-program read the content. The Linux guard masks only the children of
-`~/.ssh` that exist when the child starts, so a new name is not masked.
-
-A program that makes a key and reads it back is not a normal program, but a
-program that moves a key into `~/.ssh` and reads it is the same case.
-
-**The fix.** There is nothing to mount over, so the mounts cannot help.
-`plan_guard` puts a rule with no mount in the list `unenforced`, and the
-supervisor refuses the read itself with `EACCES`, as it already refuses a
-write to a guarded path that has no mount. The read side and the write
-side now work the same way.
-
-Another thread of the program can change the path after the supervisor
-reads it, so this layer stops accidents, not a hostile program. The
-masks, which have no race, stay the first layer for each path that exists
-when the child starts. `docs/security/watch-and-profiles.md` names the
-limit of the masks as H-13.
+The program wrote `~/.ssh/id_new` and read it back. The guard masked only
+the children of `~/.ssh` that existed when the child started, so a new
+name was not masked. The fix let the supervisor refuse the read. The test
+was `differential_guard.rs`, `diff_6_a_key_made_during_the_run`.
 
 ### DIFF-7 — the draft grants a path that the summary calls a credential
 
-**Severity:** High. **Wrong description:** the summary.
+**Severity:** High. **Wrong description:** the summary. **Gone:** step 9.1
+removed the summary and the draft.
 
-**Test:** `differential_guard.rs`,
-`diff_7_the_draft_grants_a_blocked_credential`.
-
-The program writes `~/.ssh/id_new` and reads it back. The summary shows the
-same path two times:
-
-```
-  Read-write
-    ~/.ssh/id_new       config file
-  Blocked by the guard
-    read ~/.ssh/id_new  cat (credential)
-```
-
-The section "Read-write" has the default `[a]`, and the section "Blocked by
-the guard" has the default `[n]`. A user who presses Enter two times writes
-a draft with `read_write = ["~/.ssh/id_new"]`. The next `pent run` gives
-read and write access to a private key.
-
-The summary contradicts itself. The design (rule 4 of the grouping) says
-that pent never groups into a directory that a guard rule protects. A file
-directly in such a directory still gets its own rule, and nothing drops a
-rule on a path that `classify` calls a credential.
-
-**The fix.** Run `classify` on each final rule. Move a rule that matches a
-guard rule to the blocked section, and never show it in a normal section.
+The summary showed a new key in `~/.ssh` in a normal section and in the
+blocked section. The draft could then grant read and write access to a
+private key. In the new design an access to a credential is sensitive, and
+its menu has only the exact target (CL-2 and CL-5 in `rules.md`).
 
 ### DIFF-8 — the proxy refuses a destination and records nothing
 
 **Severity:** Medium. **Wrong description:** the summary. **Fixed** in
 `8d1b11f`.
 
-**Test:** `differential_network.rs`,
-`diff_8_a_refused_destination_is_not_recorded`. The test runs now.
+**Test:** `pent-proxy`,
+`proxy::tests::test_enforce_reports_a_refused_private_destination`: in
+enforce mode a refused private destination is a `Denied` event. Until
+step 9.1 the test was `differential_network.rs`,
+`diff_8_a_refused_destination_is_not_recorded`, which read the trace log
+of `pent run --trace`.
 
 The proxy refused a destination that is not public, also for a domain of
-the allowlist. It answered HTTP 400 and recorded nothing. The trace log
-of `pent run --trace` had no line, and
-`~/.local/state/pent/denied/<name>.jsonl` had no item. An address written
-as a number got the same treatment. Since step 3.1, `pent run` writes no
-denied log: the test reads the trace log, and it checks the message
-`see them: pent denials`.
-
-A domain outside the allowlist does reach both files. The test uses that as
-its positive control.
+the allowlist. It answered HTTP 400 and recorded nothing. An address
+written as a number got the same treatment.
 
 The README says that the proxy "rejects destinations that are not public"
 and that the user can set `private_destinations = "allow"`. A user who does
@@ -361,8 +270,7 @@ refused the connection for the wrong reason.
 then reaches the same checks as a tunnel: the allowlist, the private
 address and the `Host` header. Each refusal reports a violation and ends
 with `record.finish(Outcome::Denied)`, as it already did for `CONNECT`,
-so the trace log and the list of the denied accesses both hold the
-destination. The two messages of a destination that is not public now
+so the refusal is an event of the run. The two messages of a destination that is not public now
 carry the fix hint of the setting.
 
 The new head of a forwarded request asks the server to close the
@@ -371,7 +279,7 @@ the destination one time: a connection must carry one request only. A
 plain `http://` URL to a domain of the allowlist now works; before the
 fix it answered 400.
 
-## Where the three descriptions agree
+## Where the descriptions agree
 
 These results are solid. Each one comes from a real run of the `pent`
 binary, three times, alone, on Linux.
@@ -406,25 +314,10 @@ writes each entry as a rule of the same kind (`read`, `write`, `exec`).
 - An empty profile and a profile with only a network rule close the home
   directory and keep the workspace read-write.
 
-**The summary against the kernel (9 of 9 rows).**
-
-Until step 3.1 the round trip held for each row: watch, trust, run, and no
-denial. `pent run` reads no draft now, so the run part is gone. The
-draft has each rule that the program needs, and no rule that the program
-never needed. The rows cover one read, a create and an edit in one
-directory, a write with an atomic rename, a delete, four reads that become
-one directory rule, an execution, the four odd name shapes, a read through
-a symbolic link, and a program that touches nothing.
-
-**`classify` against the kernel (25 of 25 rows on Linux).**
-
-The guard blocks each name shape of a private key, at one and at two levels
-below `~/.ssh`, and also a name with a dot, a plus, brackets or a star in
-it. It blocks the exact credential files and the credential subtrees. It
-blocks the persistence writes: the shell start files, the git config, a
-directory of the `PATH`, the autostart directory, the Python user site and
-the files of pent. It blocks none of the positive controls: a public key,
-`known_hosts`, a plain file and a read of `~/.bashrc`.
+Until step 9.1 two more tables passed: the summary against the kernel
+(9 rows) and `classify` against the kernel (25 rows). Step 9.1 removed
+them with `pent watch`. The guard list stays, and CL-9 in `rules.md`
+holds its locations.
 
 **The three layers of the network (7 of 7 rows).**
 
@@ -442,16 +335,13 @@ the files of pent. It blocks none of the positive controls: a public key,
 
 ## Flakes
 
-None. Each table ran three times alone with `--test-threads=1`. The times
-are stable:
+None. Each table ran three times alone with `--test-threads=1` (2026-10-25,
+before step 9.1 removed the tables of the summary and of `classify`). The
+times are stable:
 
 | Test | Times |
 |---|---|
 | `the_rules_and_the_kernel_agree` (39 rows; `the_profile_and_the_kernel_agree` then) | 3.1 s, 3.2 s, 3.1 s |
-| `the_draft_has_each_rule_that_the_program_needs` | 0.8 s, 0.4 s, 0.4 s |
-| `the_draft_has_no_rule_that_the_program_never_needed` | 0.4 s, 0.4 s, 0.4 s |
-| `a_run_with_the_draft_makes_no_denial` (removed in step 3.1) | 1.4 s, 1.2 s, 1.1 s |
-| `classify_and_the_kernel_agree` (25 rows) | 0.8 s, 0.8 s, 0.8 s |
 | `the_three_layers_of_the_network_agree` (7 rows) | 1.0 s, 1.0 s, 1.0 s |
 
 Each of the eight tests of a disagreement failed in all three runs of

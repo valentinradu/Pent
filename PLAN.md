@@ -1,6 +1,6 @@
 # Plan: the new pent
 
-**Cursor: step 9.1 (remove the old flow). Step 9.5 is done first.** Steps with `[x]` are done. Work on the branch `next`,
+**Cursor: step 9.4 (shared helpers); then step 9.2 (the crates) as the last step of phase 9, because it touches each file.** Steps with `[x]` are done. Work on the branch `next`,
 one commit for each step, and move this cursor when a step is done.
 
 **The way of work.** One commit for each step. Then the user runs
@@ -1027,7 +1027,7 @@ the user, 2026-11-29).
 
 ## Phase 9: remove the old flow
 
-- [ ] **9.1 Remove** `pent watch`, `pent trust`, `pent untrust`,
+- [x] **9.1 Remove** `pent watch`, `pent trust`, `pent untrust`,
   `pent profile`, the review, the drafts, the summary, the trust store,
   `--trace`, overlayfs (`linux_overlayfs.rs`) and the file trap of the
   recorder.
@@ -1052,12 +1052,24 @@ the user, 2026-11-29).
     copy of the summary) and D15. 9.1b removes watch mode, the overlay
     and the file trap of the recorder in `pent-sandbox` (the copy of D4 in
     `linux_watch.rs`, D19, the old normalizers of D20).
+  - Done (2026-12-06): 9.1a (`2f71a62`) and 9.1b (`a2be275`). 9.1b
+    removed watch mode, the overlay and the file trap of the recorder in
+    `pent-sandbox`; the supervisor keeps the Unix socket and loopback
+    control. Tests that 9.1a deleted by mistake came back (`run_cli.rs`,
+    the inherited descriptor). D4, D15 and D19 are closed; D20 waits for
+    9.4. `cargo test --workspace`: 1100 tests pass.
+
 - [ ] **9.2 The crates.** Give `pent-profile` a name that fits its new
   content, for example `pent-rules`. Merge `GuardClass` into the classes
   (audit 7.9, D22).
-- [ ] **9.3 Delete `docs/design/watch.md`,** and the code comments that point
+- [x] **9.3 Delete `docs/design/watch.md`,** and the code comments that point
   to it. Remove the parts of `docs/security/` and `docs/testing/` that
   describe the removed code, and keep each claim that still holds.
+  - Done (2026-12-06): `docs/design/watch.md` and
+    `docs/security/watch-and-profiles.md` are deleted; the claims that
+    still hold moved to `rules.md` (CL-9, CL-10); each report names the
+    tests that hold its claims now, and the gone claims are marked so.
+
 - [ ] **9.4 Shared helpers** (audit 7.9, `docs/audit/code-7.9.md`). One
   helper for each task that the audit found more than once: one domain
   validator and one wildcard type for the proxy and the rules (D7, D8),
@@ -1066,6 +1078,12 @@ the user, 2026-11-29).
   proxy (D12), the policy of the ports on localhost (D16), the remaining
   lexical normalizers (D20), the two `read_optional` (D22), and an
   `AdvisorNote` type for the note of the advisor (D22).
+  - From step 9.1 (2026-12-06): the observe mode of `pent-proxy`
+    (`ProxyPolicy::Observe`) and its trace channel (`TraceEvent`,
+    `violation_tx`, `refusal_reason`), which only watch mode and `--trace`
+    used; `LocalhostPorts` has one variant now and can become a newtype;
+    `classify`, `GuardRule` and `GuardTarget` of `pent-profile` are public
+    but only the classes use them (with step 9.2).
 
 - [x] **9.5 The memory of the FUSE threads** (request of the user,
   2026-12-05). The lib test process of `pent-sandbox` grew past 2.5 GiB,

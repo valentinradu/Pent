@@ -1,10 +1,11 @@
 # The design of pent
 
 This document is the design of pent. It replaces the flow of record, review
-and trust in `docs/design/watch.md`.
+and trust of version 0.2.x.
 
-**Status.** The code (version 0.2.x) still does the old flow. Each part of
-this design replaces a part of the old code. When a part lands, the
+**Status.** Version 0.2.x still does the old flow. On the branch `next`,
+step 9.1 of `PLAN.md` removes the old flow. Each part of this design
+replaces a part of the old code. When a part lands, the
 documents in `docs/security/` and `docs/testing/` change with it.
 
 ## 1. The idea
@@ -211,6 +212,7 @@ create, listing), not at a lookup.
 Grafts and the FUSE server replace overlayfs, its staging directories in
 `/tmp/pent-<uid>`, the flush at the end of a run, and the need for kernel
 6.7 for the whiteouts. They also replace the `openat` trap for file access.
+Step 9.1 removed overlayfs and the trap from the code.
 
 ## 6. The network, Unix sockets and ports on localhost
 
@@ -469,17 +471,17 @@ command = ["sh", "-c", "notify-send -A open=Open pent \"$PENT_PENDING programs n
 | `pent check` | Show what the kernel gives (Landlock, user namespaces, FUSE, the PID namespace). |
 | `pent config init`, `show`, `edit` | The global settings. |
 
-These commands go: `pent watch`, `pent trust`, `pent untrust`, `pent profile`
-and the review. `--trace` goes too: pentd and `pent monitor` show the events
-of each session.
+Step 9.1 removed these commands: `pent watch`, `pent trust`,
+`pent untrust`, `pent profile` and the review. It removed `--trace` too:
+pentd and `pent monitor` show the events of each session.
 
 ## 14. Measured facts
 
 All measurements ran on a Ryzen 5 5600G (12 threads) with Linux 7.3.3, on
 2026-11-21 and 2026-11-22.
 
-**The `openat` trap** (`pent run --trace` traps every path call and makes an
-event), the best of three rounds:
+**The `openat` trap** (`pent run --trace` of version 0.2.x traps every path
+call and makes an event), the best of three rounds:
 
 | Workload | Native | `pent run` | `pent run --trace` |
 |---|---:|---:|---:|

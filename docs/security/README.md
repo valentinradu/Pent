@@ -9,8 +9,7 @@ result.
 | [linux-sandbox.md](linux-sandbox.md) | The Linux filesystem and process sandbox of `pent run` |
 | [containment.md](containment.md) | The private directories, the PID namespace, the `connect(2)` supervisor and the guard |
 | [network.md](network.md) | The proxy, the DNS server and the network namespace |
-| [watch-and-profiles.md](watch-and-profiles.md) | The recorder, the guard, the summary, the review and the profile store |
-| [rules.md](rules.md) | The rule model, the classes and the rule files of the new design (branch `next`) |
+| [rules.md](rules.md) | The rule model, the classes, the guard list and the rule files of the new design (branch `next`) |
 | [protocol.md](protocol.md) | The messages and the codec of `pentd.sock` (branch `next`) |
 | [pentd.md](pentd.md) | The daemon, its socket, its lock and its holds (branch `next`) |
 | [run.md](run.md) | The rules in `pent run`: the key, the chain of deciders, the grants and the events (branch `next`) |
@@ -36,26 +35,26 @@ code of the branch:
   FUSE areas of phase 5. `pent run` covers each directory outside the base
   with FUSE, the server applies the grants, and an access that no rule
   decides asks a question (step 5.4).
-- `pent run` no longer reads profiles or the trust store. The other reports
-  still describe the sandbox, the proxy and the supervisor of `pent run`,
-  and the flow of version 0.2.x (`pent watch`, `pent trust`). This flow
-  still runs on `next`, and its tests still pass. Phase 9 of `PLAN.md`
-  removes it, and the reports of the removed code go with it.
+- The other reports describe the sandbox, the proxy and the supervisor of
+  `pent run`. Step 9.1 of `PLAN.md` removes the flow of version 0.2.x
+  (`pent watch`, `pent trust`, `pent profile`, the review and `--trace`)
+  from `next`. The report of that flow is gone, and the claims that still
+  hold moved to [rules.md](rules.md) (CL-9, CL-10).
 
 ## The threat model
 
 Pent runs a program that the user does not fully trust, for example an AI
 coding agent. The program is hostile. It wants to:
 
-- read files that the profile does not allow (credentials);
-- write files that the profile does not allow, or make code that runs later
+- read files that the rules do not allow (credentials);
+- write files that the rules do not allow, or make code that runs later
   (a shell start file, an autostart entry, a binary in a directory of `PATH`);
 - run code outside the sandbox;
-- send data to a host that the profile does not allow;
-- change its own profile, so that the next run has more access.
+- send data to a host that the rules do not allow;
+- change its own rules, so that the next run has more access.
 
 Pent is a guard-rail, not a prison. The README says this too. A kernel bug,
-or a vulnerability in a program that the profile allows, defeats pent.
+or a vulnerability in a program that the rules allow, defeats pent.
 
 ## How to read a test
 

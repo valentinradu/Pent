@@ -32,7 +32,7 @@ toolchain: pent builds with the stable toolchain of rustup.
 
 ```bash
 nix develop
-devkit fuzz draft_roundtrip 150       # one target, 150 s
+devkit fuzz rule_file 150             # one target, 150 s
 devkit fuzz "hostname rule_file" 150  # two targets
 devkit fuzz --replay                  # each corpus one time, then stop
 devkit fuzz --help
@@ -95,13 +95,13 @@ Each target ran for 150 seconds.
 
 | Crate | Target | What it reads | Inputs |
 |-------|--------|---------------|-------:|
-| `pent-profile` | `draft_roundtrip` | A document with rules that hold any text. `render_draft_with` writes the draft, `ProfileDoc::parse` reads it back. | 593,950 |
-| `pent-profile` | `doc_parse` | The text of a profile file or of a draft. The target parses it, renders it again, and parses the result. | 3,361,758 |
-| `pent-profile` | `draft_reasons` | The text of a draft. `Reasons::from_draft` reads the comment of each rule, and the reason must survive a new render. | 2,700,133 |
-| `pent-profile` | `event_line` | One line of the watch log. `WatchEvent::from_json_line` reads it, and the event must encode back to the same line. | 9,466,281 |
 | `pent-proxy` | `hostname` | A host name. `normalize_hostname` must give a name that follows the rules, and the function must be idempotent. | 13,213,320 |
 | `pent-proxy` | `domain_filter` | A pattern and a list of names. A wildcard must match only a name below its suffix. | 3,007,962 |
-| | | **Total** | **32,343,404** |
+| | | **Total** | **16,221,282** |
+
+Step 9.1 (2026-12-06) removed four targets of `pent-profile` with the
+code that they read: `draft_roundtrip`, `doc_parse`, `draft_reasons` and
+`event_line`. Their records went with them.
 
 The parsers of `pent-proxy` are private, so a fuzz
 target cannot reach them without a change to the production code. The task
@@ -196,7 +196,6 @@ the source of each module), so a normal `cargo test` stays short.
 | `pent-proxy/src/inspect.rs` | `inspect_properties` | The inspector finds the server name of a well-formed ClientHello; it never reports a name that is not in the record; a full record is always complete, so the read always stops; the `Host` reader never reports an IP address. |
 | `pent-proxy/src/filter.rs` | `filter_properties` | A normalized name follows the rules and the normalization is idempotent; a wildcard matches only a name below its suffix. |
 | `pent-proxy/src/netaddr.rs` | `netaddr_properties` | The IPv4 ranges are the documented ones, checked against a second table with plain arithmetic; every boundary of every range holds; the IPv4-mapped and the NAT64 forms keep the class of their IPv4 address. |
-| `pent-profile/src/render.rs` | `render_properties` | A draft parses back to the same document and holds no control character; the profile text is safe for the terminal; `safe_lines` escapes every control character except the newline; a TOML string parses back to its rule. |
 | `pent-profile/src/event.rs` | `event_properties` | One event is one line, and the line reads back as the same event; a line that a program changed gives an error or the same event. |
 
 The generator of each module builds a message that looks like the real
@@ -243,9 +242,7 @@ count only the lines above the first `#[cfg(test)]` of each file.
 
 | File | Lines with no test |
 |------|-------------------:|
-| `pent-profile/src/doc.rs` | 0 |
 | `pent-profile/src/event.rs` | 0 |
-| `pent-profile/src/render.rs` | 0 |
 | `pent-proxy/src/filter.rs` | 0 |
 | `pent-proxy/src/netaddr.rs` | 0 |
 | `pent-proxy/src/inspect.rs` | 1 |
@@ -253,8 +250,9 @@ count only the lines above the first `#[cfg(test)]` of each file.
 | `pent-proxy/src/proxy.rs` | 26 |
 | `pent-proxy/src/dns.rs` | 44 |
 
-Before the new tests the same files had 0, 4, 10, 0, 5, 0, 5, 29, 27 and 86
-lines with no test.
+Before the new tests the same files had 4, 0, 5, 0, 5, 29, 27 and 86
+lines with no test. Step 9.1 removed `doc.rs` and `render.rs` from the
+table.
 
 ### The gaps that the run found, by kind
 
@@ -283,7 +281,6 @@ that runs when an attacker is at work.
 | Where | The function | State |
 |-------|--------------|-------|
 | `server.rs` | `ProxyHandle::allowlist`, `connections_accepted_ref`, `dropped_trace_events`, `add_domain`. `add_domain` changes the allowlist of a running proxy, so it is a security function. | Closed |
-| `render.rs` | `Warnings::is_empty`, `Reasons::is_empty`. | Closed |
 | `event.rs` | `PathVisitor::expecting`. | Closed |
 
 **A branch of a security decision that no test reaches.**
@@ -318,7 +315,7 @@ that runs when an attacker is at work.
   without a change to the production code.
 - **`pent-sandbox` below 80%.** `linux_landlock.rs` (43% of lines),
   `linux_proxynet.rs` (45%), `linux.rs` (68%) and `linux_overlayfs.rs`
-  (75%) hold the kernel calls. Their uncovered parts are the error paths of
+  (75%; step 9.1 removed it) hold the kernel calls. Their uncovered parts are the error paths of
   `landlock(2)`, `mount(2)` and `unshare(2)`, which need a kernel that
   refuses the call. Another change owns these files, so this run did not
   touch them.
@@ -328,14 +325,12 @@ that runs when an attacker is at work.
   They are not parsers and not security decisions.
 - **The fuzz corpora.** The run keeps no corpus in the repository. Each
   target starts from an empty corpus and reaches the numbers above in 150
-  seconds. A longer run with a stored corpus would go deeper into
-  `doc_parse` and `draft_roundtrip`, which are the two slowest targets.
+  seconds. A longer run with a stored corpus would go deeper.
 
 ## The tests that this change adds
 
 ### The fuzz targets
 
-- `crates/pent-profile/fuzz/fuzz_targets/{draft_roundtrip,doc_parse,draft_reasons,event_line}.rs`
 - `crates/pent-proxy/fuzz/fuzz_targets/{hostname,domain_filter}.rs`
 
 Since step 7.9b, these files are in `fuzz/fuzz_targets/`.
@@ -348,7 +343,6 @@ Since step 7.9b, these files are in `fuzz/fuzz_targets/`.
 - `pent-proxy/src/filter.rs`, `mod filter_properties`: two properties and
   the two tests of FUZZ-3.
 - `pent-proxy/src/netaddr.rs`, `mod netaddr_properties`: four properties.
-- `pent-profile/src/render.rs`, `mod render_properties`: four properties.
 - `pent-profile/src/event.rs`, `mod event_properties`: two properties.
 
 `pent-proxy/src/test_support.rs` and `pent-profile/src/fixture.rs` hold the
@@ -384,9 +378,6 @@ seeded generator `Rng` and the function `rounds`.
 - `event.rs`: `the_outcome_of_each_kind_of_event`,
   `a_path_of_another_type_names_both_forms`,
   `a_path_object_without_bytes_is_an_error`.
-- `render.rs`: `each_note_has_its_own_text`,
-  `a_blocked_item_names_its_access`,
-  `the_empty_checks_answer_for_both_cases`.
 
 ### One test that this change repairs
 

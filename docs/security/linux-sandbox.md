@@ -9,7 +9,7 @@ The host is NixOS, Linux 7.1, Landlock ABI 6, with unprivileged user
 namespaces and no root.
 
 The tests are in `crates/pent/tests/security_linux_sandbox.rs`. Each test runs
-the real `pent` binary with a trusted profile in an isolated `HOME` and XDG
+the real `pent` binary with its rule files in an isolated `HOME` and XDG
 directory. Each test makes its own victim resource. A test skips with a
 message when the sandbox or `python3` is not available.
 
@@ -71,10 +71,10 @@ thread of the child could change it. The code is
    the child when the child has its own namespace, and refuses it with
    `--network unrestricted` (NET-4 in `docs/security/network.md`).
 
-The control needs the supervisor, so `pent run` starts the recorder also
-without `--trace`. Without `--trace` the filter traps only these calls
-and the recorder makes no event. The cost is one notification for each
-such call of the child.
+The control needs the supervisor, so `pent run` always starts it. The
+filter traps only these calls and `connect(2)` to a loopback address
+(step 9.1 removed the trap of the file calls). The cost is one
+notification for each such call of the child.
 
 **The family.** The filter does not refuse `socket(AF_UNIX, ...)` any
 more: the child makes a socket of that family for its own use, and the
@@ -156,8 +156,7 @@ Pent binds back only what the session needs:
 - each directory of `PATH` whose canonical target is inside a system path
   (LS-6);
 - the system paths: `/run/current-system`, `/run/booted-system`,
-  `/run/wrappers/bin` and the graphics drivers of NixOS;
-- the mount points of the overlay, and the write targets of the watch guard.
+  `/run/wrappers/bin` and the graphics drivers of NixOS.
 
 A tmpfs hides its mount point, so the child opens an `O_PATH` descriptor of
 each source before the tmpfs mounts and binds from `/proc/self/fd/<n>`. The
@@ -184,8 +183,7 @@ needs a field in `pent-settings`, a CLI flag and a profile key, and the
 bind-back list already covers the case that a user needs (a workspace or a
 configured path under `/tmp`).
 
-The mask of the overlay staging root and of `/run/user/<uid>` is not needed
-any more: a tmpfs covers both. A mask on a path that the tmpfs removed would
+The mask of `/run/user/<uid>` is not needed any more: a tmpfs covers it. A mask on a path that the tmpfs removed would
 fail, so pent drops each mask that a private tmpfs already hides.
 
 **The evidence.** `test_tmp_not_shared_with_host`,
@@ -247,40 +245,22 @@ What this changes, and how pent keeps it correct:
   dies, the stub gets `SIGKILL`, PID 1 gets `SIGKILL` (a signal from an
   ancestor namespace is forced, and a forced `SIGKILL` reaches the init of a
   namespace), and the kernel then ends the whole namespace.
-- **The seccomp recorder.** `SECCOMP_IOCTL_NOTIF_RECV` gives the PID in the
-  PID namespace of the **reader**, and the reader is the supervisor thread of
-  pent, in the host namespace. The supervisor reads `/proc/<pid>` and
-  `process_vm_readv` from the host side, so each event stays correct and
+- **The seccomp supervisor.** `SECCOMP_IOCTL_NOTIF_RECV` gives the PID in
+  the PID namespace of the **reader**, and the reader is the supervisor
+  thread of pent, in the host namespace. The supervisor reads `/proc/<pid>`
+  and `process_vm_readv` from the host side, so each call that it controls
   names the right process.
-- **The overlay subreaper.** Orphans of the command now reparent to PID 1 of
-  the namespace, not to pent. Pent still becomes a child subreaper, but
-  teardown finds no descendant: the command and all of its processes are
-  gone when the stub exits. The final flush then runs right away.
+- **The orphans.** Orphans of the command reparent to PID 1 of the
+  namespace, not to pent. When the command exits, PID 1 exits, and the
+  kernel ends each orphan.
 - **The proxy listeners.** The command makes them in the new network
   namespace and sends them to pent over a socket pair, as before. Each
   supervisor closes every descriptor that it inherited, so the error pipe of
   `Command::spawn` ends and the spawn returns.
 
-Watch mode takes the PID namespace too. The first reason against it does
-not hold: the seccomp filter goes to each descendant, and
-`SECCOMP_IOCTL_NOTIF_RECV` names the task in the PID namespace of the
-reader, which is pent on the host. Thus an orphan that PID 1 of the
-sandbox adopts still makes events, and each event names the right
-process.
-
-The second reason does hold, and the fix is one line of policy. In run
-mode PID 1 exits with the command, and the kernel then ends every other
-process of the namespace. In watch mode that would end an orphan before
-it makes its events. Thus PID 1 of a watch run waits for the remaining
-processes before it exits, at most five seconds (`Orphans::Wait` in
-`linux.rs`). Five seconds is the limit that the CLI already gives to the
-last events of a watch run. A run without an orphan waits not at all: the
-first `waitpid` with `WNOHANG` gives `ECHILD`.
-
-The evidence for watch mode: `watch_proc_shows_only_the_sandbox` and
-`watch_keeps_the_events_of_a_double_forked_grandchild` in
-`crates/pent-sandbox/src/linux_watch.rs`, next to the older
-`watch_keeps_the_events_of_an_orphan`.
+Until step 9.1 watch mode took the PID namespace too, and its PID 1 waited
+for the orphans (`Orphans::Wait`). Step 9.1 removed watch mode and that
+wait.
 
 **The evidence.** `test_proc_cmdline_of_host_process_denied`,
 `test_background_process_does_not_outlive_pent`,
@@ -335,7 +315,7 @@ namespace of the grandchild, so the probe changes nothing.
 
 Where the answer is `ProcIsolation::Shared`, pent runs the command without
 the PID namespace and without the private `proc`, and it never fails the
-run. `pent run`, `pent watch` and `pent check` each print the same four
+run. `pent run` and `pent check` each print the same four
 lines:
 
 ```
@@ -356,10 +336,11 @@ finding do not:
 
 - The command sees each process of the container and reads
   `/proc/<pid>/cmdline` of a neighbour.
-- The exit status of the command waits for a background process of the
-  command. Pent is the child subreaper of the orphans, and the teardown
-  waits for them, because no PID 1 of a namespace ends them. No process of
-  the session survives the run, as before; only the wait is longer.
+- No PID 1 of a namespace ends a background process of the command. Until
+  step 9.1 pent was the child subreaper of the orphans, and the teardown
+  of the overlay waited for them and ended them. Step 9.1 removed that
+  teardown, so here an orphan of the command goes to the init of the
+  container.
 
 **The evidence.** `hidden_proc_paths` reads the layout of the host from the
 content of `/proc/self/mountinfo`, and the unit tests give it the layout of
@@ -380,10 +361,8 @@ and the same tests run and pass outside a container.
 
 Since step 5.3 the base has a second half: each directory outside it is a
 FUSE area. Landlock gives all rights on each FUSE root, and the FUSE server
-applies the same grants (`fuse.md`, AR-1 to AR-8). A run with FUSE areas
-has no overlay, so the overlay claims of this report hold only for a run
-with no area (`FuseAreas::Listed` with an empty list). Phase 9 removes the
-overlay.
+applies the same grants (`fuse.md`, AR-1 to AR-8). Step 9.1 removed the
+overlay, which a run with no FUSE area used before.
 
 The base is what each run gets with no rule and no question (section 4 of
 `docs/design/pent.md`). Step 4.1 adds three items and removes one.
@@ -445,7 +424,7 @@ canonical target is inside a system path (`SYSTEM_PATHS`: `/usr/bin`,
 `/usr/sbin`, `/bin`, `/sbin`, `/usr/lib`, `/usr/share`, `/etc`,
 `/nix/store`, `/run/current-system`, `/run/wrappers/bin`). A link such as
 `~/.nix-profile/bin` reaches `/nix/store` and stays. `/usr/local/bin`
-does not stay. The summary of `pent watch` uses the same list.
+does not stay.
 
 The directory of the command itself still gets read and execute
 (`binary_grant_dirs`), so `pent run claude` starts with no rule; phase 5
@@ -500,8 +479,7 @@ rule for its next run.
 **The fix.** The sandbox hides the config and the state directory of pent
 (`pent_file_dirs`) with an empty, read-only tmpfs in each enforced run,
 as it hides the runtime directory. A write there fails with EROFS. A
-directory that a private tmpfs or the overlay of the home directory hides
-already gets no mask: it is not there for the child. The
+directory that a private tmpfs hides already gets no mask: it is not there for the child. The
 pent class of the chain refuses each such access before the flags. `.pent`
 of the working directory and of the workspace stays read-only also under
 `--write`, because a run without `-w` can still get write access to the
@@ -526,31 +504,24 @@ gives no file.
 `the_unified_cgroup_comes_from_the_line_of_cgroup_v2` and
 `the_limit_files_come_from_the_cgroup_and_its_parents`.
 
-## The mounts of the watch guard
+## The mounts of the watch guard (removed)
 
-Watch mode does not sandbox the program; it records what the program does
-and blocks the dangerous accesses with mounts (see
-`docs/security/watch-and-profiles.md`).
+Watch mode did not sandbox the program: it recorded what the program did
+and blocked the dangerous accesses with mounts (`plan_guard`). Step 9.1
+removed watch mode, the guard mounts and the recorder of the files.
 
-**H-13 — fixed.** A `GuardTarget::FilesInDir` rule matches a file at any
-depth below its directory, and the pattern can be a name prefix (`id_`) or a
-name suffix (`*_rsa`, `*.pem`, `*.key`). `plan_guard` enumerated only the
-direct children of the directory, so a key in a subdirectory got no mount:
-the summary and the review called the read blocked, but the kernel let it
-through. `plan_guard` now walks the tree, down to `GUARD_WALK_DEPTH` levels
-and `GUARD_WALK_ENTRIES` entries, and matches with `GuardRule::matches` (the
-same function that `classify` uses), so the mounts cover exactly the rules
-that the recorder reports. The walk does not follow a symbolic link: it
-reads the type of each entry with `symlink_metadata`, so a link in the
-directory is not a way out.
-
-The doc comment of `GuardTarget::FilesInDir` in `crates/pent-profile`
-names the limits of the walk: the depth, and the files that exist when the
-child starts.
+**H-13 — gone with the mounts.** `plan_guard` enumerated only the direct
+children of a `GuardTarget::FilesInDir` directory, so a key in a
+subdirectory got no mount (fixed in `842ad66`). The mounts are gone. The
+classes of pentd use `GuardRule::matches`, which matches a file at any
+depth below the directory, so such an access is sensitive (CL-2 and CL-3
+in [rules.md](rules.md)).
 
 **H-14 — fixed.** `guard_rules_with` moved only the `PentFiles` rules to
 the XDG directories of the session. Now each rule below `.config` and
-`.local/state` follows the roots of the user (`918b6db`).
+`.local/state` follows the roots of the user (`918b6db`). CL-9 in
+[rules.md](rules.md) holds it, with
+`p4_persistence_rules_follow_the_xdg_config_directory`.
 
 ## Verified defenses
 

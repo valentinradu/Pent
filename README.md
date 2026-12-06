@@ -8,7 +8,7 @@ while it runs, and it remembers your answer.
 
 > **Status:** this README describes the new design
 > ([docs/design/pent.md](docs/design/pent.md)). Version 0.2.x still uses the
-> old flow of `pent watch` and `pent trust`.
+> old flow. On the branch `next`, step 9.1 removed the old flow.
 
 ## Quick start
 

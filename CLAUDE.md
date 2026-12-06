@@ -7,8 +7,9 @@ License: MIT.
 
 - **The design:** `docs/design/pent.md`. It is the target for all work.
 - **The state of the code:** version 0.2.x still does the old flow
-  (`pent watch` → `pent trust` → `pent run`, see `docs/design/watch.md`).
-  The work replaces it part by part. When a part lands, update
+  (`pent watch` → `pent trust` → `pent run`). On `next`, the old flow is
+  removed since step 9.1 of `PLAN.md`. The work replaces the old code part
+  by part. When a part lands, update
   `docs/security/` and `docs/testing/` with it, so that each claim keeps a
   true test.
 - **Do not add code for another platform.**
@@ -16,10 +17,12 @@ License: MIT.
 ## Crates
 
 ```
-pent          the CLI: run, watch, trust, profile, config, check, daemon (pentd)
-pent-profile  watch events, profile files, the guard list, summary, review, psl
-pent-settings pent.toml (PentConfig), the profile store, the trust store
-pent-sandbox  namespaces, Landlock, overlayfs, the seccomp supervisor
+pent          the CLI: run, monitor, allow, deny, skip, questions, denials,
+              rules, config, check, daemon (pentd)
+pent-profile  events, the rules, the rule files, the classes, the protocol,
+              the guard list, psl
+pent-settings pent.toml (PentConfig), the rule store
+pent-sandbox  namespaces, Landlock, FUSE, the seccomp supervisor
 pent-proxy    DNS server, SOCKS5 and HTTP CONNECT proxy
 ```
 

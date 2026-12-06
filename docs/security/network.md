@@ -203,8 +203,8 @@ and the filter permits the family again:
   namespace, and the child gets `EACCES` with `--network unrestricted`,
   where the names of the host are in reach.
 
-Each decision makes the same event as the connect path, so watch mode
-proposes the socket and `pent run --trace` reports the denial. The tests
+Each decision makes the same event as the connect path, so `pent denials`
+shows the refusal. The tests
 are `child_cannot_reach_a_host_abstract_unix_socket`,
 `without_a_socket_rule_a_path_is_refused_but_the_unix_family_stays` and
 `an_abstract_address_is_refused_without_a_network_namespace` in
@@ -337,18 +337,9 @@ End to end (`crates/pent/tests/security_network_e2e.rs`):
   connection. Another port of the host stays out of reach, and an
   explicit `--network blocked` closes the listed port too.
   (`a_listed_localhost_port_reaches_the_host_and_no_other_port`)
-- `pent run --trace` records a refused port in the denied log, and the
-  trace log names the flag.
-  (`a_refused_localhost_port_is_recorded_with_trace`)
-- A default watch run opens each port of the host, but the watch guard
-  keeps the port of the Docker API closed and marks it as blocked.
-  (`watch_blocks_a_control_port`)
 - A host port that does not take the connection does not stop the other
   connections of the sandbox: the supervisor waits for it on a thread of
   its own. (`a_slow_host_port_does_not_stop_other_connections`)
-- A default watch run reaches a port of the host and records it, and a
-  server of the program itself makes no event.
-  (`watch_reaches_and_records_a_localhost_port`)
 - The child cannot reach a host abstract Unix socket, and it does reach
   its own. The new network namespace isolates the abstract socket
   namespace. (`child_cannot_reach_a_host_abstract_unix_socket`)
@@ -436,9 +427,9 @@ inherent ones above, and these:
   protocol works; a datagram protocol that waits for an answer does not.
 - A port of `network.localhost` is a grant to whatever listens on that
   port of the host. The supervisor connects to the port; it does not know
-  the service. The review never selects a port by default. The watch
-  guard blocks the known control ports (`pent_profile::CONTROL_PORTS`),
-  but another port can also run code on the host.
+  the service. A known control port (`pent_profile::CONTROL_PORTS`) is
+  sensitive, so its question carries a warning (CL-4 in `rules.md`), but
+  another port can also run code on the host.
 - The supervisor compares the address of the connection with the
   listening sockets of the child. A socket on `::` with `IPV6_V6ONLY`
   looks like a socket that takes IPv4 too, so a connection to
@@ -449,10 +440,8 @@ inherent ones above, and these:
   opens that port.
 - Only TCP reaches the loopback of the host. A UDP socket stays in the
   namespace of the child.
-- A default watch run opens each port on localhost, so a program can give
-  its work to a service on the host, and pent records only the requests.
-  The interface of `opencode` does this with `opencode serve --service`:
-  a watch run of `opencode` recorded 142 events, all of the interface.
-  The banner, the summary, the draft and the item of each reached port
-  say that pent does not record that program. The same port in a profile
-  lets `pent run` drive that program with all the rights of the user.
+- A rule or a flag for a port on localhost lets a program give its work
+  to a service on the host, and pent sees only the connection. The
+  interface of `opencode` does this with `opencode serve --service`. Such
+  a port lets `pent run` drive that service with all the rights of the
+  user.
