@@ -235,8 +235,6 @@ fn strictness(class: &Class) -> u8 {
     }
 }
 
-/// `path` with the links of its longest existing ancestor resolved, and the
-/// rest as it is. A path with no existing ancestor stays as it is.
 /// Return true if `path` is `/`, the home directory `home` or a parent of
 /// it, in the form as written or with the links resolved: a protected path
 /// there would hide the whole home directory from each sandbox.
@@ -247,6 +245,11 @@ pub(crate) fn hides_home(path: &Path, home: &Path) -> bool {
         .any(|p| home.starts_with(p) || home_real.starts_with(p))
 }
 
+/// `path` with the links of its longest existing ancestor resolved, and the
+/// rest as it is. A path with no existing ancestor stays as it is.
+///
+/// This is not [`pent_profile::PathForms`]: a protected path need not
+/// exist, and its ancestor can still be a link to the home directory.
 fn resolve(path: &Path) -> PathBuf {
     for ancestor in path.ancestors() {
         if let Ok(real) = std::fs::canonicalize(ancestor) {

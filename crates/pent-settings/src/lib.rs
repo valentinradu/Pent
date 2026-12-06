@@ -281,6 +281,58 @@ pub fn expand_home(path: &Path) -> PathBuf {
     expand_tilde(path, dirs::home_dir().as_deref())
 }
 
+/// Expand a leading `~` component in `path` to the home directory of the
+/// user, then make a relative result absolute against `base`.
+///
+/// An absolute path stays as it is, and an empty path gives `base`. Only
+/// the component `~` expands: `~user` is a relative name. When the home
+/// directory is not known, `~` stays and the path joins `base`. The
+/// function does not remove `..` and reads nothing from the file system.
+#[must_use]
+pub fn expand_and_join(path: &Path, base: &Path) -> PathBuf {
+    expand_and_join_with(path, dirs::home_dir().as_deref(), base)
+}
+
+/// [`expand_and_join`] with the home directory `home`.
+fn expand_and_join_with(path: &Path, home: Option<&Path>, base: &Path) -> PathBuf {
+    let expanded = expand_tilde(path, home);
+    if expanded.as_os_str().is_empty() {
+        // `Path::join` with an empty path adds a separator at the end.
+        return base.to_path_buf();
+    }
+    base.join(expanded)
+}
+
+/// The home directory of the child of a run.
+///
+/// `run_home` is the `HOME` of the environment of the run (from `--env` or
+/// from the environment of pent). It wins when it is set; else the home
+/// directory of the user applies. A relative `HOME` of the run names a
+/// directory below `cwd`, the working directory of the child, as it does
+/// for the programs of the child. An empty `HOME` of the run, or a home
+/// directory of the user that is not absolute, gives `None`. The function
+/// reads nothing from the file system.
+///
+/// The FUSE area, the classes of pentd and the agent sockets of the mask
+/// all use this function, so they agree on one directory.
+#[must_use]
+pub fn child_home(run_home: Option<&str>, cwd: &Path) -> Option<PathBuf> {
+    child_home_with(run_home, dirs::home_dir(), cwd)
+}
+
+/// [`child_home`] with the home directory of the user `user_home`.
+fn child_home_with(
+    run_home: Option<&str>,
+    user_home: Option<PathBuf>,
+    cwd: &Path,
+) -> Option<PathBuf> {
+    match run_home {
+        Some("") => None,
+        Some(home) => Some(cwd.join(home)),
+        None => user_home.filter(|home| home.is_absolute()),
+    }
+}
+
 /// Expand a leading `~` component in `path` to `home`.
 ///
 /// The path does not change when `home` is `None` or when the first component
@@ -751,12 +803,7 @@ impl PentConfig {
     pub fn resolve_relative_paths(&mut self, base: &Path) {
         let home = dirs::home_dir();
         for mount in &mut self.sandbox.mounts {
-            let expanded = expand_tilde(&mount.path, home.as_deref());
-            mount.path = if expanded.is_relative() {
-                base.join(expanded)
-            } else {
-                expanded
-            };
+            mount.path = expand_and_join_with(&mount.path, home.as_deref(), base);
         }
     }
 
@@ -1181,6 +1228,65 @@ mod tests {
             PathBuf::from("~/a"),
             "the path stays when the home directory is not known"
         );
+    }
+
+    /// [`expand_and_join`] expands `~`, keeps an absolute path and joins a
+    /// relative path to the base.
+    #[test]
+    fn expand_and_join_expands_the_tilde_and_joins_a_relative_path() {
+        let home = Some(Path::new("/home/u"));
+        let base = Path::new("/ws");
+        let join = |p: &str| expand_and_join_with(Path::new(p), home, base);
+        assert_eq!(join("~").as_os_str(), "/home/u");
+        assert_eq!(join("~/x"), PathBuf::from("/home/u/x"));
+        assert_eq!(join("/abs/x"), PathBuf::from("/abs/x"));
+        assert_eq!(join("rel/x"), PathBuf::from("/ws/rel/x"));
+        assert_eq!(
+            join("~other/x"),
+            PathBuf::from("/ws/~other/x"),
+            "only the component \"~\" expands"
+        );
+        assert_eq!(
+            join("").as_os_str(),
+            "/ws",
+            "an empty path gives the base, with no separator at the end"
+        );
+        assert_eq!(
+            join("../up").as_os_str(),
+            "/ws/../up",
+            "the function does not remove `..`"
+        );
+        assert_eq!(
+            expand_and_join_with(Path::new("~/x"), None, base),
+            PathBuf::from("/ws/~/x"),
+            "without a home directory the `~` stays"
+        );
+    }
+
+    /// The `HOME` of the run wins over the home directory of the user. A
+    /// relative `HOME` of the run is below the working directory of the
+    /// child.
+    #[test]
+    fn child_home_takes_the_home_of_the_run_first() {
+        let user = || Some(PathBuf::from("/home/u"));
+        let cwd = Path::new("/ws");
+        assert_eq!(
+            child_home_with(Some("/run/h"), user(), cwd),
+            Some(PathBuf::from("/run/h"))
+        );
+        assert_eq!(child_home_with(None, user(), cwd), user());
+        assert_eq!(
+            child_home_with(Some("h"), user(), cwd),
+            Some(PathBuf::from("/ws/h")),
+            "a relative HOME of the run is below the working directory"
+        );
+        assert_eq!(
+            child_home_with(Some(""), user(), cwd),
+            None,
+            "an empty HOME of the run is no home directory"
+        );
+        assert_eq!(child_home_with(None, Some(PathBuf::from("rel")), cwd), None);
+        assert_eq!(child_home_with(None, None, cwd), None);
     }
 
     /// [`expand_home`] expands a leading `~` and keeps every other path.

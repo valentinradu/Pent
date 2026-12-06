@@ -125,10 +125,7 @@ pub(crate) async fn run(args: RunArgs, cwd: PathBuf) -> Result<(), CliError> {
     let mut env_map = build_run_env(&args.env);
     // The home directory of the environment of the program: the FUSE area,
     // the classes and the questions in pentd use it.
-    let run_home = env_map
-        .get("HOME")
-        .map(PathBuf::from)
-        .or_else(dirs::home_dir);
+    let run_home = pent_settings::child_home(env_map.get("HOME").map(String::as_str), &cwd);
     // After the settings and the rules: a run that fails on them starts no
     // pentd.
     let classes = run_classes(
@@ -143,7 +140,7 @@ pub(crate) async fn run(args: RunArgs, cwd: PathBuf) -> Result<(), CliError> {
     let written_workspace = args
         .workspace
         .as_deref()
-        .map(|dir| cwd.join(pent_settings::expand_home(dir)));
+        .map(|dir| pent_settings::expand_and_join(dir, &cwd));
     let decider = std::sync::Arc::new(make_decider(
         &args,
         &cwd,
@@ -409,7 +406,7 @@ fn workspace_of_run(workspace: Option<&Path>, cwd: &Path) -> Option<pent_profile
 }
 
 fn resolve_workspace(dir: &Path, cwd: &Path) -> Result<PathBuf, CliError> {
-    let path = cwd.join(pent_settings::expand_home(dir));
+    let path = pent_settings::expand_and_join(dir, cwd);
     let fail = |source| CliError::Workspace {
         path: path.clone(),
         source,
@@ -499,12 +496,7 @@ pub(crate) fn unix_socket_paths(
 ) -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = Vec::new();
     let mut add = |entry: &Path| {
-        let path = pent_settings::expand_home(entry);
-        let path = if path.is_absolute() {
-            path
-        } else {
-            workspace.join(path)
-        };
+        let path = pent_settings::expand_and_join(entry, workspace);
         if !out.contains(&path) {
             out.push(path);
         }

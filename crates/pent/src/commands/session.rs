@@ -2,7 +2,7 @@
 //! signal relay, the wait for the child, the event forwarders, the cleanup
 //! and the exit.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Duration;
 
 use pent_proxy::ExternalListeners;
@@ -433,8 +433,7 @@ pub(crate) fn is_broad_workspace(workspace: &Path) -> bool {
     if workspace.parent().is_none() {
         return true;
     }
-    std::env::var_os("HOME").is_some_and(|home| {
-        let home = PathBuf::from(home);
+    dirs::home_dir().is_some_and(|home| {
         workspace == home || std::fs::canonicalize(&home).is_ok_and(|h| workspace == h)
     })
 }

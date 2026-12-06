@@ -831,17 +831,9 @@ impl FlagLists<'_> {
             workspace: None,
         };
         let paths = |p: &Path| -> Vec<RulePath> {
-            let p = pent_settings::expand_home(p);
-            let written = if p.is_absolute() {
-                p
-            } else {
-                workspace.join(p)
-            };
-            let real = std::fs::canonicalize(&written)
-                .ok()
-                .filter(|real| *real != written);
-            std::iter::once(written)
-                .chain(real)
+            pent_profile::PathForms::of(pent_settings::expand_and_join(p, workspace))
+                .into_paths()
+                .into_iter()
                 .filter_map(|p| RulePath::new(p).ok())
                 .collect()
         };

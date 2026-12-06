@@ -66,10 +66,10 @@ use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::os::fd::{AsRawFd, OwnedFd, RawFd};
 use std::os::unix::ffi::OsStrExt;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 
-use pent_profile::{Outcome, ProcessInfo, WatchEvent};
+use pent_profile::{lexical_normal, Outcome, ProcessInfo, WatchEvent};
 
 use crate::linux_unixconn::{UnixAddr, UnixDecision};
 use crate::SandboxError;
@@ -330,35 +330,19 @@ fn native_filter() -> Result<Vec<libc::sock_filter>, SandboxError> {
 
 // ── Paths (pure helpers) ────────────────────────────────────────────────────
 
-/// Remove `.` and `..` and repeated slashes from the absolute `path`, without
-/// a look at the filesystem.
-fn normalize(path: &Path) -> PathBuf {
-    let mut out = PathBuf::from("/");
-    for c in path.components() {
-        match c {
-            Component::Normal(n) => out.push(n),
-            Component::ParentDir => {
-                out.pop();
-            }
-            Component::RootDir | Component::CurDir | Component::Prefix(_) => {}
-        }
-    }
-    out
-}
-
 /// Make the raw path `raw` absolute. `base` gives the directory for a
 /// relative path (the working directory).
 fn resolve_path(raw: &[u8], base: impl FnOnce() -> Option<PathBuf>) -> Option<PathBuf> {
     let raw = Path::new(OsStr::from_bytes(raw));
     if raw.is_absolute() {
-        return Some(normalize(raw));
+        return Some(lexical_normal(raw));
     }
     let base = base()?;
     if !base.is_absolute() {
         return None; // for example "pipe:[123]" or "anon_inode:..."
     }
     let rel = raw.strip_prefix("/").unwrap_or(raw);
-    Some(normalize(&base.join(rel)))
+    Some(lexical_normal(&base.join(rel)))
 }
 
 /// Return the `Tgid` field of the text of `/proc/<tid>/status`.
@@ -2750,16 +2734,6 @@ mod tests {
     }
 
     // ── Flags and paths ────────────────────────────────────────────────────
-
-    #[test]
-    fn normalize_removes_dots() {
-        assert_eq!(
-            normalize(Path::new("/a/./b//c/../d")),
-            PathBuf::from("/a/b/d")
-        );
-        assert_eq!(normalize(Path::new("/../..")), PathBuf::from("/"));
-        assert_eq!(normalize(Path::new("/a/b/")), PathBuf::from("/a/b"));
-    }
 
     #[test]
     fn resolve_uses_the_base_only_for_relative_paths() {

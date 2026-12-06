@@ -369,17 +369,14 @@ pub(crate) struct AccessPolicy {
 
 impl RuleSink for AccessPolicy {
     fn add_rule(&mut self, path: &Path, access: u64) {
+        let forms = pent_profile::PathForms::of(path);
         // Landlock skips a rule for a path that does not exist.
-        let Ok(real) = std::fs::canonicalize(path) else {
-            if self.keep_missing {
-                self.rules.push((path.to_path_buf(), access));
-            }
+        if forms.real().is_none() && !self.keep_missing {
             return;
-        };
-        if real != path {
-            self.rules.push((path.to_path_buf(), access));
         }
-        self.rules.push((real, access));
+        for form in forms.into_paths() {
+            self.rules.push((form, access));
+        }
     }
 }
 
@@ -1074,20 +1071,18 @@ pub(crate) fn base_path_dirs(path_env: &str) -> Vec<PathBuf> {
     let roots: Vec<PathBuf> = SYSTEM_PATHS
         .iter()
         .map(PathBuf::from)
-        .flat_map(|p| {
-            let real = std::fs::canonicalize(&p).ok();
-            std::iter::once(p).chain(real)
-        })
+        .flat_map(|p| pent_profile::PathForms::of(p).into_paths())
         .collect();
     let mut dirs: Vec<PathBuf> = Vec::new();
     for dir in crate::env::resolve_path_dirs_from(path_env) {
-        let Ok(real) = std::fs::canonicalize(&dir) else {
+        let forms = pent_profile::PathForms::of(dir);
+        let Some(real) = forms.real() else {
             continue;
         };
         if !roots.iter().any(|root| real.starts_with(root)) {
             continue;
         }
-        for path in [dir, real] {
+        for path in forms.into_paths() {
             if !dirs.contains(&path) {
                 dirs.push(path);
             }
@@ -2255,27 +2250,17 @@ const RESOLV_DIR_MODE: libc::mode_t = 0o755;
 const RESOLV_FILE_MODE: libc::mode_t = 0o644;
 
 /// Join the target of a symbolic link to the directory of the link and
-/// remove each `.` and `..` component.
+/// remove each `.` and `..` component ([`pent_profile::lexical_normal`]).
 ///
 /// The function reads nothing from the file system. A `..` after the root
-/// stays at the root, as the kernel also does.
+/// stays at the root, as the kernel also does. The chain starts at an
+/// absolute path, so each link here is absolute.
 fn join_link_target(link: &Path, target: &Path) -> PathBuf {
-    use std::path::Component;
     let joined = match link.parent() {
         Some(dir) if target.is_relative() => dir.join(target),
         _ => target.to_path_buf(),
     };
-    let mut out = PathBuf::new();
-    for part in joined.components() {
-        match part {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                out.pop();
-            }
-            other => out.push(other.as_os_str()),
-        }
-    }
-    out
+    pent_profile::lexical_normal(&joined)
 }
 
 /// Return true when a private tmpfs of [`PRIVATE_DIRS`] covers `path`.
@@ -2450,14 +2435,10 @@ fn pent_file_dirs() -> Vec<PathBuf> {
     })
 }
 
-/// Return the home directory of the child.
+/// Return the home directory of the child (see
+/// [`pent_settings::child_home`]).
 fn child_home(config: &SandboxConfig) -> Option<PathBuf> {
-    config
-        .env
-        .get("HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(PathBuf::from))
-        .filter(|p| p.is_absolute())
+    pent_settings::child_home(config.env.get("HOME").map(String::as_str), &config.cwd)
 }
 
 /// Return the agent sockets of [`HOME_AGENT_SOCKETS`] that exist in the home
@@ -3118,14 +3099,7 @@ pub(crate) fn spawn_linux(
     // writes each file in place.
     let areas: Vec<PathBuf> = if enforce {
         match &config.file_areas {
-            crate::FuseAreas::OutsideBase => {
-                let home = config
-                    .env
-                    .get("HOME")
-                    .map(PathBuf::from)
-                    .or_else(dirs::home_dir);
-                default_fuse_areas(home.as_deref())
-            }
+            crate::FuseAreas::OutsideBase => default_fuse_areas(child_home(config).as_deref()),
             crate::FuseAreas::Listed(list) => list.clone(),
         }
     } else {

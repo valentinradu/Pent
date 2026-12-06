@@ -11,6 +11,8 @@
 //! - [`context`]: the facts of a question (the chain of processes, the
 //!   working directory, the earlier accesses).
 //! - [`place`]: the descriptions of known places, paths and domains.
+//! - [`path`]: a path as written and with its links resolved, and the
+//!   lexical normal form of a path.
 //! - [`event`]: the event type that each layer of the sandbox emits (the
 //!   FUSE server, the supervisor, the proxy).
 //! - [`localhost`]: the names and addresses of the loopback, and the ports
@@ -26,6 +28,7 @@ pub mod context;
 pub mod event;
 pub mod guard;
 pub mod localhost;
+pub mod path;
 pub mod place;
 pub mod protocol;
 pub mod psl;
@@ -48,6 +51,7 @@ pub use guard::{
     classify, guard_rules, guard_rules_with, name_matches, GuardAccess, GuardRule, GuardTarget,
 };
 pub use localhost::{control_port, is_localhost_name, is_loopback, LocalhostPorts, CONTROL_PORTS};
+pub use path::{lexical_normal, PathForms};
 pub use place::{describe_place, tool_root};
 pub use protocol::{
     Advice, AgentReason, Answer, Ask, BadCode, BadReason, Deadline, DeadlineTooLong, DecidedBy,

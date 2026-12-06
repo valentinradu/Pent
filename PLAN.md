@@ -1095,6 +1095,10 @@ the user, 2026-11-29).
     refuse `*`, `**`, a wildcard over a public suffix and a label with `-`
     at an edge, as the rules did. The fuzz records of `hostname` and
     `domain_filter` are stale.
+  - 9.4c done (2026-12-06): `child_home` (D9), `expand_and_join` (D10),
+    `PathForms` (D11) and `lexical_normal` (D20). A relative `HOME` of the
+    run now counts below the working directory for the classes and the
+    agent sockets, which makes both stricter.
 
 - [x] **9.5 The memory of the FUSE threads** (request of the user,
   2026-12-05). The lib test process of `pent-sandbox` grew past 2.5 GiB,

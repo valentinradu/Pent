@@ -22,9 +22,9 @@ the text says so.
 | D6 | The codec of a line, twice (`protocol.rs`, `agent.rs`), and three line readers, of which the client of `agent.sock` had no limit. | **Fixed.** One codec (`encode_frame`, `decode_frame`) with the version of each socket; one bounded reader (`daemon::read_line`) for both ends of both sockets. AG-7. |
 | D7 | Two types for a domain wildcard (`DomainWidth` of the rules, `PatternKind` of the proxy) and three matchers. | **Fixed in step 9.4:** one wildcard type and one matcher, `DomainWidth` and `DomainWidth::covers` of the rules, for the proxy too. |
 | D8 | Three domain validators with other rules: the proxy took `_dmarc.example.com`, the rules refused it, and the access got a refusal with no question. | **Fixed:** a label of `DomainName` may hold `_`. RU-5, `rule::tests::a_domain_name_is_normalized_and_checked`. One validator for all: `DomainName` since step 9.4. A label that starts or ends with `-` is still refused with no question: it is no valid host name, and the refusal is safe. |
-| D9 | The home directory of the child, computed in five ways. | **Step 9.4.** |
-| D10 | "Expand `~`, then join a relative path with a base", five times. | **Step 9.4.** |
-| D11 | The path as written and its resolved form, built in several places. | **Step 9.4.** |
+| D9 | The home directory of the child, computed in five ways. | **Fixed in step 9.4:** one function, `pent_settings::child_home`, for the FUSE area, the classes and the agent sockets. |
+| D10 | "Expand `~`, then join a relative path with a base", five times. | **Fixed in step 9.4:** one helper, `pent_settings::expand_and_join`. |
+| D11 | The path as written and its resolved form, built in several places. | **Fixed in step 9.4:** one type, `pent_profile::PathForms`. |
 | D12 | The parse of `host:port` and of IPv6 brackets, four times in the proxy and the settings. | **Fixed in step 9.4:** one parser, `pent_profile::parse_authority`. |
 | D13 | The HTTP parse of the advisor (replies) and of the proxy (requests). | **Kept:** other direction, other trust; only a byte search is shared. |
 | D14 | The trace log printed a program name and a path raw; the parser of a note and the check of a model name refused control characters, not the format characters that `safe` escapes. | **Fixed.** `format_trace_line` escapes each text (RN-29); `pent_profile::is_unsafe_char` is public, and the note and the model name use it (AD-11). |
@@ -33,7 +33,7 @@ the text says so.
 | D17 | The check of the user of a peer, twice (`pentd.sock`, `agent.sock`), and a raw `libc::getuid`. | **Fixed:** `daemon::is_same_user` and `current_uid`. AG-8 has a test now. |
 | D18 | Two equal `errno` helpers in the sandbox. | **Fixed:** the graft helper uses the one of `linux_unixconn`. `errno_now` (default `EPERM`) is kept on purpose. |
 | D19 | The `open_how` struct twice (graft, overlayfs). | **Step 9.1:** the overlayfs copy goes. |
-| D20 | Three lexical normalizers of a path. | **Step 9.1** for the copies of the old flow, step 9.4 for the rest. |
+| D20 | Three lexical normalizers of a path. | **Fixed in step 9.4:** one normalizer, `pent_profile::lexical_normal`; `RulePath::new` keeps its own check, because a rule refuses `..` and a socket address may hold it. |
 | D21 | `FsOp` to `FileKind` by hand in two places. The search took them for inverses; they are not: the open of FUSE maps a list to a read on purpose. | **Fixed:** `impl From<FsOp> for FileKind`; the map of FUSE has a comment. |
 | D22 | Lower value: two `read_optional` with other policies; two connects to pentd; two wrappers of `getrandom`; `GuardClass` beside `Sensitive`; `AgentReason` for the reason of the agent and the note of the advisor. | `read_optional` and an `AdvisorNote` type: **step 9.4.** `GuardClass`: **step 9.2.** The connects and `getrandom` (two crates): **kept.** |
 
