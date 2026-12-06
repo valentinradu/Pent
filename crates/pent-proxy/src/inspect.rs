@@ -922,7 +922,7 @@ mod inspect_properties {
             if let Some(found) = extract_sni(&record) {
                 checked = checked.saturating_add(1);
                 // An empty name is a name of zero bytes in the extension.
-                // `normalize_hostname` rejects it, so the proxy blocks it.
+                // The parse of `DomainName` refuses it, so the proxy blocks it.
                 assert!(
                     found.is_empty() || record.windows(found.len()).any(|w| w == found.as_bytes()),
                     "the inspector reported the name {found:?}, which is not in the record"

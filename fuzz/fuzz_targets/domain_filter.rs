@@ -22,7 +22,7 @@ fuzz_target!(|data: &[u8]| {
         return;
     };
     let patterns = filter.patterns();
-    let Some(&compiled) = patterns.first() else {
+    let Some(compiled) = patterns.first() else {
         return;
     };
 
@@ -31,18 +31,19 @@ fuzz_target!(|data: &[u8]| {
             DomainMatch::Blocked => {}
             DomainMatch::Exact(matched) => {
                 assert_eq!(
-                    matched, compiled,
+                    &matched, compiled,
                     "the exact match {matched:?} is not the pattern {compiled:?}"
                 );
             }
             DomainMatch::Wildcard { domain, .. } => {
                 // A wildcard pattern must only match a name below its
-                // suffix. `*` and `**` have no suffix: they match a bare
-                // name and every name.
+                // suffix. The filter refuses `*` and `**`, so each wildcard
+                // has a base.
                 let suffix = compiled.trim_start_matches('*');
-                if suffix.is_empty() {
-                    continue;
-                }
+                assert!(
+                    suffix.len() > 1,
+                    "the wildcard {compiled:?} has no base"
+                );
                 assert!(
                     domain.ends_with(suffix) && domain.len() > suffix.len(),
                     "the pattern {compiled:?} matched {domain:?}, which is not below it"

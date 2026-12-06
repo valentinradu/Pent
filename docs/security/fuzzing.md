@@ -90,8 +90,10 @@ the documented form, does not read the warning, and believes that the rule
 is active.
 
 The run also wrote down two forms that the documentation does not name:
-`*` allows every name of one label, and `**` allows every name. The test
-`the_catch_all_patterns_allow_everything_below_them` holds them.
+`*` allowed every name of one label, and `**` allowed every name. Since
+step 9.4 the proxy and the rules share one wildcard type (`DomainWidth`),
+which refuses both, and the test `the_catch_all_patterns_are_refused`
+holds that.
 
 **The fix.** Remove the line from the documentation, or accept the form.
 

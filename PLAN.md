@@ -1089,6 +1089,12 @@ the user, 2026-11-29).
     (`pent_profile::LocalhostPorts`, D16); one parser of `host:port`
     (`pent_profile::parse_authority`, D12), stricter on port 0, a signed
     port, IPv6 without brackets and brackets around a name.
+  - 9.4b done (2026-12-06): one domain validator (`DomainName`) and one
+    wildcard type with one matcher (`DomainWidth::covers`) for the rules,
+    the classes and the proxy (D7, D8). The allowlist and `--allow` now
+    refuse `*`, `**`, a wildcard over a public suffix and a label with `-`
+    at an edge, as the rules did. The fuzz records of `hostname` and
+    `domain_filter` are stale.
 
 - [x] **9.5 The memory of the FUSE threads** (request of the user,
   2026-12-05). The lib test process of `pent-sandbox` grew past 2.5 GiB,

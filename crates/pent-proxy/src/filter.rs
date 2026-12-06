@@ -1,11 +1,17 @@
 //! Domain allowlist filtering with wildcard support.
 #![allow(unreachable_pub)]
 //!
-//! Matches domains against a configured allowlist. Supports:
+//! Matches domains against a configured allowlist. Each entry is a
+//! [`DomainWidth`] of `pent-profile`, the type of the rules, and the filter
+//! uses its matcher ([`DomainWidth::covers`]). Thus the allowlist and the
+//! rules give the same answer for each name. The forms:
 //! - Exact matches: `api.anthropic.com`
 //! - Wildcard subdomains: `*.github.com` (matches `api.github.com`, `raw.github.com`)
-//! - Any depth: `**.example.com` (matches `a.b.example.com`). A pattern with
-//!   two wildcards (`*.*.example.com`) is refused (FUZZ-3).
+//! - Any depth: `**.example.com` (matches `a.b.example.com`).
+//!
+//! The filter refuses a pattern with two wildcards (`*.*.example.com`,
+//! FUZZ-3), a wildcard with no base (`*`, `**`), and a wildcard that covers
+//! a public suffix (`*.com`, `*.github.io`).
 //!
 //! # Matching Rules
 //!
@@ -18,130 +24,7 @@
 
 use std::collections::HashSet;
 
-/// The maximum length of a domain name in its text form, without the trailing dot.
-const MAX_NAME_LEN: usize = 253;
-
-/// The maximum length of one label in a domain name.
-const MAX_LABEL_LEN: usize = 63;
-
-/// An error for a domain name or a domain pattern that is not valid.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum DomainNameError {
-    /// The name is empty.
-    #[error("the domain name is empty")]
-    Empty,
-
-    /// The name contains characters that are not ASCII.
-    ///
-    /// The proxy does not include an IDNA library. Write internationalized
-    /// names in their punycode (`xn--`) form.
-    #[error("the domain name {0:?} contains non-ASCII characters; use the punycode (xn--) form")]
-    NonAscii(String),
-
-    /// The name contains a character that is not permitted in a host name.
-    #[error("the domain name {name:?} contains the character {ch:?}, which is not permitted")]
-    InvalidCharacter {
-        /// The name that has the problem.
-        name: String,
-        /// The character that is not permitted.
-        ch: char,
-    },
-
-    /// The name contains an empty label (for example `a..b`).
-    #[error("the domain name {0:?} contains an empty label")]
-    EmptyLabel(String),
-
-    /// A label in the name is longer than 63 bytes.
-    #[error("the domain name {0:?} contains a label that is longer than 63 bytes")]
-    LabelTooLong(String),
-
-    /// The name is longer than 253 bytes.
-    #[error("the domain name {0:?} is longer than 253 bytes")]
-    TooLong(String),
-
-    /// A wildcard is in a position that is not permitted.
-    #[error("the pattern {0:?} has a wildcard in a position that is not permitted")]
-    InvalidWildcard(String),
-}
-
-/// Lowercase the ASCII name and remove one trailing dot.
-///
-/// Returns an error if the name contains characters that are not ASCII.
-fn fold_name(name: &str) -> Result<String, DomainNameError> {
-    if !name.is_ascii() {
-        return Err(DomainNameError::NonAscii(name.to_string()));
-    }
-    let lower = name.to_ascii_lowercase();
-    let folded = lower.strip_suffix('.').unwrap_or(&lower);
-    if folded.is_empty() {
-        return Err(DomainNameError::Empty);
-    }
-    if folded.len() > MAX_NAME_LEN {
-        return Err(DomainNameError::TooLong(folded.to_string()));
-    }
-    Ok(folded.to_string())
-}
-
-/// Validate one label of a host name that is already in lowercase.
-fn check_label(name: &str, label: &str) -> Result<(), DomainNameError> {
-    if label.is_empty() {
-        return Err(DomainNameError::EmptyLabel(name.to_string()));
-    }
-    if label.len() > MAX_LABEL_LEN {
-        return Err(DomainNameError::LabelTooLong(name.to_string()));
-    }
-    if let Some(ch) = label
-        .chars()
-        .find(|c| !(c.is_ascii_alphanumeric() || *c == '-' || *c == '_'))
-    {
-        return Err(DomainNameError::InvalidCharacter {
-            name: name.to_string(),
-            ch,
-        });
-    }
-    Ok(())
-}
-
-/// Normalize a host name for the allowlist check and for resolution.
-///
-/// The function lowercases ASCII letters and removes one trailing dot.
-/// It rejects names that are not ASCII, empty labels, labels longer than
-/// 63 bytes, names longer than 253 bytes, and characters other than letters,
-/// digits, `-` and `_`.
-///
-/// The proxy checks and resolves the same normalized string. Thus the
-/// allowlist decision always applies to the name that the proxy resolves.
-///
-/// # Errors
-/// Returns a [`DomainNameError`] if the name is not a valid host name.
-pub fn normalize_hostname(name: &str) -> Result<String, DomainNameError> {
-    let folded = fold_name(name)?;
-    for label in folded.split('.') {
-        check_label(&folded, label)?;
-    }
-    Ok(folded)
-}
-
-/// Normalize an allowlist pattern.
-///
-/// The rules are the same as for [`normalize_hostname`], but the function also
-/// removes the whitespace at the two ends. The first label can be `*` or `**`.
-fn normalize_pattern(pattern: &str) -> Result<String, DomainNameError> {
-    let folded = fold_name(pattern.trim())?;
-    if folded == "*" {
-        return Ok(folded);
-    }
-    for (index, label) in folded.split('.').enumerate() {
-        if index == 0 && (label == "*" || label == "**") {
-            continue;
-        }
-        if label.contains('*') {
-            return Err(DomainNameError::InvalidWildcard(folded.clone()));
-        }
-        check_label(&folded, label)?;
-    }
-    Ok(folded)
-}
+use pent_profile::{DomainName, DomainNameError, DomainWidth};
 
 /// Result of a domain match check.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -179,125 +62,16 @@ impl DomainMatch {
     }
 }
 
-/// Compiled domain pattern for efficient matching.
-#[derive(Debug, Clone)]
-pub struct DomainPattern {
-    /// Normalized pattern string.
-    pattern: String,
-
-    /// Pattern type for matching.
-    kind: PatternKind,
-}
-
-/// Type of domain pattern.
-#[derive(Debug, Clone)]
-enum PatternKind {
-    /// Exact domain match.
-    Exact,
-
-    /// Single-level wildcard (`*.example.com`).
-    SingleWildcard {
-        /// The suffix after the wildcard (e.g., `.example.com`).
-        suffix: String,
-    },
-
-    /// Multi-level wildcard (`**.example.com`).
-    MultiWildcard {
-        /// The suffix after the wildcard.
-        suffix: String,
-    },
-}
-
-impl DomainPattern {
-    /// Parse a pattern string into a compiled pattern.
-    ///
-    /// # Arguments
-    /// * `pattern` - Pattern string (e.g., `*.github.com`)
-    ///
-    /// # Errors
-    /// Returns a [`DomainNameError`] if the pattern is not a valid domain
-    /// pattern (for example, if it contains characters that are not ASCII).
-    pub fn parse(pattern: &str) -> Result<Self, DomainNameError> {
-        let normalized = normalize_pattern(pattern)?;
-
-        let kind = if let Some(rest) = normalized.strip_prefix("**") {
-            PatternKind::MultiWildcard {
-                suffix: rest.to_string(), // includes the leading dot
-            }
-        } else if let Some(rest) = normalized.strip_prefix('*') {
-            // `rest` is empty for the "*" pattern.
-            PatternKind::SingleWildcard {
-                suffix: rest.to_string(), // includes the leading dot
-            }
-        } else {
-            PatternKind::Exact
-        };
-
-        Ok(Self {
-            pattern: normalized,
-            kind,
-        })
-    }
-
-    /// Check if a domain matches this pattern.
-    ///
-    /// # Arguments
-    /// * `domain` - Domain to check (e.g., `api.github.com`)
-    ///
-    /// # Returns
-    /// `true` if the domain matches the pattern
-    #[cfg(test)]
-    pub fn matches(&self, domain: &str) -> bool {
-        normalize_hostname(domain).is_ok_and(|normalized| self.matches_normalized(&normalized))
-    }
-
-    /// Check a domain that [`normalize_hostname`] has normalized.
-    fn matches_normalized(&self, normalized: &str) -> bool {
-        match &self.kind {
-            PatternKind::Exact => normalized == self.pattern,
-            PatternKind::SingleWildcard { suffix } => {
-                if suffix.is_empty() {
-                    // "*" matches any single-label domain
-                    !normalized.contains('.')
-                } else {
-                    // *.example.com matches sub.example.com but not a.b.example.com
-                    normalized
-                        .strip_suffix(suffix.as_str())
-                        .is_some_and(|rest| !rest.is_empty() && !rest.contains('.'))
-                }
-            }
-            PatternKind::MultiWildcard { suffix } => {
-                // **.example.com matches any subdomain depth
-                normalized
-                    .strip_suffix(suffix.as_str())
-                    .is_some_and(|rest| !rest.is_empty())
-            }
-        }
-    }
-
-    /// Get the normalized pattern string.
-    #[must_use]
-    pub fn pattern(&self) -> &str {
-        &self.pattern
-    }
-
-    /// Returns true if this is an exact match pattern.
-    #[must_use]
-    pub const fn is_exact(&self) -> bool {
-        matches!(self.kind, PatternKind::Exact)
-    }
-}
-
 /// Domain filter with compiled allowlist patterns.
 ///
 /// Efficiently checks domains against a list of allowed patterns.
 /// Thread-safe and can be shared across async tasks.
 pub struct DomainFilter {
-    /// Compiled patterns for matching.
-    patterns: Vec<DomainPattern>,
+    /// The widths of the allowlist, in the order of the entries.
+    widths: Vec<DomainWidth>,
 
-    /// Set of normalized exact match domains for O(1) lookup.
-    exact_matches: HashSet<String>,
+    /// The names of the exact widths, for a lookup in O(1).
+    exact_matches: HashSet<DomainName>,
 }
 
 impl DomainFilter {
@@ -354,14 +128,14 @@ impl DomainFilter {
     /// Create a filter with no patterns.
     fn empty() -> Self {
         Self {
-            patterns: Vec::new(),
+            widths: Vec::new(),
             exact_matches: HashSet::new(),
         }
     }
 
     /// Check if a domain matches the allowlist.
     ///
-    /// The filter normalizes the domain with the same rules as the patterns.
+    /// The filter normalizes the domain with the rules of [`DomainName`].
     /// A domain that is not a valid host name is blocked.
     ///
     /// # Arguments
@@ -373,21 +147,25 @@ impl DomainFilter {
     /// * `DomainMatch::Blocked` - Domain is not allowed
     #[must_use]
     pub fn matches(&self, domain: &str) -> DomainMatch {
-        let Ok(normalized) = normalize_hostname(domain) else {
-            return DomainMatch::Blocked;
-        };
+        domain
+            .parse::<DomainName>()
+            .map_or(DomainMatch::Blocked, |name| self.matches_name(&name))
+    }
 
+    /// Check a name that is already in normal form against the allowlist.
+    #[must_use]
+    pub fn matches_name(&self, name: &DomainName) -> DomainMatch {
         // Check exact matches first (O(1) lookup)
-        if self.exact_matches.contains(&normalized) {
-            return DomainMatch::Exact(normalized);
+        if self.exact_matches.contains(name) {
+            return DomainMatch::Exact(name.to_string());
         }
 
         // Check wildcard patterns
-        for pattern in &self.patterns {
-            if !pattern.is_exact() && pattern.matches_normalized(&normalized) {
+        for width in &self.widths {
+            if !width.is_exact() && width.covers(name) {
                 return DomainMatch::Wildcard {
-                    domain: normalized,
-                    pattern: pattern.pattern().to_string(),
+                    domain: name.to_string(),
+                    pattern: width.to_string(),
                 };
             }
         }
@@ -403,51 +181,39 @@ impl DomainFilter {
         self.matches(domain).is_allowed()
     }
 
+    /// Return true if the allowlist permits `name`.
+    #[must_use]
+    pub fn allows(&self, name: &DomainName) -> bool {
+        self.matches_name(name).is_allowed()
+    }
+
     /// Get the number of patterns in the filter.
     #[must_use]
     pub const fn pattern_count(&self) -> usize {
-        self.patterns.len()
+        self.widths.len()
     }
 
-    /// Get all patterns as strings.
+    /// Get all patterns as strings, in their normal form.
     #[must_use]
-    pub fn patterns(&self) -> Vec<&str> {
-        self.patterns.iter().map(DomainPattern::pattern).collect()
-    }
-
-    /// Create a new filter with an additional domain.
-    ///
-    /// Returns a new `DomainFilter` with the domain added to the allowlist.
-    /// The original filter is unchanged. If the domain is not a valid
-    /// pattern, the new filter does not contain it.
-    #[must_use]
-    pub fn with_domain(&self, domain: String) -> Self {
-        let mut domains: Vec<String> = self
-            .patterns
-            .iter()
-            .map(|p| p.pattern().to_string())
-            .collect();
-        domains.push(domain);
-        Self::new(&domains)
+    pub fn patterns(&self) -> Vec<String> {
+        self.widths.iter().map(ToString::to_string).collect()
     }
 
     /// Add a domain pattern to this filter in-place.
     ///
-    /// More efficient than [`with_domain`](Self::with_domain) for runtime additions
-    /// because it avoids cloning all existing patterns. The `HashSet` and `Vec` are
-    /// updated directly in O(1) amortized time.
+    /// The `HashSet` and `Vec` are updated directly in O(1) amortized time.
     ///
     /// # Errors
     /// Returns a [`DomainNameError`] if the pattern is not valid. The filter
     /// does not change in this case.
     pub fn push(&mut self, domain: String) -> Result<(), DomainNameError> {
-        let pattern = DomainPattern::parse(&domain)?;
-        if pattern.is_exact() {
+        let width = domain.parse::<DomainWidth>()?;
+        if let DomainWidth::Exact(name) = &width {
             // Index the normalized form, because `matches` looks up the
             // normalized form of the queried domain.
-            self.exact_matches.insert(pattern.pattern().to_string());
+            self.exact_matches.insert(name.clone());
         }
-        self.patterns.push(pattern);
+        self.widths.push(width);
         Ok(())
     }
 }
@@ -456,25 +222,44 @@ impl DomainFilter {
 mod tests {
     use super::*;
 
+    /// The maximum length of a domain name in its text form.
+    const MAX_NAME_LEN: usize = 253;
+
+    /// Parse an allowlist pattern.
+    fn width(text: &str) -> Result<DomainWidth, DomainNameError> {
+        text.parse()
+    }
+
+    /// Return true if `width` covers the name `name` after its normalization.
+    fn covers(width: &DomainWidth, name: &str) -> bool {
+        name.parse::<DomainName>()
+            .is_ok_and(|name| width.covers(&name))
+    }
+
+    /// The normal form of a host name, as text.
+    fn normalize(name: &str) -> Result<String, DomainNameError> {
+        name.parse::<DomainName>().map(String::from)
+    }
+
     // ========================================================================
-    // DomainPattern Tests
+    // DomainWidth Tests
     // ========================================================================
 
     #[test]
     fn test_pattern_parse_exact() -> Result<(), DomainNameError> {
-        let pattern = DomainPattern::parse("example.com")?;
+        let pattern = width("example.com")?;
         assert!(pattern.is_exact());
-        assert_eq!(pattern.pattern(), "example.com");
+        assert_eq!(pattern.to_string(), "example.com");
         Ok(())
     }
 
     /// An exact pattern matches its own name and no other name.
     #[test]
     fn an_exact_pattern_matches_only_its_own_name() -> Result<(), DomainNameError> {
-        let pattern = DomainPattern::parse("example.com")?;
-        assert!(pattern.matches("example.com"));
-        assert!(!pattern.matches("other.com"));
-        assert!(!pattern.matches("sub.example.com"));
+        let pattern = width("example.com")?;
+        assert!(covers(&pattern, "example.com"));
+        assert!(!covers(&pattern, "other.com"));
+        assert!(!covers(&pattern, "sub.example.com"));
         Ok(())
     }
 
@@ -484,10 +269,10 @@ mod tests {
     fn the_name_length_limit_is_253_bytes() {
         let name_253 = make_name(MAX_NAME_LEN);
         assert_eq!(name_253.len(), MAX_NAME_LEN);
-        assert_eq!(normalize_hostname(&name_253), Ok(name_253.clone()));
+        assert_eq!(normalize(&name_253), Ok(name_253.clone()));
         let name_254 = make_name(MAX_NAME_LEN + 1);
         assert_eq!(
-            normalize_hostname(&name_254),
+            normalize(&name_254),
             Err(DomainNameError::TooLong(name_254))
         );
     }
@@ -507,29 +292,81 @@ mod tests {
 
     #[test]
     fn test_pattern_parse_single_wildcard() -> Result<(), DomainNameError> {
-        let pattern = DomainPattern::parse("*.example.com")?;
+        let pattern = width("*.example.com")?;
         assert!(!pattern.is_exact());
-        assert!(pattern.matches("sub.example.com"));
-        assert!(!pattern.matches("a.b.example.com"));
+        assert!(covers(&pattern, "sub.example.com"));
+        assert!(!covers(&pattern, "a.b.example.com"));
         Ok(())
     }
 
     #[test]
     fn test_pattern_parse_multi_wildcard() -> Result<(), DomainNameError> {
-        let pattern = DomainPattern::parse("**.example.com")?;
+        let pattern = width("**.example.com")?;
         assert!(!pattern.is_exact());
-        assert!(pattern.matches("a.b.example.com"));
-        assert!(pattern.matches("sub.example.com"));
+        assert!(covers(&pattern, "a.b.example.com"));
+        assert!(covers(&pattern, "sub.example.com"));
         Ok(())
     }
 
+    /// A wildcard with no base covers each top-level domain, which is a
+    /// public suffix. The filter refuses it, as the rules do.
     #[test]
-    fn test_pattern_parse_wildcard_only() -> Result<(), DomainNameError> {
-        let pattern = DomainPattern::parse("*")?;
-        assert!(!pattern.is_exact());
-        assert!(pattern.matches("localhost"));
-        assert!(!pattern.matches("sub.domain"));
-        Ok(())
+    fn a_wildcard_with_no_base_is_refused() {
+        for text in ["*", "**", "*.", "**."] {
+            assert!(width(text).is_err(), "{text:?} must be refused");
+        }
+        assert!(matches!(
+            width("*"),
+            Err(DomainNameError::InvalidWildcard(_))
+        ));
+    }
+
+    /// A wildcard never covers a public suffix or a shared hosting domain
+    /// (`psl`). The proxy took these patterns before step 9.4b; the rules
+    /// never did.
+    #[test]
+    fn a_wildcard_over_a_public_suffix_is_refused() {
+        for text in [
+            "*.com",
+            "**.com",
+            "*.co.uk",
+            "**.github.io",
+            "*.s3.amazonaws.com",
+            "*.local",
+        ] {
+            assert!(
+                matches!(width(text), Err(DomainNameError::WildcardTooWide(_))),
+                "{text:?} must be refused"
+            );
+            let filter = DomainFilter::new(&[text.to_string()]);
+            assert_eq!(filter.pattern_count(), 0, "{text:?} stays out");
+            assert!(
+                DomainFilter::try_new(&[text.to_string()]).is_err(),
+                "{text:?} stops a run that gives it with --allow"
+            );
+        }
+        // The exact name of a public suffix is no wildcard.
+        assert!(DomainFilter::new(&["github.io".to_string()]).is_allowed("github.io"));
+    }
+
+    /// A label that starts or ends with `-` is no valid host name. The
+    /// proxy took such a name before step 9.4b, and then the decider
+    /// refused it; now the filter blocks it at once, as the rules do.
+    #[test]
+    fn a_label_with_a_hyphen_at_an_edge_is_refused() {
+        let filter = DomainFilter::new(&["**.example.com".to_string()]);
+        for name in ["-a.example.com", "a-.example.com", "a.-b.example.com"] {
+            assert!(matches!(
+                normalize(name),
+                Err(DomainNameError::HyphenAtEdge(_))
+            ));
+            assert!(!filter.is_allowed(name), "{name:?} must be blocked");
+        }
+        assert!(filter.is_allowed("a-b.example.com"));
+        assert!(matches!(
+            width("-a.com"),
+            Err(DomainNameError::HyphenAtEdge(_))
+        ));
     }
 
     // ========================================================================
@@ -656,10 +493,18 @@ mod tests {
         assert!(filter.is_allowed("example.com."));
     }
 
+    /// The filter takes a pattern as it is, as the rules do: whitespace is
+    /// a character that a name cannot hold. Before step 9.4b the filter
+    /// removed it at the two ends.
     #[test]
-    fn test_whitespace_trimmed() {
+    fn a_pattern_with_whitespace_is_refused() {
         let filter = DomainFilter::new(&["  example.com  ".to_string()]);
-        assert!(filter.is_allowed("example.com"));
+        assert_eq!(filter.pattern_count(), 0);
+        assert!(!filter.is_allowed("example.com"));
+        assert!(matches!(
+            width(" example.com"),
+            Err(DomainNameError::InvalidCharacter { ch: ' ', .. })
+        ));
     }
 
     #[test]
@@ -787,17 +632,22 @@ mod tests {
     // Real-world Patterns
     // ========================================================================
 
+    /// `githubusercontent.com` is a public suffix (each user has a name
+    /// below it), so the filter refuses `*.githubusercontent.com` since
+    /// step 9.4b, as the rules do; the exact names stay possible.
     #[test]
     fn test_github_patterns() {
         let filter = DomainFilter::new(&[
             "github.com".to_string(),
             "*.github.com".to_string(),
             "*.githubusercontent.com".to_string(),
+            "raw.githubusercontent.com".to_string(),
         ]);
+        assert_eq!(filter.pattern_count(), 3);
         assert!(filter.is_allowed("github.com"));
         assert!(filter.is_allowed("api.github.com"));
         assert!(filter.is_allowed("raw.githubusercontent.com"));
-        assert!(filter.is_allowed("avatars.githubusercontent.com"));
+        assert!(!filter.is_allowed("avatars.githubusercontent.com"));
     }
 
     #[test]
@@ -871,36 +721,44 @@ mod tests {
     }
 
     #[test]
-    fn test_normalize_hostname_rules() {
+    fn the_domain_name_rules() {
         assert_eq!(
-            normalize_hostname("API.GitHub.com."),
+            normalize("API.GitHub.com."),
             Ok("api.github.com".to_string())
         );
         assert_eq!(
-            normalize_hostname("_dmarc.example.com"),
+            normalize("_dmarc.example.com"),
             Ok("_dmarc.example.com".to_string())
         );
-        assert_eq!(normalize_hostname(""), Err(DomainNameError::Empty));
-        assert_eq!(normalize_hostname("."), Err(DomainNameError::Empty));
+        assert_eq!(normalize(""), Err(DomainNameError::Empty));
+        assert_eq!(normalize("."), Err(DomainNameError::Empty));
         assert!(matches!(
-            normalize_hostname("a..b"),
+            normalize("a..b"),
             Err(DomainNameError::EmptyLabel(_))
         ));
         assert!(matches!(
-            normalize_hostname(&"a".repeat(64)),
+            normalize(&"a".repeat(64)),
             Err(DomainNameError::LabelTooLong(_))
         ));
         assert!(matches!(
-            normalize_hostname(&["a"; 130].join(".")),
+            normalize(&["a"; 130].join(".")),
             Err(DomainNameError::TooLong(_))
         ));
         assert!(matches!(
-            normalize_hostname("evil.com\0.ok.com"),
+            normalize("evil.com\0.ok.com"),
             Err(DomainNameError::InvalidCharacter { .. })
         ));
         assert!(matches!(
-            normalize_hostname("*.example.com"),
+            normalize("*.example.com"),
             Err(DomainNameError::InvalidCharacter { ch: '*', .. })
+        ));
+        assert!(matches!(
+            normalize("-a.example.com"),
+            Err(DomainNameError::HyphenAtEdge(_))
+        ));
+        assert!(matches!(
+            normalize("b\u{fc}cher.example"),
+            Err(DomainNameError::NonAscii(_))
         ));
     }
 }
@@ -917,6 +775,17 @@ mod tests {
 mod filter_properties {
     use super::*;
     use crate::test_support::{rounds, Rng};
+
+    /// The maximum length of a domain name in its text form.
+    const MAX_NAME_LEN: usize = 253;
+
+    /// The maximum length of one label.
+    const MAX_LABEL_LEN: usize = 63;
+
+    /// The normal form of a host name, as text.
+    fn normalize(name: &str) -> Result<String, DomainNameError> {
+        name.parse::<DomainName>().map(String::from)
+    }
 
     /// The number of names that each property test reads by default.
     const ROUNDS: usize = 200_000;
@@ -947,7 +816,7 @@ mod filter_properties {
         let mut checked = 0usize;
         for _ in 0..total {
             let text = gen_name(&mut rng);
-            let Ok(name) = normalize_hostname(&text) else {
+            let Ok(name) = normalize(&text) else {
                 continue;
             };
             checked = checked.saturating_add(1);
@@ -958,9 +827,19 @@ mod filter_properties {
             for label in name.split('.') {
                 assert!(!label.is_empty(), "the name {name:?} has an empty label");
                 assert!(label.len() <= MAX_LABEL_LEN, "a label is too long");
+                assert!(
+                    label
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'),
+                    "the name {name:?} has a character that is not permitted"
+                );
+                assert!(
+                    !label.starts_with('-') && !label.ends_with('-'),
+                    "the name {name:?} has a label with '-' at an edge"
+                );
             }
             assert_eq!(
-                normalize_hostname(&name).ok().as_deref(),
+                normalize(&name).ok().as_deref(),
                 Some(name.as_str()),
                 "the normalization is not idempotent for {name:?}"
             );
@@ -1020,32 +899,25 @@ mod filter_properties {
         let mut matched = 0usize;
         for _ in 0..total {
             let (pattern_text, name) = gen_pair(&mut rng);
-            let Ok(pattern) = DomainPattern::parse(&pattern_text) else {
+            let Ok(pattern) = pattern_text.parse::<DomainWidth>() else {
                 continue;
             };
-            let Ok(normalized) = normalize_hostname(&name) else {
+            let Ok(name) = name.parse::<DomainName>() else {
                 continue;
             };
-            if !pattern.matches_normalized(&normalized) {
+            if !pattern.covers(&name) {
                 continue;
             }
             matched = matched.saturating_add(1);
-            let text = pattern.pattern();
+            let normalized = name.as_str();
+            let text = pattern.to_string();
             if pattern.is_exact() {
                 assert_eq!(normalized, text, "an exact pattern matched another name");
                 continue;
             }
+            // A wildcard always has a base: "*" and "**" are refused.
             let suffix = text.trim_start_matches('*');
-            if suffix.is_empty() {
-                // "*" matches a name of one label; "**" matches every name.
-                if !text.starts_with("**") {
-                    assert!(
-                        !normalized.contains('.'),
-                        "the pattern \"*\" matched {normalized:?}"
-                    );
-                }
-                continue;
-            }
+            assert!(suffix.len() > 1, "the wildcard {text:?} has no base");
             let head = normalized.strip_suffix(suffix).unwrap_or_else(|| {
                 panic!("{text:?} matched {normalized:?}, which is not below it")
             });
@@ -1063,27 +935,22 @@ mod filter_properties {
         );
     }
 
-    /// The catch-all patterns. The table of the module documentation does
-    /// not name them, so this test writes the behaviour down: `*` allows
-    /// every name of one label, and `**` allows every name.
+    /// The catch-all patterns. Before step 9.4b, `*` allowed every name
+    /// of one label and `**` allowed every name. They cover each public
+    /// suffix, so the filter refuses them now, as the rules do, and no
+    /// name gets through them.
     #[test]
-    fn the_catch_all_patterns_allow_everything_below_them() {
-        let star = DomainFilter::new(&["*".to_string()]);
-        assert!(star.is_allowed("localhost"), "\"*\" must allow one label");
-        assert!(
-            !star.is_allowed("example.com"),
-            "\"*\" must not allow two labels"
-        );
-        let double = DomainFilter::new(&["**".to_string()]);
-        assert!(
-            double.is_allowed("evil.example.com"),
-            "\"**\" allows every name"
-        );
-        assert!(double.is_allowed("localhost"), "\"**\" allows every name");
-        assert!(
-            !double.is_allowed("not a name"),
-            "a name that is not valid stays blocked"
-        );
+    fn the_catch_all_patterns_are_refused() {
+        for text in ["*", "**"] {
+            let filter = DomainFilter::new(&[text.to_string()]);
+            assert_eq!(filter.pattern_count(), 0, "{text:?} must be refused");
+            assert!(!filter.is_allowed("localhost"), "{text:?} allows nothing");
+            assert!(
+                !filter.is_allowed("evil.example.com"),
+                "{text:?} allows nothing"
+            );
+            assert!(DomainFilter::try_new(&[text.to_string()]).is_err());
+        }
     }
 
     /// FUZZ-3. The documentation of this module names the form
@@ -1096,7 +963,7 @@ mod filter_properties {
     fn a_pattern_with_two_wildcards_is_rejected() {
         assert!(
             matches!(
-                DomainPattern::parse("*.*.example.com"),
+                "*.*.example.com".parse::<DomainWidth>(),
                 Err(DomainNameError::InvalidWildcard(_))
             ),
             "the parser now accepts two wildcards; update FUZZ-3"

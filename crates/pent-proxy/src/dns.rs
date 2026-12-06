@@ -32,7 +32,7 @@
 //! ```
 //!
 
-use crate::{normalize_hostname, ProxyError, Result, SharedState};
+use crate::{DomainName, ProxyError, Result, SharedState};
 use pent_profile::{Outcome, WatchEvent};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
@@ -498,7 +498,7 @@ fn build_dns_query(id: u16, name: &str, qtype: u16) -> Vec<u8> {
     query.extend_from_slice(&[0x00, 0x01]); // QDCOUNT: 1
     query.extend_from_slice(&[0x00, 0x00, 0x00, 0x00, 0x00, 0x00]); // AN, NS, AR
     for label in name.split('.').filter(|l| !l.is_empty()) {
-        // normalize_hostname limits a label to 63 bytes.
+        // `DomainName` limits a label to 63 bytes.
         query.push(u8::try_from(label.len()).unwrap_or(63));
         query.extend_from_slice(label.as_bytes());
     }
@@ -822,7 +822,7 @@ impl DnsServer {
         // that exists does not exist. At the deadline of a question the
         // answer is SERVFAIL ("cannot answer now"), and the question stays
         // open, so a later try can get the answer.
-        let name = match normalize_hostname(&question.name) {
+        let name = match question.name.parse::<DomainName>() {
             Ok(name) => name,
             Err(_) => {
                 // The name is not valid, thus it has no normalized form. The
@@ -832,11 +832,13 @@ impl DnsServer {
                 return Ok(respond(rcode::REFUSED));
             }
         };
-        match self
+        let verdict = self
             .state
             .decide_domain(&name, pent_profile::DNS_DEADLINE)
-            .await
-        {
+            .await;
+        // The server forwards the text of the name that it checked.
+        let name = String::from(name);
+        match verdict {
             crate::DomainVerdict::Allow => {}
             crate::DomainVerdict::Deny => {
                 self.emit_dns(name, type_name, Outcome::Denied);
@@ -3623,7 +3625,7 @@ mod wire_properties {
             let Ok(question) = read_question(&msg, Pointers::Forbidden) else {
                 continue;
             };
-            let Ok(name) = crate::normalize_hostname(&question.name) else {
+            let Ok(name) = question.name.parse::<DomainName>().map(String::from) else {
                 continue;
             };
             checked = checked.saturating_add(1);

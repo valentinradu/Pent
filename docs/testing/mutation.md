@@ -630,11 +630,10 @@ the test fail.
 
 ### One more note
 
-`filter.rs:256:46` is now killed by a new test, but the `Exact` arm that
-it changes is dead in production: `DomainFilter::matches` answers an exact
-name from the hash set, and it calls `matches_normalized` only for a
-wildcard pattern. Only the test helper `DomainPattern::matches` reaches
-the arm.
+`filter.rs:256:46` was killed by a new test, but the `Exact` arm that it
+changed was dead in production. Step 9.4 removed `DomainPattern` and
+`matches_normalized`: the proxy now matches with `DomainWidth::covers` of
+the rules, so this note is history.
 
 ## The first run: the gaps
 

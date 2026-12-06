@@ -1,6 +1,7 @@
 //! The host normalization.
 //!
-//! `normalize_hostname` runs on every name that a hostile program sends:
+//! The parse of `DomainName` (`pent-profile`) runs on every name that a
+//! hostile program sends:
 //! the question of a DNS query, the address of a SOCKS5 request, the target
 //! of an HTTP CONNECT, the TLS server name and the HTTP `Host` header. The
 //! proxy checks the allowlist with the result and resolves the same result,
@@ -9,15 +10,16 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use pent_proxy::normalize_hostname;
+use pent_profile::DomainName;
 
 fuzz_target!(|data: &[u8]| {
     let Ok(text) = std::str::from_utf8(data) else {
         return;
     };
-    let Ok(name) = normalize_hostname(text) else {
+    let Ok(parsed) = text.parse::<DomainName>() else {
         return;
     };
+    let name = parsed.as_str();
 
     // The result is the form that the proxy checks and resolves.
     assert!(name.is_ascii(), "the name {name:?} is not ASCII");
@@ -44,13 +46,17 @@ fuzz_target!(|data: &[u8]| {
                 .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'),
             "the name {name:?} has a label with a character that is not permitted"
         );
+        assert!(
+            !label.starts_with('-') && !label.ends_with('-'),
+            "the name {name:?} has a label that starts or ends with '-'"
+        );
     }
 
     // The function is idempotent: the proxy normalizes a name more than one
     // time (the request, then the TLS server name), and the second run must
     // not change the decision.
-    match normalize_hostname(&name) {
-        Ok(again) => assert_eq!(again, name, "the normalization is not idempotent"),
+    match name.parse::<DomainName>() {
+        Ok(again) => assert_eq!(again, parsed, "the normalization is not idempotent"),
         Err(e) => panic!("the normalized name {name:?} does not normalize again: {e}"),
     }
 });

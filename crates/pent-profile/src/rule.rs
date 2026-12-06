@@ -51,12 +51,9 @@ pub enum RuleError {
     /// The path has a NUL byte, so no system call can take it.
     #[error("the path {0:?} has a NUL byte")]
     PathHasNul(PathBuf),
-    /// The domain name is not valid.
-    #[error("the domain name {0:?} is not valid")]
-    InvalidDomain(String),
-    /// A wildcard would cover a public suffix or a shared hosting domain.
-    #[error("the wildcard {0:?} is too wide: it covers a public suffix")]
-    WildcardTooWide(String),
+    /// The domain name or the domain width is not valid.
+    #[error(transparent)]
+    InvalidDomain(#[from] DomainNameError),
 }
 
 // ── The key ─────────────────────────────────────────────────────────────────
@@ -215,13 +212,69 @@ impl RulePath {
     }
 }
 
+/// The maximum length of one label of a domain name.
+const MAX_LABEL_LEN: usize = 63;
+
+/// A domain name or a domain width that is not valid.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum DomainNameError {
+    /// The name is empty.
+    #[error("the domain name is empty")]
+    Empty,
+
+    /// The name contains characters that are not ASCII.
+    ///
+    /// Pent includes no IDNA library. Write internationalized names in
+    /// their punycode (`xn--`) form.
+    #[error("the domain name {0:?} contains non-ASCII characters; use the punycode (xn--) form")]
+    NonAscii(String),
+
+    /// The name contains a character that is not permitted in a host name.
+    #[error("the domain name {name:?} contains the character {ch:?}, which is not permitted")]
+    InvalidCharacter {
+        /// The name that has the problem.
+        name: String,
+        /// The character that is not permitted.
+        ch: char,
+    },
+
+    /// The name contains an empty label (for example `a..b`).
+    #[error("the domain name {0:?} contains an empty label")]
+    EmptyLabel(String),
+
+    /// A label in the name is longer than 63 bytes.
+    #[error("the domain name {0:?} contains a label that is longer than 63 bytes")]
+    LabelTooLong(String),
+
+    /// A label in the name starts or ends with `-`.
+    #[error("the domain name {0:?} contains a label that starts or ends with '-'")]
+    HyphenAtEdge(String),
+
+    /// The name is longer than 253 bytes.
+    #[error("the domain name {0:?} is longer than 253 bytes")]
+    TooLong(String),
+
+    /// A wildcard is in a position that is not permitted. Only the first
+    /// label of a width can be `*` or `**`, and a base must follow it.
+    #[error("the pattern {0:?} has a wildcard in a position that is not permitted")]
+    InvalidWildcard(String),
+
+    /// A wildcard would cover a public suffix or a shared hosting domain.
+    #[error("the wildcard {0:?} is too wide: it covers a public suffix")]
+    WildcardTooWide(String),
+}
+
 /// A domain name in normal form: lowercase ASCII, no trailing dot.
+///
+/// This is the one validator of a domain name for the rules, the classes
+/// and the proxy. The proxy checks and resolves the same normal form, thus
+/// the decision always applies to the name that the proxy resolves.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct DomainName(String);
 
 impl TryFrom<String> for DomainName {
-    type Error = RuleError;
+    type Error = DomainNameError;
 
     fn try_from(s: String) -> Result<Self, Self::Error> {
         s.parse()
@@ -247,25 +300,55 @@ impl DomainName {
     }
 }
 
-impl FromStr for DomainName {
-    type Err = RuleError;
+/// Check one label of the lowercase name `name`.
+fn check_label(name: &str, label: &str) -> Result<(), DomainNameError> {
+    if label.is_empty() {
+        return Err(DomainNameError::EmptyLabel(name.to_string()));
+    }
+    if label.len() > MAX_LABEL_LEN {
+        return Err(DomainNameError::LabelTooLong(name.to_string()));
+    }
+    // DNS allows `_` (`_dmarc`, the labels of a service): a name with it
+    // must get a question, not a silent refusal.
+    if let Some(ch) = label
+        .chars()
+        .find(|c| !(c.is_ascii_alphanumeric() || *c == '-' || *c == '_'))
+    {
+        return Err(DomainNameError::InvalidCharacter {
+            name: name.to_string(),
+            ch,
+        });
+    }
+    if label.starts_with('-') || label.ends_with('-') {
+        return Err(DomainNameError::HyphenAtEdge(name.to_string()));
+    }
+    Ok(())
+}
 
+impl FromStr for DomainName {
+    type Err = DomainNameError;
+
+    /// Lowercase the ASCII letters, remove one trailing dot, and check the
+    /// name. The function refuses a name that is not ASCII, that is empty
+    /// or longer than 253 bytes, an empty label, a label longer than 63
+    /// bytes, a label that starts or ends with `-`, and characters other
+    /// than letters, digits, `-` and `_`. It removes no whitespace.
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        let name = s.strip_suffix('.').unwrap_or(s).to_ascii_lowercase();
-        let label_ok = |l: &str| {
-            !l.is_empty()
-                && l.len() <= 63
-                && !l.starts_with('-')
-                && !l.ends_with('-')
-                // DNS allows `_` (`_dmarc`, the labels of a service), and the
-                // proxy takes it: a name with it must get a question, not a
-                // silent refusal.
-                && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-        };
-        if name.is_empty() || name.len() > MAX_DOMAIN_LEN || !name.split('.').all(label_ok) {
-            return Err(RuleError::InvalidDomain(s.to_string()));
+        if !s.is_ascii() {
+            return Err(DomainNameError::NonAscii(s.to_string()));
         }
-        Ok(Self(name))
+        let lower = s.to_ascii_lowercase();
+        let name = lower.strip_suffix('.').unwrap_or(&lower);
+        if name.is_empty() {
+            return Err(DomainNameError::Empty);
+        }
+        if name.len() > MAX_DOMAIN_LEN {
+            return Err(DomainNameError::TooLong(name.to_string()));
+        }
+        for label in name.split('.') {
+            check_label(name, label)?;
+        }
+        Ok(Self(name.to_string()))
     }
 }
 
@@ -364,9 +447,11 @@ pub enum PathWidth {
     Subtree(RulePath),
 }
 
-/// The domains that a network rule covers. The forms follow the proxy:
-/// `*.example.com` is exactly one more label, `**.example.com` is any depth.
-/// Neither form covers `example.com` itself.
+/// The domains that a network rule or an entry of the proxy allowlist
+/// covers: `*.example.com` is exactly one more label, `**.example.com` is
+/// any depth. Neither form covers `example.com` itself, and no wildcard
+/// covers a public suffix. This is the one wildcard type of the rules, the
+/// classes and the proxy, and [`DomainWidth::covers`] is its one matcher.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub enum DomainWidth {
@@ -391,21 +476,57 @@ impl DomainWidth {
     /// Make a wildcard below `base` with the depth `depth`.
     ///
     /// # Errors
-    /// Returns an error if the wildcard would cover a public suffix, for
-    /// example `*.com` or `*.github.io`.
-    pub fn wildcard(base: DomainName, depth: Depth) -> Result<Self, RuleError> {
-        if !psl::wildcard_allowed(base.as_str()) {
-            return Err(RuleError::WildcardTooWide(base.0));
-        }
-        Ok(match depth {
+    /// Returns [`DomainNameError::WildcardTooWide`] if the wildcard would
+    /// cover a public suffix, for example `*.com` or `*.github.io`.
+    pub fn wildcard(base: DomainName, depth: Depth) -> Result<Self, DomainNameError> {
+        let width = match depth {
             Depth::Any => Self::AnyDepth(base),
             Depth::OneLabel => Self::OneLabel(base),
-        })
+        };
+        if !psl::wildcard_allowed(width.name().as_str()) {
+            return Err(DomainNameError::WildcardTooWide(width.to_string()));
+        }
+        Ok(width)
+    }
+
+    /// The name of an exact width, or the base of a wildcard.
+    #[must_use]
+    pub const fn name(&self) -> &DomainName {
+        match self {
+            Self::Exact(name) | Self::OneLabel(name) | Self::AnyDepth(name) => name,
+        }
+    }
+
+    /// Return true if the width is one name, not a wildcard.
+    #[must_use]
+    pub const fn is_exact(&self) -> bool {
+        matches!(self, Self::Exact(_))
+    }
+
+    /// Return true if the width covers `name`.
+    #[must_use]
+    pub fn covers(&self, name: &DomainName) -> bool {
+        let base = match self {
+            Self::Exact(exact) => return exact == name,
+            Self::OneLabel(base) | Self::AnyDepth(base) => base,
+        };
+        // The labels in front of the base, without the dot before the base.
+        let Some(head) = name
+            .as_str()
+            .strip_suffix(base.as_str())
+            .and_then(|rest| rest.strip_suffix('.'))
+        else {
+            return false;
+        };
+        match self {
+            Self::OneLabel(_) => !head.is_empty() && !head.contains('.'),
+            Self::Exact(_) | Self::AnyDepth(_) => !head.is_empty(),
+        }
     }
 }
 
 impl TryFrom<String> for DomainWidth {
-    type Error = RuleError;
+    type Error = DomainNameError;
 
     fn try_from(s: String) -> Result<Self, Self::Error> {
         s.parse()
@@ -419,16 +540,27 @@ impl From<DomainWidth> for String {
 }
 
 impl FromStr for DomainWidth {
-    type Err = RuleError;
+    type Err = DomainNameError;
 
-    /// Parse the form of the proxy: `name`, `*.base` or `**.base`.
+    /// Parse the form `name`, `*.base` or `**.base`. The base follows the
+    /// rules of [`DomainName`]. The function refuses a wildcard in another
+    /// position (`a.*.com`, `*.*.com`), a wildcard with no base (`*`,
+    /// `**`), and a wildcard that covers a public suffix (`*.com`).
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        if let Some(base) = s.strip_prefix("**.") {
-            Self::wildcard(base.parse()?, Depth::Any)
+        let (base, depth) = if let Some(base) = s.strip_prefix("**.") {
+            (base, Some(Depth::Any))
         } else if let Some(base) = s.strip_prefix("*.") {
-            Self::wildcard(base.parse()?, Depth::OneLabel)
+            (base, Some(Depth::OneLabel))
         } else {
-            s.parse().map(Self::Exact)
+            (s, None)
+        };
+        if base.contains('*') {
+            return Err(DomainNameError::InvalidWildcard(s.to_string()));
+        }
+        let base = base.parse()?;
+        match depth {
+            Some(depth) => Self::wildcard(base, depth),
+            None => Ok(Self::Exact(base)),
         }
     }
 }
@@ -619,27 +751,16 @@ impl Rule {
 
 /// Return the rank if the domain width covers `name`.
 fn domain_rank(width: &DomainWidth, name: &DomainName) -> Option<Rank> {
-    match width {
-        DomainWidth::Exact(d) => (d == name).then(|| Rank {
+    width.covers(name).then(|| match width {
+        DomainWidth::Exact(d) => Rank {
             exact: 1,
             depth: d.labels(),
-        }),
-        DomainWidth::OneLabel(base) | DomainWidth::AnyDepth(base) => {
-            let prefix = name
-                .as_str()
-                .strip_suffix(base.as_str())?
-                .strip_suffix('.')?;
-            let one_label = !prefix.is_empty() && !prefix.contains('.');
-            let fits = match width {
-                DomainWidth::OneLabel(_) => one_label,
-                _ => !prefix.is_empty(),
-            };
-            fits.then(|| Rank {
-                exact: 0,
-                depth: base.labels(),
-            })
-        }
-    }
+        },
+        DomainWidth::OneLabel(base) | DomainWidth::AnyDepth(base) => Rank {
+            exact: 0,
+            depth: base.labels(),
+        },
+    })
 }
 
 /// The rules of one root program.
@@ -1111,12 +1232,83 @@ mod tests {
         Ok(())
     }
 
+    /// The one matcher of a domain width, which the rules and the proxy
+    /// share: a wildcard compares whole labels, and covers no base.
+    #[test]
+    fn a_domain_width_covers_whole_labels_below_its_base() -> TestResult {
+        let name = |s: &str| s.parse::<DomainName>();
+        let one: DomainWidth = "*.npmjs.org".parse()?;
+        let any: DomainWidth = "**.npmjs.org".parse()?;
+        let exact: DomainWidth = "npmjs.org".parse()?;
+        for width in [&one, &any, &exact] {
+            assert_eq!(width.name(), &name("npmjs.org")?);
+        }
+        let cases = [
+            ("npmjs.org", false, false, true),
+            ("a.npmjs.org", true, true, false),
+            ("a.b.npmjs.org", false, true, false),
+            ("evilnpmjs.org", false, false, false),
+            ("a.evilnpmjs.org", false, false, false),
+            ("npmjs.org.evil", false, false, false),
+        ];
+        for (text, by_one, by_any, by_exact) in cases {
+            let n = name(text)?;
+            assert_eq!(one.covers(&n), by_one, "*. and {text}");
+            assert_eq!(any.covers(&n), by_any, "**. and {text}");
+            assert_eq!(exact.covers(&n), by_exact, "exact and {text}");
+        }
+        Ok(())
+    }
+
+    /// Each problem of a name has its own error, so the proxy and the rule
+    /// file tell the user what is wrong.
+    #[test]
+    fn a_bad_domain_name_names_its_problem() {
+        let name = |s: &str| s.parse::<DomainName>();
+        assert_eq!(name(""), Err(DomainNameError::Empty));
+        assert_eq!(name("."), Err(DomainNameError::Empty));
+        assert!(matches!(
+            name("b\u{fc}cher.de"),
+            Err(DomainNameError::NonAscii(_))
+        ));
+        assert!(matches!(name("a..b"), Err(DomainNameError::EmptyLabel(_))));
+        assert!(matches!(
+            name(&"a".repeat(64)),
+            Err(DomainNameError::LabelTooLong(_))
+        ));
+        assert!(matches!(
+            name(&["a"; 130].join(".")),
+            Err(DomainNameError::TooLong(_))
+        ));
+        assert!(matches!(
+            name("a b.com"),
+            Err(DomainNameError::InvalidCharacter { ch: ' ', .. })
+        ));
+        assert!(matches!(
+            name("-a.com"),
+            Err(DomainNameError::HyphenAtEdge(_))
+        ));
+        assert!(matches!(
+            name("a-.com"),
+            Err(DomainNameError::HyphenAtEdge(_))
+        ));
+        for text in ["*", "**", "a.*.com", "*.*.com", "***.com"] {
+            assert!(
+                matches!(
+                    text.parse::<DomainWidth>(),
+                    Err(DomainNameError::InvalidWildcard(_))
+                ),
+                "{text:?}"
+            );
+        }
+    }
+
     #[test]
     fn a_wildcard_cannot_cover_a_public_suffix() -> TestResult {
         for base in ["com", "co.uk", "github.io"] {
             let result = DomainWidth::wildcard(base.parse()?, Depth::OneLabel);
             assert!(
-                matches!(result, Err(RuleError::WildcardTooWide(_))),
+                matches!(result, Err(DomainNameError::WildcardTooWide(_))),
                 "{base}"
             );
         }
@@ -1130,15 +1322,15 @@ mod tests {
         }
         assert!(matches!(
             "*.co.uk".parse::<DomainWidth>(),
-            Err(RuleError::WildcardTooWide(_))
+            Err(DomainNameError::WildcardTooWide(_))
         ));
         assert!(matches!(
             "*.".parse::<DomainWidth>(),
-            Err(RuleError::InvalidDomain(_))
+            Err(DomainNameError::Empty)
         ));
         assert!(matches!(
             "a.*.com".parse::<DomainWidth>(),
-            Err(RuleError::InvalidDomain(_))
+            Err(DomainNameError::InvalidWildcard(_))
         ));
         Ok(())
     }

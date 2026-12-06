@@ -28,8 +28,8 @@
 use std::path::{Path, PathBuf};
 
 use pent_profile::{
-    psl, safe, tool_root, Class, Decision, DomainWidth, FileKind, PathWidth, Question, QuestionId,
-    Request, RuleKey, Scope, SessionId, Target,
+    psl, safe, tool_root, Class, Decision, FileKind, PathWidth, Question, QuestionId, Request,
+    RuleKey, Scope, SessionId, Target,
 };
 
 use crate::daemon::queue::Resolving;
@@ -255,9 +255,7 @@ fn domain_target_below(target: &Target, base: &str) -> bool {
     let Target::Domain(width) = target else {
         return false;
     };
-    let name = match width {
-        DomainWidth::Exact(n) | DomainWidth::OneLabel(n) | DomainWidth::AnyDepth(n) => n.as_str(),
-    };
+    let name = width.name().as_str();
     name == base
         || name
             .strip_suffix(base)

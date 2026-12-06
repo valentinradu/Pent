@@ -95,8 +95,8 @@ Each target ran for 150 seconds.
 
 | Crate | Target | What it reads | Inputs |
 |-------|--------|---------------|-------:|
-| `pent-proxy` | `hostname` | A host name. `normalize_hostname` must give a name that follows the rules, and the function must be idempotent. | 13,213,320 |
-| `pent-proxy` | `domain_filter` | A pattern and a list of names. A wildcard must match only a name below its suffix. | 3,007,962 |
+| `pent-proxy` | `hostname` | A host name. The one validator (`DomainName`, since step 9.4) must give a name that follows the rules (no label starts or ends with `-` since step 9.4), and a second parse must give the same name. | 13,213,320 |
+| `pent-proxy` | `domain_filter` | A pattern and a list of names. A wildcard must match only a name below its suffix, and each wildcard has a base (since step 9.4). | 3,007,962 |
 | | | **Total** | **16,221,282** |
 
 Step 9.1 (2026-12-06) removed four targets of `pent-profile` with the
@@ -160,6 +160,11 @@ The second review of step 7.9 adds the field `home` to `Hold::Run`;
 Step 8.1 adds the field `context` to `Ask` (`context.rs`), with its limits;
 `protocol_line` did not run with it. The record of `protocol_line` stays
 stale.
+
+Step 9.4 replaces the validator and the matcher of the proxy with the
+types of the rules (`DomainName`, `DomainWidth`), and the targets
+`hostname` and `domain_filter` read the new API with stricter properties.
+Their records are stale until step 10.2.
 
 Step 8.4 adds the field `workspace` to a rule entry, the scope
 `remember_here`, and the workspace of `Hold::Run` and of `SessionInfo`.
@@ -353,7 +358,7 @@ seeded generator `Rng` and the function `rounds`.
 - `dns.rs`: `the_server_keeps_the_truncation_bit` (FUZZ-2; a plain test
   since the fix, which removed the test of the old behaviour).
 - `filter.rs`: `a_pattern_with_two_wildcards_is_rejected` (FUZZ-3) and
-  `the_catch_all_patterns_allow_everything_below_them`.
+  `the_catch_all_patterns_are_refused`.
 
 ### The tests of the coverage gaps
 

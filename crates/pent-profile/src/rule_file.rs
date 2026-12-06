@@ -325,7 +325,8 @@ impl Entry {
             Group::Domain => Target::Domain(
                 self.domain
                     .ok_or_else(|| missing("domain"))?
-                    .parse::<DomainWidth>()?,
+                    .parse::<DomainWidth>()
+                    .map_err(RuleError::from)?,
             ),
             Group::UnixSocket => {
                 Target::UnixSocket(RulePath::new(self.path.ok_or_else(|| missing("path"))?)?)
@@ -812,7 +813,9 @@ created = 2026-11-22T14:00:00+02:00
                     decision = \"allow\"\nsource = \"human\"\ncreated = 2026-11-22T12:00:00Z\n";
         assert!(matches!(
             entry_error(wide),
-            Some(EntryError::Value(RuleError::WildcardTooWide(_)))
+            Some(EntryError::Value(RuleError::InvalidDomain(
+                crate::DomainNameError::WildcardTooWide(_)
+            )))
         ));
         for date in [
             "2026-11-22",

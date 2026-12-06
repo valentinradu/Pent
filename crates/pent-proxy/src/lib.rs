@@ -79,8 +79,9 @@ mod server;
 mod test_support;
 
 pub use dns::{DnsServer, DnsServerConfig};
-pub use filter::{normalize_hostname, DomainFilter, DomainMatch, DomainNameError};
+pub use filter::{DomainFilter, DomainMatch};
 pub use netaddr::PrivateDestinations;
+pub use pent_profile::{DomainName, DomainNameError};
 pub use proxy::{TcpProxy, TcpProxyConfig};
 pub use server::{ConfigError, ExternalListeners, ProxyConfig, ProxyHandle, ProxyServer};
 
@@ -579,33 +580,29 @@ impl SharedState {
         })
     }
 
-    /// Decide whether the policy permits a connection to `domain`, a
-    /// normalized name, within [`pent_profile::PROXY_DEADLINE`]. See
-    /// [`SharedState::decide_domain`].
-    pub async fn permits_connection(&self, domain: &str) -> bool {
+    /// Decide whether the policy permits a connection to `domain` within
+    /// [`pent_profile::PROXY_DEADLINE`]. See [`SharedState::decide_domain`].
+    pub async fn permits_connection(&self, domain: &DomainName) -> bool {
         self.decide_domain(domain, pent_profile::PROXY_DEADLINE)
             .await
             == DomainVerdict::Allow
     }
 
-    /// Decide an access to `domain`, a normalized name. The allowlist
-    /// permits it, else the decider decides within `deadline`. Without a
-    /// decider, a domain off the allowlist gets `Deny`.
+    /// Decide an access to `name`. The allowlist permits it, else the
+    /// decider decides within `deadline`. Without a decider, a domain off
+    /// the allowlist gets `Deny`.
     pub async fn decide_domain(
         &self,
-        domain: &str,
+        name: &DomainName,
         deadline: std::time::Duration,
     ) -> DomainVerdict {
-        if self.is_allowed(domain) {
+        if self.allows(name) {
             return DomainVerdict::Allow;
         }
         let Some(decider) = &self.decider else {
             return DomainVerdict::Deny;
         };
-        let Ok(name) = domain.parse::<pent_profile::DomainName>() else {
-            return DomainVerdict::Deny;
-        };
-        if let Some(verdict) = decider.known(&name) {
+        if let Some(verdict) = decider.known(name) {
             return verdict;
         }
         // The access waits for a question: it takes a slot of the shared
@@ -613,21 +610,19 @@ impl SharedState {
         let Ok(_slot) = Arc::clone(&self.questions).try_acquire_owned() else {
             return DomainVerdict::Busy;
         };
-        decider.decide(&name, deadline).await
+        decider.decide(name, deadline).await
     }
 
-    /// Return true if the policy permits `domain`, a normalized name, with
-    /// no question: the allowlist, or a decision that the decider knows
-    /// already.
-    pub fn permits_now(&self, domain: &str) -> bool {
-        if self.is_allowed(domain) {
+    /// Return true if the policy permits `name` with no question: the
+    /// allowlist, or a decision that the decider knows already.
+    pub fn permits_now(&self, name: &DomainName) -> bool {
+        if self.allows(name) {
             return true;
         }
-        let (Some(decider), Ok(name)) = (&self.decider, domain.parse::<pent_profile::DomainName>())
-        else {
+        let Some(decider) = &self.decider else {
             return false;
         };
-        decider.known(&name) == Some(DomainVerdict::Allow)
+        decider.known(name) == Some(DomainVerdict::Allow)
     }
 
     /// Return true if a decider decides the domains off the allowlist. A
@@ -652,9 +647,15 @@ impl SharedState {
         self.dropped_events.load(Ordering::Relaxed)
     }
 
-    /// Check if a domain is allowed by the filter.
+    /// Check if a domain is allowed by the filter. A text that is not a
+    /// valid host name is not allowed.
     pub fn is_allowed(&self, domain: &str) -> bool {
         read_lock(&self.filter).is_allowed(domain)
+    }
+
+    /// Return true if the allowlist permits `name`.
+    pub fn allows(&self, name: &DomainName) -> bool {
+        read_lock(&self.filter).allows(name)
     }
 
     /// Add a domain to the allowlist.
@@ -692,11 +693,7 @@ impl SharedState {
 
     /// Get the current allowlist patterns.
     pub fn allowlist(&self) -> Vec<String> {
-        read_lock(&self.filter)
-            .patterns()
-            .iter()
-            .map(std::string::ToString::to_string)
-            .collect()
+        read_lock(&self.filter).patterns()
     }
 }
 
@@ -727,7 +724,16 @@ mod tests {
     /// above it is `Busy` at once; a known verdict and the allowlist need
     /// no slot.
     #[tokio::test]
-    async fn the_questions_that_wait_have_one_shared_limit() {
+    async fn the_questions_that_wait_have_one_shared_limit(
+    ) -> std::result::Result<(), DomainNameError> {
+        let name = |s: &str| s.parse::<DomainName>();
+        let (first, second, third, known, listed) = (
+            name("first.example")?,
+            name("second.example")?,
+            name("third.example")?,
+            name("known.example")?,
+            name("listed.example")?,
+        );
         let state = Arc::new(
             SharedState::new(vec!["listed.example".to_string()])
                 .with_decider(Some(Arc::new(NeverDecider)))
@@ -735,7 +741,7 @@ mod tests {
         );
         let waiting = {
             let state = Arc::clone(&state);
-            tokio::spawn(async move { state.permits_connection("first.example").await })
+            tokio::spawn(async move { state.permits_connection(&first).await })
         };
         let started = tokio::time::timeout(std::time::Duration::from_secs(5), async {
             while state.questions.available_permits() > 0 {
@@ -745,19 +751,20 @@ mod tests {
         .await;
         assert!(started.is_ok(), "the first access took no slot");
         let second = state
-            .decide_domain("second.example", std::time::Duration::from_secs(60))
+            .decide_domain(&second, std::time::Duration::from_secs(60))
             .await;
         assert_eq!(second, DomainVerdict::Busy);
-        assert!(!state.permits_connection("third.example").await);
+        assert!(!state.permits_connection(&third).await);
         let known = state
-            .decide_domain("known.example", std::time::Duration::from_secs(60))
+            .decide_domain(&known, std::time::Duration::from_secs(60))
             .await;
         assert_eq!(known, DomainVerdict::Deny);
-        assert!(state.permits_connection("listed.example").await);
+        assert!(state.permits_connection(&listed).await);
         waiting.abort();
         // The aborted access gives its slot back.
         let _ = waiting.await;
         assert_eq!(state.questions.available_permits(), 1);
+        Ok(())
     }
 
     #[test]

@@ -57,7 +57,7 @@
 
 use crate::inspect::{self, Inspect};
 use crate::netaddr::{self, PrivateDestinations};
-use crate::{normalize_hostname, ProxyError, Result, SharedState};
+use crate::{DomainName, ProxyError, Result, SharedState};
 use pent_profile::{AuthorityHost, LocalhostPorts, NetProtocol, Outcome, WatchEvent};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -216,8 +216,10 @@ impl<'a> ConnectRecord<'a> {
             Target::Domain { host, .. } => {
                 // A name that is not valid has no normalized form. The event
                 // then uses the lowercase name without the trailing dot.
-                let name = normalize_hostname(host)
-                    .unwrap_or_else(|_| host.trim_end_matches('.').to_ascii_lowercase());
+                let name = host.parse::<DomainName>().map_or_else(
+                    |_| host.trim_end_matches('.').to_ascii_lowercase(),
+                    String::from,
+                );
                 (Some(name), None)
             }
         };
@@ -610,7 +612,7 @@ impl TcpProxy {
                 Ok(peeked) => record.peeked = peeked,
                 Err(e) => {
                     if let ProxyError::DomainBlocked { domain } = &e {
-                        record.peeked = normalize_hostname(domain).ok();
+                        record.peeked = domain.parse::<DomainName>().ok().map(String::from);
                     }
                     record.finish(Outcome::Denied);
                     return Err(e);
@@ -689,10 +691,13 @@ impl TcpProxy {
                 Ok(vec![*addr])
             }
             Target::Domain { host, port } => {
-                let name = normalize_hostname(host)?;
-                if !self.state.permits_connection(&name).await {
-                    return Err(ProxyError::DomainBlocked { domain: name });
+                let checked = host.parse::<DomainName>()?;
+                if !self.state.permits_connection(&checked).await {
+                    return Err(ProxyError::DomainBlocked {
+                        domain: checked.into(),
+                    });
                 }
+                let name = String::from(checked);
 
                 // Resolve the exact normalized name that the allowlist check used.
                 let resolved: Vec<SocketAddr> = tokio::net::lookup_host((name.as_str(), *port))
@@ -798,22 +803,26 @@ impl TcpProxy {
         let Some(raw) = kind.host_name(data) else {
             return Ok(None);
         };
-        let name = normalize_hostname(&raw).ok();
+        let name = raw.parse::<DomainName>().ok();
         // The name of the request, or a name that the DNS server resolved
         // to the address of the request, has its decision already.
         let decided = match (&name, target) {
             (Some(n), Target::Domain { host, .. }) => {
-                normalize_hostname(host).ok().as_ref() == Some(n)
+                host.parse::<DomainName>().ok().as_ref() == Some(n)
             }
-            (Some(n), Target::Ip(addr)) => self.state.lookup_resolved_all(&addr.ip()).contains(n),
+            (Some(n), Target::Ip(addr)) => self
+                .state
+                .lookup_resolved_all(&addr.ip())
+                .iter()
+                .any(|resolved| resolved == n.as_str()),
             (None, _) => false,
         };
         // Another name (domain fronting) asks no question: the tunnel is
         // open already, and the TLS client would wait for the answer. Only
         // the allowlist or a decision that the chain knows permits it.
-        let allowed = decided || name.as_deref().is_some_and(|n| self.state.permits_now(n));
+        let allowed = decided || name.as_ref().is_some_and(|n| self.state.permits_now(n));
         if allowed {
-            return Ok(name);
+            return Ok(name.map(String::from));
         }
         Err(ProxyError::DomainBlocked { domain: raw })
     }

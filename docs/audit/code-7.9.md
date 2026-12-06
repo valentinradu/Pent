@@ -20,16 +20,16 @@ the text says so.
 | D4 | The map of an operation to an access of the guard list, twice (`linux_watch.rs`, `summary.rs`), and weaker than `guard_checks` of the classes. | **Step 9.1:** both copies are of the old flow. |
 | D5 | Two lists of the directories of pent (`class::PENT_HOME_DIRS` with `~/.local/share/pent`, `guard.rs` without it). The search said that a menu could offer `~/.local/share/**`; the test `a_file_menu_offers_no_subtree_that_holds_pent_or_a_credential` shows that it cannot. | **Fixed:** `guard.rs` reads `PENT_HOME_DIRS`, so the lists cannot differ. |
 | D6 | The codec of a line, twice (`protocol.rs`, `agent.rs`), and three line readers, of which the client of `agent.sock` had no limit. | **Fixed.** One codec (`encode_frame`, `decode_frame`) with the version of each socket; one bounded reader (`daemon::read_line`) for both ends of both sockets. AG-7. |
-| D7 | Two types for a domain wildcard (`DomainWidth` of the rules, `PatternKind` of the proxy) and three matchers. | **Step 9.4.** |
-| D8 | Three domain validators with other rules: the proxy took `_dmarc.example.com`, the rules refused it, and the access got a refusal with no question. | **Fixed:** a label of `DomainName` may hold `_`. RU-5, `rule::tests::a_domain_name_is_normalized_and_checked`. One validator for all: step 9.4. A label that starts or ends with `-` is still refused with no question: it is no valid host name, and the refusal is safe. |
+| D7 | Two types for a domain wildcard (`DomainWidth` of the rules, `PatternKind` of the proxy) and three matchers. | **Fixed in step 9.4:** one wildcard type and one matcher, `DomainWidth` and `DomainWidth::covers` of the rules, for the proxy too. |
+| D8 | Three domain validators with other rules: the proxy took `_dmarc.example.com`, the rules refused it, and the access got a refusal with no question. | **Fixed:** a label of `DomainName` may hold `_`. RU-5, `rule::tests::a_domain_name_is_normalized_and_checked`. One validator for all: `DomainName` since step 9.4. A label that starts or ends with `-` is still refused with no question: it is no valid host name, and the refusal is safe. |
 | D9 | The home directory of the child, computed in five ways. | **Step 9.4.** |
 | D10 | "Expand `~`, then join a relative path with a base", five times. | **Step 9.4.** |
 | D11 | The path as written and its resolved form, built in several places. | **Step 9.4.** |
-| D12 | The parse of `host:port` and of IPv6 brackets, four times in the proxy and the settings. | **Step 9.4.** |
+| D12 | The parse of `host:port` and of IPv6 brackets, four times in the proxy and the settings. | **Fixed in step 9.4:** one parser, `pent_profile::parse_authority`. |
 | D13 | The HTTP parse of the advisor (replies) and of the proxy (requests). | **Kept:** other direction, other trust; only a byte search is shared. |
 | D14 | The trace log printed a program name and a path raw; the parser of a note and the check of a model name refused control characters, not the format characters that `safe` escapes. | **Fixed.** `format_trace_line` escapes each text (RN-29); `pent_profile::is_unsafe_char` is public, and the note and the model name use it (AD-11). |
 | D15 | The trace parses the text of a refusal of the proxy back. | **Step 9.1:** `--trace` goes with the old flow. |
-| D16 | The policy of the ports on localhost, twice (`LocalhostPorts` of the sandbox, the list of the proxy). | **Step 9.4.** |
+| D16 | The policy of the ports on localhost, twice (`LocalhostPorts` of the sandbox, the list of the proxy). | **Fixed in step 9.4:** one type, `pent_profile::LocalhostPorts`. |
 | D17 | The check of the user of a peer, twice (`pentd.sock`, `agent.sock`), and a raw `libc::getuid`. | **Fixed:** `daemon::is_same_user` and `current_uid`. AG-8 has a test now. |
 | D18 | Two equal `errno` helpers in the sandbox. | **Fixed:** the graft helper uses the one of `linux_unixconn`. `errno_now` (default `EPERM`) is kept on purpose. |
 | D19 | The `open_how` struct twice (graft, overlayfs). | **Step 9.1:** the overlayfs copy goes. |
