@@ -1099,6 +1099,16 @@ the user, 2026-11-29).
     `cargo test --workspace` passes in a scope of 4.5 GiB (1393 tests).
     The fix also holds for `pent run`. Claim FU-9.
 
+- [ ] **9.6 The orphans without a PID namespace** (request of the user,
+  2026-12-06). In a container pent runs without a PID namespace, and an
+  orphan of the sandbox goes to the init of the container, so it survives
+  the run. The first fork of the sandbox (the stub) becomes a child
+  subreaper (`PR_SET_CHILD_SUBREAPER`, no privilege). When the command
+  exits, the stub kills each child that it still has with SIGKILL, reaps
+  it, and repeats until it has none. A test runs without the PID
+  namespace and checks that a double-forked process does not survive the
+  run.
+
 ## Phase 10: the records and the release
 
 The documents grow with each step (see the conditions at the top). This
