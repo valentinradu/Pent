@@ -654,7 +654,7 @@ impl TcpProxy {
     /// The proxy never connects to its own listener: a client could chain
     /// requests through the proxy and use up its connections. In observe
     /// mode the policy opens each port except the control ports of the
-    /// watch guard ([`pent_profile::CONTROL_PORTS`]); in enforce mode it
+    /// guard list ([`pent_profile::CONTROL_PORTS`]); in enforce mode it
     /// opens the ports of [`TcpProxyConfig::localhost_ports`].
     fn local_grant(&self, protocol: Protocol, target: &Target) -> LocalTarget {
         let port = target.port();
@@ -4045,6 +4045,28 @@ mod tests {
     #[tokio::test]
     async fn test_observe_still_denies_private_destination() {
         let (state, mut rx) = watched_state(&[], ProxyPolicy::Observe);
+        let Some((proxy, handle)) = start_proxy(state, TcpProxyConfig::default()).await else {
+            return;
+        };
+        let dest: SocketAddr = "10.0.0.1:9".parse().unwrap();
+        assert_eq!(
+            socks5_reply_code(proxy, &socks5_ipv4_request(dest)).await,
+            socks5::CONNECTION_NOT_ALLOWED
+        );
+        assert_eq!(
+            next_event(&mut rx).await,
+            connect_event("10.0.0.1", 9, NetProtocol::Socks5, Outcome::Denied)
+        );
+        handle.abort();
+    }
+
+    /// In enforce mode, the mode of `pent run`, a refused private
+    /// destination is an event with `Denied` too, so `pent denials` shows
+    /// it (DIFF-8). The proxy refuses the address before it connects, so no
+    /// server must listen.
+    #[tokio::test]
+    async fn test_enforce_reports_a_refused_private_destination() {
+        let (state, mut rx) = watched_state(&[], ProxyPolicy::Enforce);
         let Some((proxy, handle)) = start_proxy(state, TcpProxyConfig::default()).await else {
             return;
         };

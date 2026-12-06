@@ -1,64 +1,40 @@
-//! Watch mode on Linux: the guard and the seccomp recorder.
+//! The seccomp supervisor of `pent run`.
 //!
-//! # The guard
-//!
-//! Watch mode does not sandbox the program. The child gets a private mount
-//! namespace, and pent makes the mounts of the guard in it before `exec`:
-//!
-//! - A read guard on a file: a read-only bind mount of `/dev/null`.
-//! - A read guard on a directory: an empty, read-only tmpfs.
-//! - A write guard: a read-only bind mount of the target on itself.
-//! - An exec guard (`sudo`, ...): `PR_SET_NO_NEW_PRIVS` makes setuid
-//!   binaries fail. Pent only marks the attempt.
-//!
-//! A mount cannot hold every rule. A bind mount needs a target that
-//! exists, and it covers one inode. Two shapes get no mount:
-//!
-//! - A path that does not exist when the child starts, for example
-//!   `~/.zshrc`, or a key that the program makes during the run.
-//! - A file below a guarded directory that a symbolic link reaches, for
-//!   example `~/.ssh/linked/id_rsa` where `linked` points at
-//!   `~/keystore`. The walk of the directory does not follow the link, so
-//!   the mask never covers the name that the program uses.
-//!
-//! For these the supervisor refuses the call itself with EACCES and
-//! reports `Outcome::Blocked` (see [`Judge::denies`]). Another thread of
-//! the process can change the path after that check, so it stops
-//! accidents, not a hostile program. The mounts stay the first layer, and
-//! they have no race. The two layers together keep the report of the
-//! summary and the answer of the kernel in agreement.
-//!
-//! # The recorder
+//! # The filter
 //!
 //! The child installs a seccomp filter as the last step before `exec`. The
-//! filter returns `SECCOMP_RET_USER_NOTIF` for the path system calls (see
-//! `CALLS`) and `ENOSYS` for `io_uring_setup`, because seccomp does not see
-//! io_uring operations. Runtimes then use normal system calls.
+//! filter returns `SECCOMP_RET_USER_NOTIF` for the calls of the Unix socket
+//! control and of the loopback control (see `CONTROL_CALLS` and
+//! `SENDTO_CALL`). It returns `ENOSYS` for `io_uring_setup`, because
+//! io_uring has a connect operation and a send operation that seccomp does
+//! not see. A program that uses io_uring falls back to normal system calls.
 //!
-//! The listener file descriptor goes to the parent with `SCM_RIGHTS` over a
-//! socket pair. This needs no ptrace permission and no extra round trip: the
-//! child sends the descriptor, closes its copy and continues to `exec`. If
-//! the child dies before it sends, the supervisor reads EOF.
+//! The filter returns `ENOSYS` for each system call of another ABI (i386
+//! and x32 on x86_64, arm32 on aarch64), so that such a call cannot bypass
+//! the supervisor. Thus a 32-bit program does not run under `pent run`.
 //!
-//! A supervisor thread in the parent receives each notification. It reads
-//! the path from the memory of the process (`process_vm_readv`), resolves it
-//! against `/proc/PID/cwd` or the directory descriptor, checks with
-//! `SECCOMP_IOCTL_NOTIF_ID_VALID` that the data is still valid, and answers
-//! `SECCOMP_USER_NOTIF_FLAG_CONTINUE`. For a path the recorder only
-//! observes: another thread can change the path after the check, so
-//! seccomp-notify is not usable to enforce a path rule.
+//! The filter lets a `sendto(2)` with a null address pointer through
+//! without a notification, because the address is an argument. A
+//! `sendmsg(2)` carries its address in memory, so each one costs a
+//! notification.
+//!
+//! # The hand-over of the listener
+//!
+//! The child must not hand the seccomp listener over with `SCM_RIGHTS`:
+//! the filter traps `sendmsg(2)`, and the supervisor cannot answer a
+//! notification before it holds the listener. The child sends a pidfd of
+//! itself first, and the supervisor takes the listener with
+//! `pidfd_getfd(2)`; see [`RecorderChild::install_in_child`]. If the child
+//! dies before it sends, the supervisor reads EOF.
 //!
 //! # The control of the Unix sockets
 //!
-//! `connect(2)`, `sendto(2)`, `sendmsg(2)` and `sendmmsg(2)` are the
-//! exception. The supervisor does not answer `CONTINUE` for an `AF_UNIX`
-//! path there; it makes each permitted call itself, or it refuses the
-//! call. This pattern has no race, because the kernel never reads the
-//! address again. See [`crate::linux_unixconn`], which states the answer
-//! of each of the four calls. The control runs in `pent run` with
-//! enforcement, also without `--trace`: the recorder then traps only
-//! these calls and makes no event. The cost is one notification for each
-//! such call of the child.
+//! For `connect(2)`, `sendto(2)`, `sendmsg(2)` and `sendmmsg(2)` the
+//! supervisor does not answer `CONTINUE` for an `AF_UNIX` path. It makes
+//! each permitted call itself, or it refuses the call. This pattern has no
+//! race, because the kernel never reads the address again. See
+//! [`crate::linux_unixconn`], which states the answer of each of the four
+//! calls. The cost is one notification for each such call of the child.
 //!
 //! # The loopback of the host
 //!
@@ -66,54 +42,25 @@
 //! address: the supervisor connects to a port of the host that the policy
 //! opens, and gives the socket to the child. See [`crate::linux_loopback`].
 //!
-//! The filter also lets a `sendto(2)` with a null address pointer through
-//! without a notification, because the address is an argument. A
-//! `sendmsg(2)` carries its address in memory, so each one costs a
-//! notification.
+//! # The events
 //!
-//! The child must not hand the seccomp listener over with `SCM_RIGHTS`:
-//! the filter traps `sendmsg(2)`, and the supervisor cannot answer a
-//! notification before it holds the listener. It sends a pidfd of itself
-//! first and the supervisor takes the listener with `pidfd_getfd(2)`; see
-//! [`RecorderChild::install_in_child`].
+//! The supervisor sends an event for each decision of the decider (a rule,
+//! a flag or an answer) on the event channel of the run.
 //!
-//! The filter returns `ENOSYS` for each system call of another ABI (i386
-//! and x32 on x86_64, arm32 on aarch64), so that such a call cannot bypass
-//! the recorder. Thus a 32-bit program does not run under the recorder.
-//!
-//! The same recorder runs next to Landlock for `pent run --trace`
-//! (`SandboxConfig::record_events`). Seccomp sees a call before Landlock
-//! decides, so the recorder predicts the decision (see `AccessPolicy` in
-//! `linux.rs`).
-//!
-//! The filter always blocks `io_uring_setup`, because io_uring has a
-//! connect operation and a send operation that seccomp does not see. A
-//! program that uses io_uring falls back to normal system calls. The
-//! filter also gives
-//! `ENOSYS` to each system call of another ABI, so a 32-bit program does
-//! not run under `pent run`.
+//! # The supervisor
 //!
 //! On Linux 6.6 and later, the supervisor asks for synchronous wake-ups
 //! (`SECCOMP_USER_NOTIF_FD_SYNC_WAKE_UP`). This decreases the cost of one
 //! notification.
 //!
-//! The supervisor fails open. On each error it answers `CONTINUE` and logs.
-//! It never stops while a process uses the filter: if the listener closes,
-//! each recorded system call of the program fails with `ENOSYS`.
+//! The supervisor fails open for a call that it does not control. It never
+//! stops while a process uses the filter: if the listener closes, each
+//! trapped system call of the program fails with `ENOSYS`.
 //!
 //! The kernel reports `POLLHUP` on the listener when no task uses the filter
 //! any more. A task stops to use the filter when its parent reaps it. Then
 //! the supervisor ends and the event channel closes. Thus the caller must
 //! wait for the direct child before it waits for the end of the channel.
-//!
-//! # Paths
-//!
-//! The recorder makes each path absolute and removes `.` and `..` without a
-//! look at the filesystem. It does not resolve the symbolic links in the
-//! directories. For a system call that follows a symbolic link in the last
-//! component, the recorder emits the link path and also the canonical target.
-//! The recorder drops a call that fails for certain: a read, write, exec or
-//! delete of a path that does not exist, and a create of a path that exists.
 
 use std::collections::HashMap;
 use std::ffi::OsStr;
@@ -122,189 +69,10 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::{Component, Path, PathBuf};
 use std::sync::mpsc;
 
-use pent_profile::{
-    classify, FsOp, GuardAccess, GuardRule, GuardTarget, Outcome, ProcessInfo, WatchEvent,
-};
+use pent_profile::{Outcome, ProcessInfo, WatchEvent};
 
-use crate::linux::{AccessPolicy, SpawnMode};
 use crate::linux_unixconn::{UnixAddr, UnixDecision};
-use crate::{SandboxChild, SandboxConfig, SandboxError, WatchOptions, WatchedChild};
-
-// ── The guard ───────────────────────────────────────────────────────────────
-
-/// The mounts of the watch guard, and the rules that they enforce.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct GuardPlan {
-    /// The paths to bind-mount read-only on themselves (write guard).
-    pub(crate) ro_binds: Vec<PathBuf>,
-    /// The directories to hide with an empty, read-only tmpfs (read guard).
-    pub(crate) mask_dirs: Vec<PathBuf>,
-    /// The files to hide with a read-only bind mount of `/dev/null` (read
-    /// guard).
-    pub(crate) mask_files: Vec<PathBuf>,
-    /// The rules that the mounts enforce. The recorder classifies each event
-    /// with these rules. A rule on a path that did not exist at the start is
-    /// not in this list.
-    pub(crate) effective: Vec<GuardRule>,
-    /// The rules that no mount enforces. A mount needs a target that exists
-    /// and covers one inode, so it cannot hold a path that the program makes
-    /// during the run, and it cannot hold each name that reaches one inode.
-    /// The supervisor refuses these accesses itself (see [`Judge::denies`]).
-    pub(crate) unenforced: Vec<GuardRule>,
-}
-
-impl GuardPlan {
-    /// Add the mount for `rule` on the existing `path`.
-    ///
-    /// Returns `false` when the path does not exist, or when pent cannot
-    /// resolve it. The caller then puts the rule in
-    /// [`GuardPlan::unenforced`].
-    fn add_existing(&mut self, rule: &GuardRule, path: &Path) -> bool {
-        let Ok(meta) = std::fs::metadata(path) else {
-            return false;
-        };
-        let Ok(real) = std::fs::canonicalize(path) else {
-            return false;
-        };
-        let is_dir = meta.is_dir();
-        match rule.access {
-            GuardAccess::Read if is_dir => self.mask_dirs.push(real.clone()),
-            GuardAccess::Read => self.mask_files.push(real.clone()),
-            GuardAccess::Write => self.ro_binds.push(real.clone()),
-            GuardAccess::ExecName => return false,
-        }
-        let mut add_rule = |p: &Path| {
-            let target = if is_dir {
-                GuardTarget::Subtree(p.to_path_buf())
-            } else {
-                GuardTarget::Exact(p.to_path_buf())
-            };
-            let r = GuardRule {
-                class: rule.class,
-                access: rule.access,
-                target,
-            };
-            if !self.effective.contains(&r) {
-                self.effective.push(r);
-            }
-        };
-        add_rule(path);
-        if real != path {
-            add_rule(&real);
-        }
-        true
-    }
-
-    /// Sort the mount lists, remove duplicates, and remove each mask below a
-    /// masked directory. The empty tmpfs hides such a path, so a mount on it
-    /// fails.
-    fn finish(&mut self) {
-        for list in [
-            &mut self.ro_binds,
-            &mut self.mask_dirs,
-            &mut self.mask_files,
-        ] {
-            list.sort();
-            list.dedup();
-        }
-        let dirs = self.mask_dirs.clone();
-        let below_other = |p: &PathBuf| dirs.iter().any(|d| d != p && p.starts_with(d));
-        self.mask_dirs.retain(|p| !below_other(p));
-        self.mask_files.retain(|p| !below_other(p));
-    }
-}
-
-/// The maximum depth of the walk below the directory of a
-/// [`GuardTarget::FilesInDir`] rule.
-const GUARD_WALK_DEPTH: u32 = 8;
-
-/// The maximum number of entries that the walk of one guard directory
-/// looks at. A directory with more entries is not a store of credentials,
-/// and the walk must not hold the start of the program.
-const GUARD_WALK_ENTRIES: usize = 4096;
-
-/// Call `visit` for each regular file below `dir`, down to `depth` levels.
-///
-/// The walk does not follow a symbolic link: it reads the type of each
-/// entry with `symlink_metadata`, so a link to another directory is not a
-/// way out of `dir`. `budget` limits the number of entries.
-fn walk_guard_dir(dir: &Path, depth: u32, budget: &mut usize, visit: &mut impl FnMut(&Path)) {
-    if depth == 0 {
-        return;
-    }
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        if *budget == 0 {
-            return;
-        }
-        *budget = budget.saturating_sub(1);
-        let path = entry.path();
-        let Ok(meta) = std::fs::symlink_metadata(&path) else {
-            continue;
-        };
-        if meta.is_dir() {
-            walk_guard_dir(&path, depth.saturating_sub(1), budget, visit);
-        } else if meta.is_file() {
-            visit(&path);
-        }
-    }
-}
-
-/// Compute the mounts for the guard `rules`. The function looks at the
-/// filesystem: only paths that exist get a mount.
-///
-/// A rule that the mounts cannot hold goes to [`GuardPlan::unenforced`],
-/// and the supervisor refuses the access itself. Two shapes need this:
-///
-/// - A path that does not exist when the child starts. A bind mount needs
-///   a target, so a file that the program makes during the run has none.
-/// - A [`GuardTarget::FilesInDir`] rule. The walk sees only the files of
-///   today, and it does not follow a symbolic link, so a key below
-///   `~/.ssh/linked` (a link to `~/keystore`) gets no mask under the name
-///   that the program uses.
-#[must_use]
-pub(crate) fn plan_guard(rules: &[GuardRule]) -> GuardPlan {
-    let mut plan = GuardPlan::default();
-    for rule in rules {
-        match (&rule.access, &rule.target) {
-            (GuardAccess::ExecName, GuardTarget::BinaryName(_)) => {
-                plan.effective.push(rule.clone());
-            }
-            (
-                GuardAccess::Read | GuardAccess::Write,
-                GuardTarget::Exact(p) | GuardTarget::Subtree(p),
-            ) => {
-                if !plan.add_existing(rule, p) {
-                    plan.unenforced.push(rule.clone());
-                }
-            }
-            (GuardAccess::Read | GuardAccess::Write, GuardTarget::FilesInDir { dir, .. }) => {
-                // The rule matches a file at any depth below `dir`, so the
-                // mounts must cover the whole tree. A key in a
-                // subdirectory needs a mask too.
-                let mut found: Vec<PathBuf> = Vec::new();
-                let mut budget = GUARD_WALK_ENTRIES;
-                walk_guard_dir(dir, GUARD_WALK_DEPTH, &mut budget, &mut |path| {
-                    if rule.matches(path, rule.access) {
-                        found.push(path.to_path_buf());
-                    }
-                });
-                for path in &found {
-                    plan.add_existing(rule, path);
-                }
-                // The mounts hold the names of today only. The supervisor
-                // holds the whole rule.
-                plan.unenforced.push(rule.clone());
-            }
-            // A target that does not fit the access has no effect.
-            _ => {}
-        }
-    }
-    plan.finish();
-    plan
-}
+use crate::SandboxError;
 
 // ── The seccomp filter ──────────────────────────────────────────────────────
 
@@ -337,21 +105,6 @@ const fn arg_words(n: u32) -> (u32, u32) {
 #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
 const X32_SYSCALL_BIT: u32 = 0x4000_0000;
 const SECCOMP_SET_MODE_FILTER: libc::c_uint = 1;
-
-/// What the recorder traps and reports.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum RecorderScope {
-    /// The path system calls and the calls of the Unix socket control.
-    /// Each call makes an event.
-    Full,
-    /// [`RecorderScope::Full`], and also the calls that test a path without
-    /// an open ([`PROBE_CALLS`]). `pent run --trace` takes this scope when
-    /// an overlay can hide a path.
-    FullAndProbes,
-    /// Only the calls of the Unix socket control, and no event. `pent run`
-    /// without `--trace` takes this scope.
-    ConnectOnly,
-}
 
 /// A system call that the supervisor needs only when it carries an
 /// address. The address of `sendto(2)` is an argument, so the filter can
@@ -477,44 +230,14 @@ pub(crate) fn build_filter(spec: &FilterSpec<'_>) -> Result<Vec<libc::sock_filte
     Ok(prog)
 }
 
-// ── The recorded system calls ───────────────────────────────────────────────
+// ── The trapped system calls ────────────────────────────────────────────────
 
-/// Where a system call has its path: the index of the directory descriptor
-/// argument (`None` for `AT_FDCWD`) and of the path argument.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct PathArg {
-    dirfd: Option<usize>,
-    path: usize,
-}
-
-/// Where an open call has its flags.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum OpenFlags {
-    /// In an argument.
-    Arg(usize),
-    /// In the `struct open_how` that an argument points to (`openat2`).
-    OpenHow(usize),
-    /// `creat(2)`: `O_CREAT | O_WRONLY | O_TRUNC`.
-    Creat,
-}
-
-/// The kind of a recorded system call.
+/// The kind of a trapped system call.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Call {
-    Open(PathArg, OpenFlags),
-    /// The second field is the index of the flags argument (`execveat`).
-    Exec(PathArg, Option<usize>),
-    Create(PathArg),
-    Delete(PathArg),
-    Rename(PathArg, PathArg),
-    Truncate(PathArg),
     Connect,
     /// A send that can carry a destination address.
     Send(SendCall),
-    /// A call that tests a path and opens nothing (`stat`, `access`). The
-    /// second field is the index of the flags argument, when the call has
-    /// one (`AT_EMPTY_PATH`).
-    Probe(PathArg, Option<usize>),
 }
 
 /// The send system calls of the Unix socket control.
@@ -528,106 +251,7 @@ enum SendCall {
     Many,
 }
 
-const fn p(path: usize) -> PathArg {
-    PathArg { dirfd: None, path }
-}
-
-const fn at(dirfd: usize, path: usize) -> PathArg {
-    PathArg {
-        dirfd: Some(dirfd),
-        path,
-    }
-}
-
-/// The recorded system calls of the native ABI.
-#[cfg(target_arch = "x86_64")]
-const CALLS: &[(libc::c_long, Call)] = &[
-    (libc::SYS_open, Call::Open(p(0), OpenFlags::Arg(1))),
-    (libc::SYS_openat, Call::Open(at(0, 1), OpenFlags::Arg(2))),
-    (
-        libc::SYS_openat2,
-        Call::Open(at(0, 1), OpenFlags::OpenHow(2)),
-    ),
-    (libc::SYS_creat, Call::Open(p(0), OpenFlags::Creat)),
-    (libc::SYS_execve, Call::Exec(p(0), None)),
-    (libc::SYS_execveat, Call::Exec(at(0, 1), Some(4))),
-    (libc::SYS_mkdir, Call::Create(p(0))),
-    (libc::SYS_mkdirat, Call::Create(at(0, 1))),
-    (libc::SYS_unlink, Call::Delete(p(0))),
-    (libc::SYS_unlinkat, Call::Delete(at(0, 1))),
-    (libc::SYS_rmdir, Call::Delete(p(0))),
-    (libc::SYS_rename, Call::Rename(p(0), p(1))),
-    (libc::SYS_renameat, Call::Rename(at(0, 1), at(2, 3))),
-    (libc::SYS_renameat2, Call::Rename(at(0, 1), at(2, 3))),
-    (libc::SYS_link, Call::Create(p(1))),
-    (libc::SYS_linkat, Call::Create(at(2, 3))),
-    (libc::SYS_symlink, Call::Create(p(1))),
-    (libc::SYS_symlinkat, Call::Create(at(1, 2))),
-    (libc::SYS_truncate, Call::Truncate(p(0))),
-];
-
-/// The recorded system calls of the native ABI. The generic system call
-/// table of aarch64 has only the `*at` forms.
-#[cfg(target_arch = "aarch64")]
-const CALLS: &[(libc::c_long, Call)] = &[
-    (libc::SYS_openat, Call::Open(at(0, 1), OpenFlags::Arg(2))),
-    (
-        libc::SYS_openat2,
-        Call::Open(at(0, 1), OpenFlags::OpenHow(2)),
-    ),
-    (libc::SYS_execve, Call::Exec(p(0), None)),
-    (libc::SYS_execveat, Call::Exec(at(0, 1), Some(4))),
-    (libc::SYS_mkdirat, Call::Create(at(0, 1))),
-    (libc::SYS_unlinkat, Call::Delete(at(0, 1))),
-    (libc::SYS_renameat, Call::Rename(at(0, 1), at(2, 3))),
-    (libc::SYS_renameat2, Call::Rename(at(0, 1), at(2, 3))),
-    (libc::SYS_linkat, Call::Create(at(2, 3))),
-    (libc::SYS_symlinkat, Call::Create(at(1, 2))),
-    (libc::SYS_truncate, Call::Truncate(p(0))),
-];
-
-/// No recorder exists for this CPU architecture.
-#[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
-const CALLS: &[(libc::c_long, Call)] = &[];
-
-/// A table of system calls and their kinds.
-type CallTable = &'static [(libc::c_long, Call)];
-
-/// The calls that test a path and open nothing.
-///
-/// A program can test a path before it opens it, and stop when the test
-/// fails: uutils `cat` (the `cat` of Ubuntu 26.04) calls `statx` and never
-/// `open` for a file that does not exist. Landlock does not control such a
-/// test, so it fails only for a path that the overlay hides. The recorder
-/// of `pent run --trace` traps these calls only when an overlay can hide a
-/// path, and it records a denial only for a hidden path (DIFF-1).
-#[cfg(target_arch = "x86_64")]
-const PROBE_CALLS: &[(libc::c_long, Call)] = &[
-    (libc::SYS_stat, Call::Probe(p(0), None)),
-    (libc::SYS_lstat, Call::Probe(p(0), None)),
-    (libc::SYS_newfstatat, Call::Probe(at(0, 1), Some(3))),
-    (libc::SYS_statx, Call::Probe(at(0, 1), Some(2))),
-    (libc::SYS_access, Call::Probe(p(0), None)),
-    (libc::SYS_faccessat, Call::Probe(at(0, 1), None)),
-    (libc::SYS_faccessat2, Call::Probe(at(0, 1), Some(3))),
-];
-
-/// The calls that test a path and open nothing. The generic system call
-/// table of aarch64 has only the `*at` forms.
-#[cfg(target_arch = "aarch64")]
-const PROBE_CALLS: &[(libc::c_long, Call)] = &[
-    (libc::SYS_newfstatat, Call::Probe(at(0, 1), Some(3))),
-    (libc::SYS_statx, Call::Probe(at(0, 1), Some(2))),
-    (libc::SYS_faccessat, Call::Probe(at(0, 1), None)),
-    (libc::SYS_faccessat2, Call::Probe(at(0, 1), Some(3))),
-];
-
-/// No recorder exists for this CPU architecture.
-#[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
-const PROBE_CALLS: &[(libc::c_long, Call)] = &[];
-
-/// The system calls of the Unix socket control. The filter traps them in
-/// both scopes: the control runs also without `--trace`.
+/// The system calls of the Unix socket control and of the loopback control.
 ///
 /// `sendto(2)` is not in this list. Its address is an argument, so the
 /// filter tests it and traps only a call that carries one (see
@@ -666,19 +290,14 @@ fn decode(nr: i32) -> Option<Call> {
             return Some(Call::Send(SendCall::To));
         }
     }
-    CALLS
+    CONTROL_CALLS
         .iter()
-        .chain(CONTROL_CALLS)
-        .chain(PROBE_CALLS)
         .find(|(n, _)| *n == nr)
         .map(|(_, c)| *c)
 }
 
 /// Build the filter for the native ABI.
-///
-/// `scope` selects the system calls that go to the supervisor. The calls
-/// of the Unix socket control are in both scopes.
-fn native_filter(scope: RecorderScope) -> Result<Vec<libc::sock_filter>, SandboxError> {
+fn native_filter() -> Result<Vec<libc::sock_filter>, SandboxError> {
     let Some((audit_arch, foreign_nr_min)) = NATIVE else {
         return Err(SandboxError::SandboxUnavailable {
             reason: "the seccomp recorder does not support this CPU architecture".into(),
@@ -688,19 +307,12 @@ fn native_filter(scope: RecorderScope) -> Result<Vec<libc::sock_filter>, Sandbox
     let to_u32 = |n: libc::c_long| {
         u32::try_from(n).map_err(|_| SandboxError::InvalidConfig(format!("system call {n}")))
     };
-    let (path_calls, probe_calls): (CallTable, CallTable) = match scope {
-        RecorderScope::Full => (CALLS, &[]),
-        RecorderScope::FullAndProbes => (CALLS, PROBE_CALLS),
-        RecorderScope::ConnectOnly => (&[], &[]),
-    };
-    let notify = path_calls
+    let notify = CONTROL_CALLS
         .iter()
-        .chain(probe_calls)
-        .chain(CONTROL_CALLS)
         .map(|(n, _)| to_u32(*n))
         .collect::<Result<Vec<_>, _>>()?;
     // io_uring hides its operations from seccomp, and it has a connect
-    // operation. The filter must remove it in both scopes.
+    // operation. The filter must remove it.
     let enosys = [to_u32(libc::SYS_io_uring_setup)?];
     let addr_calls: Vec<AddrCall> = SENDTO_CALL
         .map(|(nr, arg)| to_u32(nr).map(|nr| AddrCall { nr, arg }))
@@ -716,76 +328,7 @@ fn native_filter(scope: RecorderScope) -> Result<Vec<libc::sock_filter>, Sandbox
     })
 }
 
-// ── Flags and paths (pure helpers) ──────────────────────────────────────────
-
-/// What the supervisor sees at a path before the system call runs.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-struct PathState {
-    /// The path exists (`lstat`).
-    exists: bool,
-    /// The last component is a symbolic link.
-    is_link: bool,
-    /// The path exists after the last symbolic link (`stat`).
-    target_exists: bool,
-    /// The path is a directory after the last symbolic link.
-    is_dir: bool,
-}
-
-impl PathState {
-    fn probe(path: &Path) -> Self {
-        match std::fs::symlink_metadata(path) {
-            Err(_) => Self::default(),
-            Ok(m) if m.file_type().is_symlink() => {
-                let target = std::fs::metadata(path);
-                Self {
-                    exists: true,
-                    is_link: true,
-                    target_exists: target.is_ok(),
-                    is_dir: target.is_ok_and(|t| t.is_dir()),
-                }
-            }
-            Ok(m) => Self {
-                exists: true,
-                is_link: false,
-                target_exists: true,
-                is_dir: m.is_dir(),
-            },
-        }
-    }
-}
-
-/// Map the flags of an open call to the operation. Return `None` for a call
-/// that does not access the content (`O_PATH`) or that fails for certain.
-fn open_op(flags: u64, st: PathState) -> Option<FsOp> {
-    // The kernel uses the low 32 bits of the flags argument of open(2).
-    #[allow(clippy::cast_possible_truncation)]
-    let f = flags as libc::c_int;
-    if f & libc::O_PATH != 0 {
-        return None;
-    }
-    if f & libc::O_TMPFILE == libc::O_TMPFILE {
-        // An unnamed file in the directory: a write to the directory.
-        return (st.target_exists && st.is_dir).then_some(FsOp::Write);
-    }
-    let follows = f & libc::O_NOFOLLOW == 0;
-    if !follows && st.is_link {
-        return None; // ELOOP
-    }
-    let exists = st.target_exists;
-    let writes =
-        matches!(f & libc::O_ACCMODE, libc::O_WRONLY | libc::O_RDWR) || f & libc::O_TRUNC != 0;
-    if f & libc::O_CREAT != 0 {
-        if !exists {
-            return Some(FsOp::Create);
-        }
-        if f & libc::O_EXCL != 0 {
-            return None; // EEXIST
-        }
-    } else if !exists {
-        return None; // ENOENT
-    }
-    Some(if writes { FsOp::Write } else { FsOp::Read })
-}
+// ── Paths (pure helpers) ────────────────────────────────────────────────────
 
 /// Remove `.` and `..` and repeated slashes from the absolute `path`, without
 /// a look at the filesystem.
@@ -804,16 +347,10 @@ fn normalize(path: &Path) -> PathBuf {
 }
 
 /// Make the raw path `raw` absolute. `base` gives the directory for a
-/// relative path (the working directory or the directory descriptor). With
-/// `in_root`, an absolute path is also relative to `base`
-/// (`RESOLVE_IN_ROOT`).
-fn resolve_path(
-    raw: &[u8],
-    in_root: bool,
-    base: impl FnOnce() -> Option<PathBuf>,
-) -> Option<PathBuf> {
+/// relative path (the working directory).
+fn resolve_path(raw: &[u8], base: impl FnOnce() -> Option<PathBuf>) -> Option<PathBuf> {
     let raw = Path::new(OsStr::from_bytes(raw));
-    if raw.is_absolute() && !in_root {
+    if raw.is_absolute() {
         return Some(normalize(raw));
     }
     let base = base()?;
@@ -1041,64 +578,6 @@ impl RecorderChild {
 
 // ── The parent side ─────────────────────────────────────────────────────────
 
-/// How the recorder decides the outcome of an event.
-pub(crate) enum Judge {
-    /// Watch mode: the rules that the guard mounts enforce, and the rules
-    /// that the supervisor enforces itself.
-    Guard {
-        /// The rules that the mounts enforce.
-        enforced: Vec<GuardRule>,
-        /// The rules that the supervisor enforces.
-        unenforced: Vec<GuardRule>,
-    },
-    /// `pent run --trace`: the prediction of the Landlock policy.
-    Policy(AccessPolicy),
-}
-
-impl Judge {
-    fn fs(&self, op: FsOp, path: &Path, is_dir: bool) -> Outcome {
-        match self {
-            Self::Guard {
-                enforced,
-                unenforced,
-            } => {
-                let access = guard_access(op);
-                classify(enforced, path, access)
-                    .or_else(|| classify(unenforced, path, access))
-                    .map_or(Outcome::Allowed, Outcome::Blocked)
-            }
-            Self::Policy(policy) => policy.predict(op, path, is_dir),
-        }
-    }
-
-    /// Return true if the supervisor must refuse the call. This is an
-    /// access to a guarded path that has no mount: a path that did not
-    /// exist at the start (for example `~/.zshrc` or a key that the
-    /// program makes), or a name that reaches a key through a symbolic
-    /// link below the guarded directory.
-    ///
-    /// Another thread of the process can change the path after this
-    /// check, so it stops accidents, not a hostile program. The mounts
-    /// stay the first layer, and they have no race.
-    fn denies(&self, op: FsOp, path: &Path) -> bool {
-        match self {
-            Self::Guard { unenforced, .. } => {
-                classify(unenforced, path, guard_access(op)).is_some()
-            }
-            Self::Policy(_) => false,
-        }
-    }
-}
-
-/// The guard access that matches a filesystem operation.
-const fn guard_access(op: FsOp) -> GuardAccess {
-    match op {
-        FsOp::List | FsOp::Read => GuardAccess::Read,
-        FsOp::Exec => GuardAccess::ExecName,
-        FsOp::Write | FsOp::Create | FsOp::Delete => GuardAccess::Write,
-    }
-}
-
 /// The recorder before the spawn: the data for the child and the event
 /// channel.
 pub(crate) struct RecorderSetup {
@@ -1127,10 +606,6 @@ impl RecorderSetup {
 
 /// The setup of the recorder for one spawn.
 pub(crate) struct RecorderPlan {
-    /// How the recorder decides the outcome of each filesystem event.
-    /// `None` turns the events off: the recorder then traps only
-    /// `connect(2)` for the control of the Unix sockets.
-    pub(crate) judge: Option<Judge>,
     /// The control of `connect(2)` to a Unix socket.
     pub(crate) unix: crate::linux_unixconn::UnixControl,
     /// The control of a TCP connection to the loopback of the host.
@@ -1145,12 +620,7 @@ pub(crate) struct RecorderPlan {
 /// Returns `SandboxUnavailable` on a CPU architecture without a recorder, or
 /// `SpawnFailed` if the socket pair or the thread cannot be created.
 pub(crate) fn start_recorder(plan: RecorderPlan) -> Result<RecorderSetup, SandboxError> {
-    let scope = match &plan.judge {
-        Some(Judge::Policy(policy)) if policy.can_hide() => RecorderScope::FullAndProbes,
-        Some(_) => RecorderScope::Full,
-        None => RecorderScope::ConnectOnly,
-    };
-    let filter = native_filter(scope)?;
+    let filter = native_filter()?;
     let (parent_sock, child_sock) = crate::linux_fdpass::seqpacket_pair()?;
     let (tx, rx) = mpsc::channel();
     let sender = tx.clone();
@@ -1265,8 +735,6 @@ struct NotifAddfd {
 /// directly between the task and the supervisor on one CPU.
 const NOTIF_FD_SYNC_WAKE_UP: libc::c_ulong = 1;
 const SECCOMP_GET_NOTIF_SIZES: libc::c_uint = 3;
-/// `RESOLVE_IN_ROOT` of `openat2(2)`.
-const RESOLVE_IN_ROOT: u64 = 0x10;
 /// The size of `struct sockaddr_un`.
 const SOCKADDR_UN_LEN: usize = std::mem::size_of::<libc::sockaddr_un>();
 
@@ -1302,12 +770,6 @@ impl ProcCache {
         let info = ProcessInfo { pid, name };
         self.map.insert(tid, info.clone());
         info
-    }
-
-    /// Forget a thread and its process. `execve` changes the name.
-    fn forget(&mut self, tid: u32, pid: u32) {
-        self.map.remove(&tid);
-        self.map.remove(&pid);
     }
 }
 
@@ -1625,9 +1087,6 @@ impl Drop for Slot {
 
 struct Supervisor {
     listener: OwnedFd,
-    /// How the recorder decides the outcome of a filesystem event. `None`
-    /// turns the events off.
-    judge: Option<Judge>,
     /// The control of `connect(2)` to a Unix socket.
     unix: crate::linux_unixconn::UnixControl,
     /// The control of a TCP connection to the loopback of the host.
@@ -1640,8 +1099,6 @@ struct Supervisor {
     req: Vec<u64>,
     /// The buffer for `SECCOMP_IOCTL_NOTIF_SEND`.
     resp: Vec<u64>,
-    /// The buffer for a path from the memory of the process.
-    path_buf: Box<[u8]>,
     /// The buffer for the payload of a send that the supervisor performs.
     send_buf: Vec<u8>,
     /// The events of the current notification.
@@ -1694,7 +1151,6 @@ impl Supervisor {
             .unwrap_or(4096);
         Self {
             listener,
-            judge: plan.judge,
             unix: plan.unix,
             loopback: plan.loopback,
             answer: Answer::Continue,
@@ -1702,7 +1158,6 @@ impl Supervisor {
             page,
             req: aligned_buffer(req_len.max(std::mem::size_of::<libc::seccomp_notif>())),
             resp: aligned_buffer(resp_len.max(std::mem::size_of::<libc::seccomp_notif_resp>())),
-            path_buf: vec![0u8; libc::PATH_MAX as usize].into_boxed_slice(),
             send_buf: Vec::new(),
             out: Vec::new(),
             errors: 0,
@@ -1870,109 +1325,10 @@ impl Supervisor {
         usize::try_from(n).unwrap_or(0)
     }
 
-    /// Read the NUL-terminated string at `addr` in the memory of `pid`.
-    fn read_cstr(&mut self, pid: u32, addr: u64) -> Option<Vec<u8>> {
-        if addr == 0 {
-            return None;
-        }
-        let mut buf = std::mem::take(&mut self.path_buf);
-        let n = self.read_remote(pid, addr, &mut buf);
-        let s = buf.get(..n).and_then(|b| {
-            let end = b.iter().position(|&c| c == 0)?;
-            b.get(..end).map(<[u8]>::to_vec)
-        });
-        self.path_buf = buf;
-        s
-    }
-
-    /// Return the directory for a relative path: the working directory for
-    /// `AT_FDCWD`, else the path of the directory descriptor.
-    fn base_dir(pid: u32, dirfd: i32) -> Option<PathBuf> {
-        if dirfd == libc::AT_FDCWD {
-            std::fs::read_link(format!("/proc/{pid}/cwd")).ok()
-        } else if dirfd >= 0 {
-            std::fs::read_link(format!("/proc/{pid}/fd/{dirfd}")).ok()
-        } else {
-            None
-        }
-    }
-
-    /// Read and resolve the path of `arg`. An empty path is the directory
-    /// descriptor itself when `empty_ok` (`AT_EMPTY_PATH`).
-    fn path_of(
-        &mut self,
-        pid: u32,
-        args: &[u64; 6],
-        arg: PathArg,
-        empty_ok: bool,
-        in_root: bool,
-    ) -> Option<PathBuf> {
-        let raw = self.read_cstr(pid, *args.get(arg.path)?)?;
-        // The kernel uses the low 32 bits of a descriptor argument.
-        #[allow(clippy::cast_possible_truncation)]
-        let dirfd = arg
-            .dirfd
-            .and_then(|i| args.get(i))
-            .map_or(libc::AT_FDCWD, |&v| v as i32);
-        if raw.is_empty() {
-            return if empty_ok {
-                Self::base_dir(pid, dirfd).filter(|p| p.is_absolute())
-            } else {
-                None
-            };
-        }
-        resolve_path(&raw, in_root, || Self::base_dir(pid, dirfd))
-    }
-
-    /// The outcome that the judge gives to one filesystem operation.
-    /// Without a judge the recorder makes no event.
-    fn judge_fs(&self, op: FsOp, path: &Path, is_dir: bool) -> Outcome {
-        self.judge
-            .as_ref()
-            .map_or(Outcome::Allowed, |j| j.fs(op, path, is_dir))
-    }
-
-    /// True if the supervisor must deny the operation itself.
-    fn judge_denies(&self, op: FsOp, path: &Path) -> bool {
-        self.judge.as_ref().is_some_and(|j| j.denies(op, path))
-    }
-
-    /// Add an event for `path`. If the call follows a symbolic link in the
-    /// last component, add an event for the canonical target too.
-    fn push_fs(
-        &mut self,
-        process: &ProcessInfo,
-        op: FsOp,
-        path: PathBuf,
-        st: PathState,
-        follows: bool,
-    ) {
-        let target = (follows && st.is_link)
-            .then(|| std::fs::canonicalize(&path).ok())
-            .flatten()
-            .filter(|t| *t != path);
-        let outcome = self.judge_fs(op, &path, st.is_dir);
-        if self.judge_denies(op, &path) {
-            self.answer = Answer::Fail(libc::EACCES);
-        }
-        self.out.push(WatchEvent::Fs {
-            op,
-            path,
-            process: process.clone(),
-            outcome,
-        });
-        if let Some(target) = target {
-            let outcome = self.judge_fs(op, &target, st.is_dir);
-            if self.judge_denies(op, &target) {
-                self.answer = Answer::Fail(libc::EACCES);
-            }
-            self.out.push(WatchEvent::Fs {
-                op,
-                path: target,
-                process: process.clone(),
-                outcome,
-            });
-        }
+    /// Return the working directory of `pid`: the directory for a relative
+    /// path.
+    fn cwd_of(pid: u32) -> Option<PathBuf> {
+        std::fs::read_link(format!("/proc/{pid}/cwd")).ok()
     }
 
     /// Turn one notification into events in `self.out`.
@@ -1980,138 +1336,7 @@ impl Supervisor {
         let Some(call) = decode(notif.data.nr) else {
             return;
         };
-        let tid = notif.pid;
-        let args = notif.data.args;
         match call {
-            Call::Open(arg, flags) => {
-                let (flags, in_root) = match flags {
-                    OpenFlags::Arg(i) => (args.get(i).copied().unwrap_or(0), false),
-                    OpenFlags::Creat => {
-                        // The flag values are small and positive.
-                        #[allow(clippy::cast_sign_loss)]
-                        let f = (libc::O_CREAT | libc::O_WRONLY | libc::O_TRUNC) as u64;
-                        (f, false)
-                    }
-                    OpenFlags::OpenHow(i) => {
-                        // struct open_how { u64 flags; u64 mode; u64 resolve; }
-                        let mut how = [0u8; 24];
-                        let addr = args.get(i).copied().unwrap_or(0);
-                        if self.read_remote(tid, addr, &mut how) < how.len() {
-                            return;
-                        }
-                        let word = |k: usize| {
-                            how.get(k * 8..k * 8 + 8)
-                                .and_then(|b| <[u8; 8]>::try_from(b).ok())
-                                .map_or(0, u64::from_ne_bytes)
-                        };
-                        (word(0), word(2) & RESOLVE_IN_ROOT != 0)
-                    }
-                };
-                let Some(path) = self.path_of(tid, &args, arg, false, in_root) else {
-                    return;
-                };
-                let st = PathState::probe(&path);
-                let Some(op) = open_op(flags, st) else {
-                    return;
-                };
-                let process = self.procs.get(tid);
-                self.push_fs(&process, op, path, st, true);
-            }
-            Call::Exec(arg, flags_arg) => {
-                let empty_ok = flags_arg
-                    .and_then(|i| args.get(i))
-                    .is_some_and(|&f| f & (libc::AT_EMPTY_PATH as u64) != 0);
-                let Some(path) = self.path_of(tid, &args, arg, empty_ok, false) else {
-                    return;
-                };
-                let st = PathState::probe(&path);
-                if !st.target_exists {
-                    return;
-                }
-                let process = self.procs.get(tid);
-                self.push_fs(&process, FsOp::Exec, path, st, true);
-                self.procs.forget(tid, process.pid);
-            }
-            Call::Create(arg) => {
-                let Some(path) = self.path_of(tid, &args, arg, false, false) else {
-                    return;
-                };
-                let st = PathState::probe(&path);
-                if st.exists {
-                    return; // EEXIST
-                }
-                let process = self.procs.get(tid);
-                self.push_fs(&process, FsOp::Create, path, st, false);
-            }
-            Call::Delete(arg) => {
-                let Some(path) = self.path_of(tid, &args, arg, false, false) else {
-                    return;
-                };
-                let st = PathState::probe(&path);
-                if !st.exists {
-                    return; // ENOENT
-                }
-                let process = self.procs.get(tid);
-                self.push_fs(&process, FsOp::Delete, path, st, false);
-            }
-            Call::Rename(old, new) => {
-                let Some(old) = self.path_of(tid, &args, old, false, false) else {
-                    return;
-                };
-                let st = PathState::probe(&old);
-                if !st.exists {
-                    return; // ENOENT
-                }
-                let Some(new) = self.path_of(tid, &args, new, false, false) else {
-                    return;
-                };
-                let new_st = PathState::probe(&new);
-                let process = self.procs.get(tid);
-                self.push_fs(&process, FsOp::Delete, old, st, false);
-                self.push_fs(&process, FsOp::Create, new, new_st, false);
-            }
-            Call::Truncate(arg) => {
-                let Some(path) = self.path_of(tid, &args, arg, false, false) else {
-                    return;
-                };
-                let st = PathState::probe(&path);
-                if !st.target_exists {
-                    return;
-                }
-                let process = self.procs.get(tid);
-                self.push_fs(&process, FsOp::Write, path, st, true);
-            }
-            Call::Probe(arg, flags_arg) => {
-                // Only a path that the overlay hides gives the program a
-                // wrong answer: Landlock does not control a test of a path.
-                if !matches!(self.judge, Some(Judge::Policy(_))) {
-                    return;
-                }
-                let flags = flags_arg.and_then(|i| args.get(i)).copied().unwrap_or(0);
-                // The kernel uses the low 32 bits of the flags argument.
-                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-                if flags as u32 & libc::AT_EMPTY_PATH as u32 != 0 {
-                    // A test of an open descriptor looks up no path.
-                    return;
-                }
-                let Some(path) = self.path_of(tid, &args, arg, false, false) else {
-                    return;
-                };
-                // A path that the host does not have is not hidden: the
-                // test fails in the same way outside the sandbox.
-                let hidden =
-                    matches!(&self.judge, Some(Judge::Policy(policy)) if policy.hidden(&path));
-                if !hidden || !PathState::probe(&path).exists {
-                    return;
-                }
-                let process = self.procs.get(tid);
-                self.out.push(WatchEvent::Fs {
-                    op: FsOp::Read,
-                    path,
-                    process,
-                    outcome: Outcome::Denied,
-                });
-            }
             Call::Connect => self.record_connect(notif),
             Call::Send(kind) => self.record_send(notif, kind),
         }
@@ -2152,10 +1377,8 @@ impl Supervisor {
             return seen;
         }
         let sun_path = seen.raw.get(2..n).unwrap_or_default().to_vec();
-        seen.kind = unix_target(&sun_path, |raw| {
-            resolve_path(raw, false, || Self::base_dir(tid, libc::AT_FDCWD))
-        })
-        .map_or(AddrKind::Raw, AddrKind::Unix);
+        seen.kind = unix_target(&sun_path, |raw| resolve_path(raw, || Self::cwd_of(tid)))
+            .map_or(AddrKind::Raw, AddrKind::Unix);
         seen
     }
 
@@ -2176,21 +1399,6 @@ impl Supervisor {
             None if crate::linux_unixconn::is_unix_socket(tid, fd) => SocketOfCall::UnixOpaque,
             None => SocketOfCall::Other(None),
         }
-    }
-
-    /// Add the event of one decision of the Unix socket control. Watch
-    /// mode proposes the socket from it, and `pent run --trace` reports
-    /// the denial.
-    fn record_unix_event(&mut self, tid: u32, target: &UnixAddr, outcome: Outcome) {
-        if self.judge.is_none() {
-            return;
-        }
-        let process = self.procs.get(tid);
-        self.out.push(WatchEvent::UnixConnect {
-            target: target.display(),
-            process,
-            outcome,
-        });
     }
 
     /// Control a `connect()` on a socket of the `AF_UNIX` family.
@@ -2260,7 +1468,6 @@ impl Supervisor {
                     flags.cloexec,
                 );
             }
-            self.record_unix_event(tid, &target, UnixDecision::Child.outcome());
             return;
         }
         let target = target.seen_from(tid);
@@ -2300,7 +1507,6 @@ impl Supervisor {
                 }
             };
         }
-        self.record_unix_event(tid, &target, decision.outcome());
     }
 
     /// The socket at the path `target` that the sandbox made in one of its
@@ -2327,8 +1533,7 @@ impl Supervisor {
     /// rule for the link must not open the socket that the link reaches
     /// now. Else a worker thread asks, with the canonical path, and answers
     /// after the decision; it checks the notification again before it
-    /// connects. The event names the canonical path, also without
-    /// `--trace`.
+    /// connects. The event names the canonical path.
     ///
     /// The supervisor pins the socket before the decision (see
     /// [`crate::linux_unixconn::PinnedSocket`]), so the connection goes to
@@ -2509,14 +1714,13 @@ impl Supervisor {
         };
 
         let tid = notif.pid;
-        let record = self.judge.is_some();
         match &self.loopback {
             // The loopback of the child is the loopback of the host.
             LoopbackControl::Shared => return,
-            // No port opens and no event is wanted: the call stays in the
+            // No port opens and no decider asks: the call stays in the
             // namespace of the child at no cost.
             LoopbackControl::Private { ports, .. }
-                if ports.is_empty() && !record && self.decider.is_none() =>
+                if ports.is_empty() && self.decider.is_none() =>
             {
                 return
             }
@@ -2561,10 +1765,10 @@ impl Supervisor {
         }
         let policy = PortPolicy::of(ports, port);
         // A closed port stays in the namespace of the child whatever it
-        // listens on. Without an event, the supervisor needs no look at the
-        // sockets of the child: the proxy port and the DNS port pay
+        // listens on. Without a decider, the supervisor needs no look at
+        // the sockets of the child: the proxy port and the DNS port pay
         // nothing.
-        if policy != PortPolicy::Open && !record && self.decider.is_none() {
+        if policy != PortPolicy::Open && self.decider.is_none() {
             return;
         }
         // A closed port asks only when the host serves it. Nothing serves
@@ -2582,7 +1786,7 @@ impl Supervisor {
         let host_serves = self.decider.is_some()
             && policy == PortPolicy::Closed
             && (allowed || self.host_tables.listens(dest));
-        if policy == PortPolicy::Closed && !record && !host_serves {
+        if policy == PortPolicy::Closed && !host_serves {
             return;
         }
         let mut decision = loopback::decide(policy, || loopback::child_listens(tid, dest));
@@ -2615,14 +1819,15 @@ impl Supervisor {
                 }
             }
         }
-        let event = decision
-            .outcome()
-            .filter(|_| record || decided)
-            .map(|outcome| WatchEvent::LocalhostConnect {
-                port,
-                process: self.procs.get(tid),
-                outcome,
-            });
+        let event =
+            decision
+                .outcome()
+                .filter(|_| decided)
+                .map(|outcome| WatchEvent::LocalhostConnect {
+                    port,
+                    process: self.procs.get(tid),
+                    outcome,
+                });
         if decision == LoopbackDecision::Host {
             // A dead task must get no descriptor, and its identifier can
             // belong to another process now.
@@ -2675,7 +1880,7 @@ impl Supervisor {
     /// the worker checks the notification again, connects on the host and
     /// gives the socket to the child; after a "deny" or the deadline the
     /// child gets `ECONNREFUSED`. The worker sends the event of the
-    /// decision also without `--trace`.
+    /// decision.
     ///
     /// Return false, and do nothing, when no decider is set or no worker
     /// can start: the call then stays in the namespace of the child.
@@ -2959,7 +2164,6 @@ impl Supervisor {
             };
             let decision = self.unix.policy().decide_many(&target);
             refuse = refuse || decision == UnixDecision::Refuse;
-            self.record_unix_event(tid, &target, decision.outcome());
         }
         if refuse {
             self.fail_if_enforced(libc::EACCES);
@@ -2991,7 +2195,6 @@ impl Supervisor {
                 let path = pinned.proc_path();
                 self.answer = self.perform_send(&path, socket, send);
             }
-            self.record_unix_event(send.tid, &target, UnixDecision::Child.outcome());
             return;
         }
         let target = target.seen_from(send.tid);
@@ -3013,7 +2216,6 @@ impl Supervisor {
                 UnixDecision::Refuse => Answer::Fail(libc::EACCES),
             };
         }
-        self.record_unix_event(send.tid, &target, decision.outcome());
     }
 
     /// Send the payload of the child to `path` from a socket of the
@@ -3204,58 +2406,10 @@ impl Supervisor {
     }
 }
 
-// ── Spawn ───────────────────────────────────────────────────────────────────
-
-/// Spawn `cmd` in watch mode (see [`crate::spawn_watched`]).
-///
-/// # Errors
-/// Returns a spawn error, a network setup error, or `SandboxUnavailable` on
-/// a CPU architecture without a recorder.
-pub(crate) fn spawn_watched(
-    config: &SandboxConfig,
-    options: &WatchOptions,
-    cmd: &str,
-    args: &[String],
-) -> Result<WatchedChild, SandboxError> {
-    let plan = plan_guard(&options.guard);
-    let spawned = crate::linux::spawn_linux(
-        config,
-        cmd,
-        args,
-        &config.env,
-        &[],
-        SpawnMode::Watch {
-            guard: &plan,
-            unix_sockets: &options.unix_sockets,
-        },
-    )?;
-    let Some(events) = spawned.events else {
-        // The watch spawn always starts the recorder; this branch exists
-        // only to avoid a panic.
-        let mut child = spawned.child;
-        // The child runs without a recorder; stop it. A failure means that
-        // it has already exited.
-        let _ = child.kill();
-        let _ = child.wait();
-        return Err(SandboxError::SandboxUnavailable {
-            reason: "the seccomp recorder did not start".into(),
-            remediation: "Report this problem".into(),
-        });
-    };
-    Ok(WatchedChild {
-        child: SandboxChild {
-            child: spawned.child,
-            overlay: spawned.overlay,
-            proxy_listeners: spawned.proxy_listeners,
-            events: None,
-        },
-        events,
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::SandboxConfig;
 
     /// The questions and the connections have their own slots: a full
     /// pool of questions leaves each slot of the connections free, and a
@@ -3276,9 +2430,8 @@ mod tests {
         drop(questions);
         assert!(slots.take(Pool::Question).is_some(), "a slot goes back");
     }
-    use pent_profile::GuardClass;
     use serial_test::serial;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -3389,11 +2542,11 @@ mod tests {
     #[test]
     #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     fn native_filter_covers_the_calls() -> TestResult {
-        let prog = native_filter(RecorderScope::Full)?;
+        let prog = native_filter()?;
         let Some((arch, _)) = NATIVE else {
             return Err("no native spec".into());
         };
-        for (nr, _) in CALLS.iter().chain(CONTROL_CALLS) {
+        for (nr, _) in CONTROL_CALLS {
             assert_eq!(run_bpf(&prog, u32::try_from(*nr)?, arch), Some(RET_NOTIFY));
         }
         let uring = u32::try_from(libc::SYS_io_uring_setup)?;
@@ -3401,39 +2554,12 @@ mod tests {
         let getpid = u32::try_from(libc::SYS_getpid)?;
         assert_eq!(run_bpf(&prog, getpid, arch), Some(SECCOMP_RET_ALLOW));
         assert_eq!(
-            decode(i32::try_from(libc::SYS_openat)?),
-            Some(Call::Open(at(0, 1), OpenFlags::Arg(2)))
+            decode(i32::try_from(libc::SYS_connect)?),
+            Some(Call::Connect)
         );
         assert_eq!(decode(i32::try_from(libc::SYS_getpid)?), None);
         Ok(())
     }
-
-    /// The calls that test a path go to the supervisor only in the scope
-    /// that asks for them: a `stat` is frequent, and only an overlay can
-    /// make it fail.
-    #[test]
-    fn the_probe_calls_are_trapped_only_when_asked() -> TestResult {
-        let Some((arch, _)) = NATIVE else {
-            return Err("no native spec".into());
-        };
-        let with = native_filter(RecorderScope::FullAndProbes)?;
-        let without = native_filter(RecorderScope::Full)?;
-        for (nr, call) in PROBE_CALLS {
-            let nr = u32::try_from(*nr)?;
-            assert_eq!(run_bpf(&with, nr, arch), Some(RET_NOTIFY), "{call:?}");
-            assert_eq!(
-                run_bpf(&without, nr, arch),
-                Some(SECCOMP_RET_ALLOW),
-                "{call:?}"
-            );
-            assert!(matches!(decode(i32::try_from(nr)?), Some(Call::Probe(..))));
-        }
-        for (nr, _) in CALLS.iter().chain(CONTROL_CALLS) {
-            assert_eq!(run_bpf(&with, u32::try_from(*nr)?, arch), Some(RET_NOTIFY));
-        }
-        Ok(())
-    }
-
     #[test]
     fn ioctl_numbers_match_the_kernel_headers() {
         assert_eq!(NOTIF_RECV, 0xC050_2100);
@@ -3507,27 +2633,25 @@ mod tests {
         // The cast is exact: AF_UNIX is 1.
         #[allow(clippy::cast_sign_loss)]
         let unix = libc::AF_UNIX as u64;
-        for scope in [RecorderScope::Full, RecorderScope::ConnectOnly] {
-            let prog = native_filter(scope)?;
-            for call in [libc::SYS_socket, libc::SYS_socketpair] {
-                let nr = u32::try_from(call)?;
-                assert_eq!(
-                    run_bpf_with_args(&prog, nr, arch, &[unix, 0, 0, 0, 0, 0]),
-                    Some(SECCOMP_RET_ALLOW),
-                    "the call {call} of the scope {scope:?} must run"
-                );
-            }
+        let prog = native_filter()?;
+        for call in [libc::SYS_socket, libc::SYS_socketpair] {
+            let nr = u32::try_from(call)?;
+            assert_eq!(
+                run_bpf_with_args(&prog, nr, arch, &[unix, 0, 0, 0, 0, 0]),
+                Some(SECCOMP_RET_ALLOW),
+                "the call {call} must run"
+            );
         }
         Ok(())
     }
 
-    /// The connect-only scope traps the calls of the Unix socket control
-    /// and nothing else, and it keeps `io_uring_setup` away: io_uring has
-    /// a connect operation that seccomp does not see.
+    /// The filter traps the calls of the Unix socket control and nothing
+    /// else, and it keeps `io_uring_setup` away: io_uring has a connect
+    /// operation that seccomp does not see.
     #[test]
     #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     fn connect_only_filter_traps_the_control_calls() -> TestResult {
-        let prog = native_filter(RecorderScope::ConnectOnly)?;
+        let prog = native_filter()?;
         let Some((arch, _)) = NATIVE else {
             return Err("no native spec".into());
         };
@@ -3627,66 +2751,6 @@ mod tests {
 
     // ── Flags and paths ────────────────────────────────────────────────────
 
-    const FILE: PathState = PathState {
-        exists: true,
-        is_link: false,
-        target_exists: true,
-        is_dir: false,
-    };
-    const MISSING: PathState = PathState {
-        exists: false,
-        is_link: false,
-        target_exists: false,
-        is_dir: false,
-    };
-    const DIR: PathState = PathState {
-        exists: true,
-        is_link: false,
-        target_exists: true,
-        is_dir: true,
-    };
-    const LINK: PathState = PathState {
-        exists: true,
-        is_link: true,
-        target_exists: true,
-        is_dir: false,
-    };
-
-    #[allow(clippy::cast_sign_loss)]
-    const fn f(flags: libc::c_int) -> u64 {
-        flags as u64
-    }
-
-    #[test]
-    fn open_flags_map_to_operations() {
-        use libc::{
-            O_CREAT, O_DIRECTORY, O_EXCL, O_NOFOLLOW, O_PATH, O_RDONLY, O_RDWR, O_TMPFILE, O_TRUNC,
-            O_WRONLY,
-        };
-        assert_eq!(open_op(f(O_RDONLY), FILE), Some(FsOp::Read));
-        assert_eq!(open_op(f(O_RDONLY | O_DIRECTORY), DIR), Some(FsOp::Read));
-        assert_eq!(open_op(f(O_RDONLY), MISSING), None);
-        assert_eq!(open_op(f(O_WRONLY), FILE), Some(FsOp::Write));
-        assert_eq!(open_op(f(O_RDWR), FILE), Some(FsOp::Write));
-        assert_eq!(open_op(f(O_RDONLY | O_TRUNC), FILE), Some(FsOp::Write));
-        assert_eq!(open_op(f(O_WRONLY), MISSING), None);
-        assert_eq!(
-            open_op(f(O_WRONLY | O_CREAT | O_TRUNC), MISSING),
-            Some(FsOp::Create)
-        );
-        assert_eq!(
-            open_op(f(O_WRONLY | O_CREAT | O_TRUNC), FILE),
-            Some(FsOp::Write)
-        );
-        assert_eq!(open_op(f(O_WRONLY | O_CREAT | O_EXCL), FILE), None);
-        assert_eq!(open_op(f(O_RDONLY | O_CREAT), FILE), Some(FsOp::Read));
-        assert_eq!(open_op(f(O_PATH), FILE), None);
-        assert_eq!(open_op(f(O_RDONLY | O_NOFOLLOW), LINK), None);
-        assert_eq!(open_op(f(O_RDONLY), LINK), Some(FsOp::Read));
-        assert_eq!(open_op(f(O_RDWR | O_TMPFILE), DIR), Some(FsOp::Write));
-        assert_eq!(open_op(f(O_RDWR | O_TMPFILE), MISSING), None);
-    }
-
     #[test]
     fn normalize_removes_dots() {
         assert_eq!(
@@ -3701,26 +2765,16 @@ mod tests {
     fn resolve_uses_the_base_only_for_relative_paths() {
         let base = || Some(PathBuf::from("/work/dir"));
         assert_eq!(
-            resolve_path(b"/etc/passwd", false, base),
+            resolve_path(b"/etc/passwd", base),
             Some(PathBuf::from("/etc/passwd"))
         );
         assert_eq!(
-            resolve_path(b"x/../y", false, base),
+            resolve_path(b"x/../y", base),
             Some(PathBuf::from("/work/dir/y"))
         );
-        assert_eq!(
-            resolve_path(b"../z", false, base),
-            Some(PathBuf::from("/work/z"))
-        );
-        assert_eq!(
-            resolve_path(b"/etc/passwd", true, base),
-            Some(PathBuf::from("/work/dir/etc/passwd"))
-        );
-        assert_eq!(
-            resolve_path(b"x", false, || Some(PathBuf::from("pipe:[7]"))),
-            None
-        );
-        assert_eq!(resolve_path(b"x", false, || None), None);
+        assert_eq!(resolve_path(b"../z", base), Some(PathBuf::from("/work/z")));
+        assert_eq!(resolve_path(b"x", || Some(PathBuf::from("pipe:[7]"))), None);
+        assert_eq!(resolve_path(b"x", || None), None);
     }
 
     #[test]
@@ -3745,224 +2799,18 @@ mod tests {
 
     #[test]
     fn unix_targets() {
-        let resolve = |raw: &[u8]| resolve_path(raw, false, || Some(PathBuf::from("/cwd")));
-        let target = |bytes: &[u8]| unix_target(bytes, resolve).map(|a| a.display());
-        assert_eq!(target(b"/run/x.sock\0\0"), Some("/run/x.sock".to_string()));
-        assert_eq!(target(b"rel.sock"), Some("/cwd/rel.sock".to_string()));
-        assert_eq!(target(b"\0abstract"), Some("@abstract".to_string()));
+        let resolve = |raw: &[u8]| resolve_path(raw, || Some(PathBuf::from("/cwd")));
+        let target = |bytes: &[u8]| unix_target(bytes, resolve);
+        let path = |p: &str| Some(UnixAddr::Path(PathBuf::from(p)));
+        let name = |n: &str| Some(UnixAddr::Abstract(n.to_string()));
+        assert_eq!(target(b"/run/x.sock\0\0"), path("/run/x.sock"));
+        assert_eq!(target(b"rel.sock"), path("/cwd/rel.sock"));
+        assert_eq!(target(b"\0abstract"), name("abstract"));
         // The kernel keeps the whole address of an abstract name, so the
         // trailing zero bytes of the buffer do not belong to it.
-        assert_eq!(target(b"\0abs\0\0"), Some("@abs".to_string()));
+        assert_eq!(target(b"\0abs\0\0"), name("abs"));
         assert_eq!(target(b""), None);
-        assert_eq!(
-            unix_target(b"/run/x.sock", resolve),
-            Some(UnixAddr::Path(PathBuf::from("/run/x.sock")))
-        );
-    }
-
-    // ── The guard plan ─────────────────────────────────────────────────────
-
-    /// The mounts must cover each file that the rule matches, also a key in
-    /// a subdirectory and a key whose name matches a suffix pattern.
-    #[test]
-    fn guard_plan_masks_a_key_below_a_subdirectory() -> TestResult {
-        let tmp = tempfile::tempdir()?;
-        let root = std::fs::canonicalize(tmp.path())?;
-        let ssh = root.join(".ssh");
-        std::fs::create_dir_all(ssh.join("old/keys"))?;
-        std::fs::write(ssh.join("work_rsa"), "k")?;
-        std::fs::write(ssh.join("old/keys/deep_rsa"), "k")?;
-        std::fs::write(ssh.join("old/notes.txt"), "n")?;
-        let rules = vec![GuardRule {
-            class: GuardClass::Credential,
-            access: GuardAccess::Read,
-            target: GuardTarget::FilesInDir {
-                dir: ssh.clone(),
-                prefix: "*_rsa".into(),
-                exclude_suffix: Some(".pub".into()),
-            },
-        }];
-        let plan = plan_guard(&rules);
-        assert_eq!(
-            plan.mask_files,
-            vec![ssh.join("old/keys/deep_rsa"), ssh.join("work_rsa")]
-        );
-        let judge = Judge::Guard {
-            enforced: plan.effective,
-            unenforced: plan.unenforced,
-        };
-        let cred = Outcome::Blocked(GuardClass::Credential);
-        assert_eq!(judge.fs(FsOp::Read, &ssh.join("work_rsa"), false), cred);
-        assert_eq!(
-            judge.fs(FsOp::Read, &ssh.join("old/keys/deep_rsa"), false),
-            cred
-        );
-        assert_eq!(
-            judge.fs(FsOp::Read, &ssh.join("old/notes.txt"), false),
-            Outcome::Allowed
-        );
-        Ok(())
-    }
-
-    /// The walk does not follow a symbolic link to another directory, so
-    /// the mounts cover no key behind the link. The supervisor must refuse
-    /// the read instead (DIFF-5).
-    #[test]
-    fn guard_plan_does_not_follow_a_link_out_of_the_directory() -> TestResult {
-        let tmp = tempfile::tempdir()?;
-        let root = std::fs::canonicalize(tmp.path())?;
-        let ssh = root.join(".ssh");
-        let other = root.join("other");
-        std::fs::create_dir(&ssh)?;
-        std::fs::create_dir(&other)?;
-        std::fs::write(other.join("id_rsa"), "k")?;
-        std::os::unix::fs::symlink(&other, ssh.join("link"))?;
-        let rules = vec![GuardRule {
-            class: GuardClass::Credential,
-            access: GuardAccess::Read,
-            target: GuardTarget::FilesInDir {
-                dir: ssh.clone(),
-                prefix: "id_".into(),
-                exclude_suffix: None,
-            },
-        }];
-        let plan = plan_guard(&rules);
-        assert!(plan.mask_files.is_empty(), "{:?}", plan.mask_files);
-        let judge = Judge::Guard {
-            enforced: plan.effective,
-            unenforced: plan.unenforced,
-        };
-        let linked = ssh.join("link/id_rsa");
-        assert_eq!(
-            judge.fs(FsOp::Read, &linked, false),
-            Outcome::Blocked(GuardClass::Credential)
-        );
-        assert!(
-            judge.denies(FsOp::Read, &linked),
-            "the summary says blocked, so the supervisor must refuse the read"
-        );
-        Ok(())
-    }
-
-    /// A key that the program makes during the run has no mount, because
-    /// the file does not exist when the child starts. The supervisor must
-    /// refuse the read (DIFF-6).
-    #[test]
-    fn guard_plan_refuses_a_key_made_during_the_run() -> TestResult {
-        let tmp = tempfile::tempdir()?;
-        let root = std::fs::canonicalize(tmp.path())?;
-        let ssh = root.join(".ssh");
-        std::fs::create_dir(&ssh)?;
-        let rules = vec![GuardRule {
-            class: GuardClass::Credential,
-            access: GuardAccess::Read,
-            target: GuardTarget::FilesInDir {
-                dir: ssh.clone(),
-                prefix: "id_".into(),
-                exclude_suffix: Some(".pub".into()),
-            },
-        }];
-        let plan = plan_guard(&rules);
-        assert!(plan.mask_files.is_empty(), "{:?}", plan.mask_files);
-        let judge = Judge::Guard {
-            enforced: plan.effective,
-            unenforced: plan.unenforced,
-        };
-        let new_key = ssh.join("id_new");
-        // The program may make the file; only the read is a credential
-        // read.
-        assert!(!judge.denies(FsOp::Create, &new_key));
-        assert_eq!(
-            judge.fs(FsOp::Read, &new_key, false),
-            Outcome::Blocked(GuardClass::Credential)
-        );
-        assert!(judge.denies(FsOp::Read, &new_key));
-        // The public key is not a credential.
-        assert!(!judge.denies(FsOp::Read, &ssh.join("id_new.pub")));
-        Ok(())
-    }
-
-    #[test]
-    fn guard_plan_expands_existing_targets() -> TestResult {
-        let tmp = tempfile::tempdir()?;
-        let root = std::fs::canonicalize(tmp.path())?;
-        let ssh = root.join(".ssh");
-        std::fs::create_dir(&ssh)?;
-        std::fs::write(ssh.join("id_ed25519"), "k")?;
-        std::fs::write(ssh.join("id_ed25519.pub"), "p")?;
-        std::fs::write(ssh.join("known_hosts"), "h")?;
-        let gnupg = root.join(".gnupg");
-        std::fs::create_dir_all(gnupg.join("private"))?;
-        std::fs::write(root.join(".bashrc"), "rc")?;
-        let rules = vec![
-            GuardRule {
-                class: GuardClass::Credential,
-                access: GuardAccess::Read,
-                target: GuardTarget::FilesInDir {
-                    dir: ssh.clone(),
-                    prefix: "id_".into(),
-                    exclude_suffix: Some(".pub".into()),
-                },
-            },
-            GuardRule {
-                class: GuardClass::Credential,
-                access: GuardAccess::Read,
-                target: GuardTarget::Subtree(gnupg.clone()),
-            },
-            // Nested below a masked directory: no own mount.
-            GuardRule {
-                class: GuardClass::Credential,
-                access: GuardAccess::Read,
-                target: GuardTarget::Subtree(gnupg.join("private")),
-            },
-            GuardRule {
-                class: GuardClass::Persistence,
-                access: GuardAccess::Write,
-                target: GuardTarget::Exact(root.join(".bashrc")),
-            },
-            // Missing: cannot be enforced.
-            GuardRule {
-                class: GuardClass::Persistence,
-                access: GuardAccess::Write,
-                target: GuardTarget::Exact(root.join(".zshrc")),
-            },
-            GuardRule {
-                class: GuardClass::PrivilegeEscalation,
-                access: GuardAccess::ExecName,
-                target: GuardTarget::BinaryName("sudo".into()),
-            },
-        ];
-        let plan = plan_guard(&rules);
-        assert_eq!(plan.mask_files, vec![ssh.join("id_ed25519")]);
-        assert_eq!(plan.mask_dirs, vec![gnupg.clone()]);
-        assert_eq!(plan.ro_binds, vec![root.join(".bashrc")]);
-        let judge = Judge::Guard {
-            enforced: plan.effective,
-            unenforced: plan.unenforced,
-        };
-        let cred = Outcome::Blocked(GuardClass::Credential);
-        let pers = Outcome::Blocked(GuardClass::Persistence);
-        assert_eq!(judge.fs(FsOp::Read, &ssh.join("id_ed25519"), false), cred);
-        assert_eq!(
-            judge.fs(FsOp::Read, &ssh.join("id_ed25519.pub"), false),
-            Outcome::Allowed
-        );
-        assert_eq!(judge.fs(FsOp::Read, &gnupg.join("private/k"), false), cred);
-        assert_eq!(judge.fs(FsOp::Write, &root.join(".bashrc"), false), pers);
-        assert_eq!(
-            judge.fs(FsOp::Read, &root.join(".bashrc"), false),
-            Outcome::Allowed
-        );
-        // `.zshrc` does not exist, so no mount enforces the rule: the
-        // supervisor denies the create.
-        assert_eq!(judge.fs(FsOp::Create, &root.join(".zshrc"), false), pers);
-        assert!(judge.denies(FsOp::Create, &root.join(".zshrc")));
-        assert!(!judge.denies(FsOp::Write, &root.join(".bashrc")));
-        assert_eq!(
-            judge.fs(FsOp::Exec, Path::new("/usr/bin/sudo"), false),
-            Outcome::Blocked(GuardClass::PrivilegeEscalation)
-        );
-        Ok(())
+        assert_eq!(target(b"/run/x.sock"), path("/run/x.sock"));
     }
 
     // ── End-to-end ─────────────────────────────────────────────────────────
@@ -4007,7 +2855,6 @@ mod tests {
     struct Setup {
         _tmp: tempfile::TempDir,
         dir: PathBuf,
-        sh: PathBuf,
         config: SandboxConfig,
     }
 
@@ -4017,11 +2864,6 @@ mod tests {
             return Ok(None);
         }
         let mut env = crate::build_env(&[]);
-        let path_env = env.get("PATH").cloned().unwrap_or_default();
-        let Some(sh) = crate::find_in_path("sh", &path_env) else {
-            eprintln!("skip: no sh in PATH");
-            return Ok(None);
-        };
         let tmp = tempfile::tempdir()?;
         let dir = std::fs::canonicalize(tmp.path())?;
         env.insert("T".to_string(), dir.to_string_lossy().into_owned());
@@ -4031,298 +2873,8 @@ mod tests {
         Ok(Some(Setup {
             _tmp: tmp,
             dir,
-            sh,
             config,
         }))
-    }
-
-    /// Reap orphans if this process is a child subreaper (another test can
-    /// set the attribute). The filter stays in use until the parent reaps a
-    /// task.
-    fn reap_orphans() {
-        let mut flag: libc::c_int = 0;
-        // SAFETY: the kernel writes one int.
-        let ret = unsafe { libc::prctl(libc::PR_GET_CHILD_SUBREAPER, &raw mut flag, 0, 0, 0) };
-        if ret == 0 && flag != 0 {
-            // SAFETY: waitpid with WNOHANG and a null status pointer.
-            while unsafe { libc::waitpid(-1, std::ptr::null_mut(), libc::WNOHANG) } > 0 {}
-        }
-    }
-
-    /// Read the events until the channel closes.
-    fn drain(
-        rx: &mpsc::Receiver<WatchEvent>,
-    ) -> Result<Vec<WatchEvent>, Box<dyn std::error::Error>> {
-        let deadline = Instant::now() + Duration::from_secs(20);
-        let mut events = Vec::new();
-        loop {
-            match rx.recv_timeout(Duration::from_millis(50)) {
-                Ok(e) => events.push(e),
-                Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(events),
-                Err(mpsc::RecvTimeoutError::Timeout) => {
-                    reap_orphans();
-                    if Instant::now() > deadline {
-                        return Err("the event channel did not close".into());
-                    }
-                }
-            }
-        }
-    }
-
-    /// Wait for the child, then read the events until the channel closes.
-    fn collect(
-        mut watched: WatchedChild,
-    ) -> Result<(u32, Vec<WatchEvent>), Box<dyn std::error::Error>> {
-        let pid = watched.child.child.id();
-        watched.child.child.wait()?;
-        Ok((pid, drain(&watched.events)?))
-    }
-
-    fn has_fs(events: &[WatchEvent], op: FsOp, path: &Path, outcome: Outcome) -> bool {
-        events.iter().any(|e| {
-            matches!(e, WatchEvent::Fs { op: o, path: p, outcome: r, .. }
-                if *o == op && p == path && *r == outcome)
-        })
-    }
-
-    fn sh_args(script: &str) -> Vec<String> {
-        vec!["-c".to_string(), script.to_string()]
-    }
-
-    #[test]
-    #[serial]
-    fn watch_records_a_shell_session() -> TestResult {
-        let Some(s) = setup()? else {
-            return Ok(());
-        };
-        let script = "cat /etc/hostname >/dev/null; echo x > $T/new; ls $T >/dev/null; rm $T/new";
-        let watched = crate::spawn_watched(
-            &s.config,
-            &WatchOptions {
-                guard: Vec::new(),
-                unix_sockets: Vec::new(),
-            },
-            &s.sh.to_string_lossy(),
-            &sh_args(script),
-        )?;
-        let (_, events) = collect(watched)?;
-        let new = s.dir.join("new");
-        let allowed = Outcome::Allowed;
-        let hostname = Path::new("/etc/hostname");
-        assert!(
-            has_fs(&events, FsOp::Read, hostname, allowed),
-            "{events:#?}"
-        );
-        assert!(has_fs(&events, FsOp::Create, &new, allowed), "{events:#?}");
-        assert!(has_fs(&events, FsOp::Delete, &new, allowed), "{events:#?}");
-        assert!(has_fs(&events, FsOp::Read, &s.dir, allowed), "{events:#?}");
-        let sh_real = std::fs::canonicalize(&s.sh)?;
-        assert!(
-            events
-                .iter()
-                .any(|e| matches!(e, WatchEvent::Fs { op: FsOp::Exec, path, .. }
-                if *path == s.sh || *path == sh_real)),
-            "{events:#?}"
-        );
-        assert!(
-            events.iter().any(
-                |e| matches!(e, WatchEvent::Fs { op: FsOp::Read, process, .. }
-                if process.name == "cat")
-            ),
-            "{events:#?}"
-        );
-        Ok(())
-    }
-
-    #[test]
-    #[serial]
-    fn watch_guard_blocks_and_reports() -> TestResult {
-        let Some(s) = setup()? else {
-            return Ok(());
-        };
-        let secret = s.dir.join("secret");
-        let rc = s.dir.join("rc");
-        std::fs::write(&secret, "TOPSECRET")?;
-        std::fs::write(&rc, "orig\n")?;
-        let guard = vec![
-            GuardRule {
-                class: GuardClass::Credential,
-                access: GuardAccess::Read,
-                target: GuardTarget::Exact(secret.clone()),
-            },
-            GuardRule {
-                class: GuardClass::Persistence,
-                access: GuardAccess::Write,
-                target: GuardTarget::Exact(rc.clone()),
-            },
-        ];
-        let script = "cat $T/secret > $T/out; echo evil >> $T/rc; true";
-        let watched = crate::spawn_watched(
-            &s.config,
-            &WatchOptions {
-                guard,
-                unix_sockets: Vec::new(),
-            },
-            &s.sh.to_string_lossy(),
-            &sh_args(script),
-        )?;
-        let (_, events) = collect(watched)?;
-        assert_eq!(std::fs::read_to_string(s.dir.join("out"))?, "");
-        assert_eq!(std::fs::read_to_string(&rc)?, "orig\n");
-        assert_eq!(std::fs::read_to_string(&secret)?, "TOPSECRET");
-        let cred = Outcome::Blocked(GuardClass::Credential);
-        let pers = Outcome::Blocked(GuardClass::Persistence);
-        assert!(has_fs(&events, FsOp::Read, &secret, cred), "{events:#?}");
-        assert!(has_fs(&events, FsOp::Write, &rc, pers), "{events:#?}");
-        Ok(())
-    }
-
-    #[test]
-    #[serial]
-    fn watch_keeps_the_events_of_an_orphan() -> TestResult {
-        let Some(s) = setup()? else {
-            return Ok(());
-        };
-        let script = "(sleep 0.2; cat /etc/hostname >/dev/null) &";
-        let watched = crate::spawn_watched(
-            &s.config,
-            &WatchOptions {
-                guard: Vec::new(),
-                unix_sockets: Vec::new(),
-            },
-            &s.sh.to_string_lossy(),
-            &sh_args(script),
-        )?;
-        let (pid, events) = collect(watched)?;
-        assert!(
-            events.iter().any(
-                |e| matches!(e, WatchEvent::Fs { op: FsOp::Read, path, process, .. }
-                if path == Path::new("/etc/hostname") && process.pid != pid)
-            ),
-            "{events:#?}"
-        );
-        Ok(())
-    }
-
-    /// A grandchild of two forks keeps its events. PID 1 of the new PID
-    /// namespace adopts it, and `SECCOMP_IOCTL_NOTIF_RECV` names the task
-    /// in the namespace of the reader, which is pent on the host.
-    #[test]
-    #[serial]
-    fn watch_keeps_the_events_of_a_double_forked_grandchild() -> TestResult {
-        let Some(s) = setup()? else {
-            return Ok(());
-        };
-        let script = "( ( sleep 0.3; cat /etc/hostname >/dev/null ) & ) &";
-        let watched = crate::spawn_watched(
-            &s.config,
-            &WatchOptions {
-                guard: Vec::new(),
-                unix_sockets: Vec::new(),
-            },
-            &s.sh.to_string_lossy(),
-            &sh_args(script),
-        )?;
-        let (pid, events) = collect(watched)?;
-        assert!(
-            events.iter().any(
-                |e| matches!(e, WatchEvent::Fs { op: FsOp::Read, path, process, .. }
-                if path == Path::new("/etc/hostname") && process.pid != pid)
-            ),
-            "{events:#?}"
-        );
-        Ok(())
-    }
-
-    /// Watch mode gets the PID namespace and a private `proc`, so the
-    /// program sees only the processes of the sandbox.
-    ///
-    /// A container gives neither: the runtime hides a part of `/proc`, and
-    /// the kernel then refuses a new `proc` mount. The test then skips,
-    /// because the protection is genuinely absent there. See
-    /// `linux::ProcIsolation`.
-    #[test]
-    #[serial]
-    fn watch_proc_shows_only_the_sandbox() -> TestResult {
-        let Some(s) = setup()? else {
-            return Ok(());
-        };
-        if !crate::linux::proc_isolation().is_private() {
-            eprintln!(
-                "skip (container): this host gives the program no private /proc, \
-                 so watch mode cannot hide the processes of the host"
-            );
-            return Ok(());
-        }
-        let out = s.dir.join("procs");
-        let script = format!("ls /proc > {}", out.display());
-        let watched = crate::spawn_watched(
-            &s.config,
-            &WatchOptions {
-                guard: Vec::new(),
-                unix_sockets: Vec::new(),
-            },
-            &s.sh.to_string_lossy(),
-            &sh_args(&script),
-        )?;
-        collect(watched)?;
-        let text = std::fs::read_to_string(&out)?;
-        let pids: Vec<&str> = text
-            .lines()
-            .filter(|l| l.chars().all(|c| c.is_ascii_digit()) && !l.is_empty())
-            .collect();
-        let own = std::process::id().to_string();
-        assert!(
-            !pids.contains(&own.as_str()),
-            "the program sees the test process: {pids:?}"
-        );
-        assert!(
-            pids.len() < 16,
-            "the program sees the processes of the host: {pids:?}"
-        );
-        Ok(())
-    }
-
-    #[test]
-    #[serial]
-    fn trace_predicts_the_policy() -> TestResult {
-        let Some(mut s) = setup()? else {
-            return Ok(());
-        };
-        if crate::check_availability().is_err() {
-            eprintln!("skip: Landlock is not available");
-            return Ok(());
-        }
-        // The crate directory is outside the policy of the test sandbox.
-        let outside = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
-        s.config.record_events = true;
-        let script = format!(
-            "cat /etc/hostname >/dev/null; cat {} >/dev/null 2>&1; echo x > $T/f",
-            outside.display()
-        );
-        let mut child =
-            crate::spawn_sandboxed(&s.config, &s.sh.to_string_lossy(), &sh_args(&script))?;
-        let rx = child.events.take().ok_or("no event channel")?;
-        child.child.wait()?;
-        if let Some(overlay) = child.overlay.take() {
-            let _report = crate::teardown_overlay(overlay);
-        }
-        let events = drain(&rx)?;
-        let hostname = Path::new("/etc/hostname");
-        let created = s.dir.join("f");
-        assert!(
-            has_fs(&events, FsOp::Read, hostname, Outcome::Allowed),
-            "{events:#?}"
-        );
-        assert!(
-            has_fs(&events, FsOp::Read, &outside, Outcome::Denied),
-            "{events:#?}"
-        );
-        assert!(
-            has_fs(&events, FsOp::Create, &created, Outcome::Allowed),
-            "{events:#?}"
-        );
-        Ok(())
     }
 
     // ── The control of the Unix socket connections ─────────────────────────
@@ -4365,9 +2917,6 @@ mod tests {
         ];
         let mut child = crate::spawn_sandboxed(config, &py.to_string_lossy(), &args)?;
         child.child.wait()?;
-        if let Some(overlay) = child.overlay.take() {
-            let _report = crate::teardown_overlay(overlay);
-        }
         Ok(std::fs::read_to_string(&out).unwrap_or_default())
     }
 
@@ -4735,58 +3284,6 @@ mod tests {
              out.close()\n";
         let text = run_probe(&s, &config, &py, script)?;
         assert_eq!(text, "CONNECT b'OWN' SENDTO b'PING'", "{text}");
-        Ok(())
-    }
-
-    /// Measure the overhead of the recorder. Run with
-    /// `cargo test -p pent-sandbox --release -- --ignored --nocapture bench_`.
-    #[test]
-    #[ignore = "a benchmark, not a check"]
-    #[serial]
-    fn bench_recorder_overhead() -> TestResult {
-        let Some(s) = setup()? else {
-            return Ok(());
-        };
-        let path_env = s.config.env.get("PATH").cloned().unwrap_or_default();
-        let mut workloads: Vec<(PathBuf, Vec<String>)> = Vec::new();
-        if let Some(node) = crate::find_in_path("node", &path_env) {
-            workloads.push((node, vec!["-e".into(), "0".into()]));
-        }
-        if let Some(py) = crate::find_in_path("python3", &path_env) {
-            workloads.push((py.clone(), vec!["-c".into(), "0".into()]));
-            // 20000 opens: the cost of one notification.
-            let many = "import os\nfor _ in range(20000): os.close(os.open('/etc/passwd', 0))";
-            workloads.push((py, vec!["-c".into(), many.into()]));
-        }
-        let runs = 10u32;
-        for (prog, args) in workloads {
-            let start = Instant::now();
-            for _ in 0..runs {
-                std::process::Command::new(&prog).args(&args).status()?;
-            }
-            let plain = start.elapsed() / runs;
-            let start = Instant::now();
-            let mut count = 0usize;
-            for _ in 0..runs {
-                let watched = crate::spawn_watched(
-                    &s.config,
-                    &WatchOptions {
-                        guard: Vec::new(),
-                        unix_sockets: Vec::new(),
-                    },
-                    &prog.to_string_lossy(),
-                    &args,
-                )?;
-                count += collect(watched)?.1.len();
-            }
-            let watched = start.elapsed() / runs;
-            eprintln!(
-                "{} {:?}: plain {plain:?}, watched {watched:?}, {} events per run",
-                prog.display(),
-                args.last(),
-                count / runs as usize
-            );
-        }
         Ok(())
     }
 }

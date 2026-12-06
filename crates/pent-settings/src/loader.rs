@@ -285,7 +285,7 @@ mod tests {
         let err = ConfigLoader::load_from(dir.path(), Some(&global))
             .err()
             .ok_or("expected an error")?;
-        assert!(err.to_string().contains("pent watch"), "{err}");
+        assert!(err.to_string().contains("pent rules"), "{err}");
         Ok(())
     }
 }

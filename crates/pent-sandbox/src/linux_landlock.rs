@@ -6,8 +6,8 @@
 //! only raw system calls on this prepared data. The child does not allocate,
 //! does not lock and does not use `std::fs`.
 //!
-//! The child adds the path rules after it mounts overlayfs and the other
-//! private mounts. Landlock binds a rule to an inode. Thus the child must open
+//! The child adds the path rules after it makes the private mounts and the
+//! FUSE mounts. Landlock binds a rule to an inode. Thus the child must open
 //! each path after the mounts, so that the rule binds to the inode that the
 //! sandboxed process sees.
 //!
@@ -97,11 +97,8 @@ pub mod access {
     /// All rights. The ruleset mask removes the rights that the kernel does
     /// not support.
     pub const ALL: u64 = (1 << 16) - 1;
-    /// All rights except execution. The parent directory of an overlay
-    /// mount takes this: the overlay shows only the paths of the profile,
-    /// and the right to run one of them must come from the rule of its own
-    /// entry (`execute`, `read_write`, a `PATH` directory or a system
-    /// path), not from the overlay. See `add_ruleset_rules` in `linux.rs`.
+    /// All rights except execution.
+    #[cfg(test)]
     pub const ALL_NO_EXECUTE: u64 = ALL & !EXECUTE;
 }
 

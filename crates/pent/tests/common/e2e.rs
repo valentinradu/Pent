@@ -691,29 +691,3 @@ impl Pty {
         Ok((status, self.text()))
     }
 }
-
-/// The overlay staging directories of the pent process `pid` of `env`.
-///
-/// Pent puts them in `/tmp/pent-<uid>` or in `$XDG_RUNTIME_DIR/pent`, with
-/// the name `ovl-<pid>-...`. The runtime directory is the one of `env`.
-pub fn staging_dirs(env: &TestEnv, pid: u32) -> Vec<PathBuf> {
-    // SAFETY: getuid() has no preconditions and cannot fail.
-    let uid = unsafe { libc::getuid() };
-    let roots = [
-        PathBuf::from(format!("/tmp/pent-{uid}")),
-        env.runtime.join("pent"),
-    ];
-    let prefix = format!("ovl-{pid}-");
-    roots
-        .iter()
-        .filter_map(|root| std::fs::read_dir(root).ok())
-        .flatten()
-        .filter_map(Result::ok)
-        .filter(|e| {
-            e.file_name()
-                .to_str()
-                .is_some_and(|n| n.starts_with(&prefix))
-        })
-        .map(|e| e.path())
-        .collect()
-}

@@ -106,8 +106,6 @@ use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use pent_profile::Outcome;
-
 /// The longest time that the supervisor waits for one connection. A
 /// notification holds the thread of the child and the supervisor loop, so
 /// the wait must end.
@@ -133,15 +131,6 @@ pub(crate) enum UnixAddr {
 }
 
 impl UnixAddr {
-    /// The form of the address for a [`pent_profile::WatchEvent`]: the path,
-    /// or `@name` for an abstract name.
-    pub(crate) fn display(&self) -> String {
-        match self {
-            Self::Path(p) => p.to_string_lossy().into_owned(),
-            Self::Abstract(n) => format!("@{n}"),
-        }
-    }
-
     /// The address as the task `tid` names it: a relative path joined to
     /// the working directory of the task (`/proc/<tid>/cwd`), not to the
     /// one of pent. When pent cannot read that directory, the path stays
@@ -186,16 +175,6 @@ pub(crate) enum UnixDecision {
     Child,
     /// The child gets `EACCES`.
     Refuse,
-}
-
-impl UnixDecision {
-    /// The outcome of the decision for the recorded event.
-    pub(crate) const fn outcome(&self) -> Outcome {
-        match self {
-            Self::Perform(_) | Self::Child => Outcome::Allowed,
-            Self::Refuse => Outcome::Denied,
-        }
-    }
 }
 
 /// The Unix socket addresses that the child can reach.
@@ -335,8 +314,7 @@ pub(crate) enum UnixControl {
     /// `pent run`: the supervisor makes each permitted connection itself
     /// and refuses every other address.
     Enforce(UnixPolicy),
-    /// `pent watch` and `--no-sandbox`: the call runs, and the event holds
-    /// the decision that `pent run` would make.
+    /// `--no-sandbox`: the call runs.
     Observe(UnixPolicy),
 }
 
@@ -1093,9 +1071,6 @@ mod tests {
             policy.decide(&UnixAddr::Path(dir.join("other.sock"))),
             UnixDecision::Refuse
         );
-        assert_eq!(perform.outcome(), Outcome::Allowed);
-        assert_eq!(UnixDecision::Refuse.outcome(), Outcome::Denied);
-        assert_eq!(UnixDecision::Child.outcome(), Outcome::Allowed);
         // A path that does not exist yet matches nothing.
         let pending = UnixPolicy::new(&[dir.join("missing.sock")], AbstractNames::Private, &[]);
         assert_eq!(
@@ -1377,11 +1352,5 @@ mod tests {
     fn a_path_that_is_too_long_is_refused() {
         let long = PathBuf::from(format!("/tmp/{}", "x".repeat(200)));
         assert_eq!(sockaddr_un(&long).err(), Some(libc::ENAMETOOLONG));
-    }
-
-    #[test]
-    fn the_address_has_a_display_form() {
-        assert_eq!(UnixAddr::Path("/run/a".into()).display(), "/run/a");
-        assert_eq!(UnixAddr::Abstract("bus".into()).display(), "@bus");
     }
 }

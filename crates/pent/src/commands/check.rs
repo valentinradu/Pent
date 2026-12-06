@@ -25,8 +25,8 @@ pub(crate) async fn check(cwd: PathBuf) -> Result<(), CliError> {
         }
     }
 
-    // The sandbox, the network containment and watch mode need unprivileged
-    // user namespaces.
+    // The sandbox and the network containment need unprivileged user
+    // namespaces.
     match pent_sandbox::check_user_namespaces() {
         Ok(()) => ui::ok("user namespaces"),
         Err(e) => {

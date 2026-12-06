@@ -1,6 +1,5 @@
 //! The escape of text that a program chose, before it reaches a terminal
-//! or a log: [`safe`] for one field of one line, [`safe_lines`] for a text
-//! with more than one line.
+//! or a log: [`safe`], for one field of one line.
 //!
 //! A path, a domain, a command line or a note of the advisor can hold a
 //! control character (an escape sequence of the terminal) or an invisible
@@ -64,19 +63,6 @@ pub fn safe(text: &str) -> Cow<'_, str> {
     escape_with(text, is_unsafe_char)
 }
 
-/// Replace with escapes (`\u{1b}`) each character that
-/// `is_unsafe_char` names, but keep the newline. Use this function for a
-/// text with more than one line, for example the text of a draft or of a
-/// profile file.
-///
-/// `pent trust` and `pent profile show` print the file as it is. A file
-/// that pent wrote has no such character, but a file that a person edited
-/// can have one.
-#[must_use]
-pub fn safe_lines(text: &str) -> Cow<'_, str> {
-    escape_with(text, |c| c != '\n' && is_unsafe_char(c))
-}
-
 /// Replace each character for which `unsafe_char` returns true with its
 /// `\u{...}` escape.
 fn escape_with(text: &str, unsafe_char: impl Fn(char) -> bool) -> Cow<'_, str> {
@@ -109,20 +95,14 @@ mod tests {
     fn format_characters_are_escaped_too() {
         assert_eq!(safe("a\u{202e}b"), "a\\u{202e}b");
         assert_eq!(safe("iso\u{2066}x\u{2069}"), "iso\\u{2066}x\\u{2069}");
-        assert_eq!(safe_lines("a\nb"), "a\nb");
-        assert_eq!(safe_lines("a\n\u{200f}b"), "a\n\\u{200f}b");
-        assert_eq!(safe_lines("plain"), "plain");
     }
 
-    /// Each control character (C0, DEL, C1) is escaped; `safe_lines` keeps
-    /// only the newline.
+    /// Each control character (C0, DEL, C1) is escaped.
     #[test]
     fn each_control_character_is_escaped() {
         for c in (0_u32..0x20).chain(0x7f..0xa0).filter_map(char::from_u32) {
             let text = format!("x{c}y");
             assert!(!safe(&text).chars().any(char::is_control), "{c:?}");
-            let lines = safe_lines(&text);
-            assert!(!lines.chars().any(|k| k.is_control() && k != '\n'), "{c:?}");
         }
     }
 }

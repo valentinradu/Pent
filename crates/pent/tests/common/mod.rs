@@ -180,8 +180,8 @@ impl Xdg {
 /// A profile for one of the coding agents, for the e2e tests.
 ///
 /// The content comes from the old built-in profiles (`@claude`, `@codex`,
-/// `@gemini` and their dependencies). Pent does not ship profiles now; the
-/// user records them with `pent watch`.
+/// `@gemini` and their dependencies). Pent does not ship profiles now; pent
+/// asks while a program runs and keeps each answer as a rule.
 pub fn agent_profile(agent: &str) -> String {
     let mut read = vec!["~/.bashrc", "~/.bash_profile", "~/.profile", "~/.npmrc"];
     let mut read_write = vec!["~/.npm"];

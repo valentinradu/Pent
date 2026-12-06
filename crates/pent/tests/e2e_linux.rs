@@ -35,8 +35,8 @@ mod linux {
 
     use super::common::agent_profile;
     use super::common::e2e::{
-        have_tools, internet, sandbox_ready, staging_dirs, stderr, stdout, wait_timeout, BoxError,
-        TestEnv, TestResult,
+        have_tools, internet, sandbox_ready, stderr, stdout, wait_timeout, BoxError, TestEnv,
+        TestResult,
     };
 
     /// The time limit for one pent command.
@@ -468,12 +468,10 @@ mod linux {
         Ok(())
     }
 
-    // ── --trace ──────────────────────────────────────────────────────────────
-
     // ── signals ──────────────────────────────────────────────────────────────
 
-    /// SIGTERM to pent ends the child, no staging directory stays, and pent
-    /// exits like the child: killed by SIGTERM (status 143 in a shell).
+    /// SIGTERM to pent ends the child, and pent exits like the child:
+    /// killed by SIGTERM (status 143 in a shell).
     #[test]
     fn sigterm_ends_the_child_and_cleans_up() -> TestResult {
         if !ready("sigterm", &["sh", "sleep"]) {
@@ -506,9 +504,6 @@ mod linux {
             }
             std::thread::sleep(Duration::from_millis(20));
         }
-        // FUSE covers the home directory (step 5.3), so the write-listed
-        // file needs no overlay, and the run makes no staging directory.
-        assert_eq!(staging_dirs(&env, pid), Vec::<std::path::PathBuf>::new());
         let sleepers = || sleep_processes(&nap);
         let deadline = std::time::Instant::now() + TIMEOUT;
         while sleepers().is_empty() && std::time::Instant::now() < deadline {
@@ -527,7 +522,6 @@ mod linux {
             "pent must exit like the child (SIGTERM): {status:?}"
         );
         assert!(sleepers().is_empty(), "the child still runs");
-        assert_eq!(staging_dirs(&env, pid), Vec::<std::path::PathBuf>::new());
         Ok(())
     }
 

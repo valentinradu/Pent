@@ -258,11 +258,11 @@ fn p4_gap_tool_configs_that_run_code() {
 /// H-14. `$XDG_CONFIG_HOME` moves the whole configuration directory of the
 /// user, not only the files of pent. A rule that names `~/.config/fish` or
 /// `~/.config/autostart` must then protect the real directory, else the
-/// watched program writes a start file that the next login runs.
+/// program writes a start file that the next login runs.
 ///
-/// `guard_rules_with` moves only the `PentFiles` rules. This test states
-/// the behaviour that the guard must have. See the open items of
-/// `docs/security/watch-and-profiles.md`.
+/// `guard_rules_with` moves each rule below `.config` and `.local/state` to
+/// the real directories of the user, not only the `PentFiles` rules (H-14,
+/// fixed in `918b6db`). See CL-9 in `docs/security/rules.md`.
 #[test]
 fn p4_persistence_rules_follow_the_xdg_config_directory() {
     let home = Path::new(HOME);

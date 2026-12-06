@@ -1,11 +1,9 @@
-//! The dangerous accesses that watch mode blocks.
+//! The guard list: the dangerous locations (credentials, files that run code
+//! later, the files of pent, the tools of privilege escalation).
 //!
-//! Watch mode does not sandbox the program, but it blocks a small set of
-//! dangerous accesses. The kernel enforces the guard with masks in the
-//! private mount namespace of the child, so a program cannot race it. The
-//! recorder still sees each attempt and emits it with
-//! [`Outcome::Blocked`](crate::Outcome::Blocked). The user decides about these
-//! items at the end of watch mode.
+//! The classes of [`crate::class`] read it: an access to such a location is
+//! sensitive, so only the human answers it, and only with its exact target,
+//! and no width of a menu covers it.
 
 use std::path::{Path, PathBuf};
 
@@ -40,12 +38,9 @@ pub enum GuardTarget {
     /// file name suffix instead: `*_rsa` matches `github_rsa`. See
     /// [`name_matches`].
     ///
-    /// The rule matches a file at any depth below `dir`. The kernel backend
-    /// masks only the files below `dir` that exist when the child starts,
-    /// down to a fixed depth, so the kernel enforces less than this rule
-    /// says. The summary and the
-    /// review use the full rule, so a matched read always goes to the
-    /// blocked section. See `docs/security/watch-and-profiles.md`.
+    /// The rule matches a file at any depth below `dir`, also a file that
+    /// the program makes during the run. The classes use the full rule, so
+    /// a matched access is always sensitive. See `docs/security/rules.md`.
     FilesInDir {
         /// The directory.
         dir: PathBuf,
@@ -244,8 +239,7 @@ pub fn guard_rules_with(home: &Path, pent_dirs: &[PathBuf]) -> Vec<GuardRule> {
         ".s3cfg",
         // The shell history often holds a token that the user typed. A
         // program that reads it gets the token without a prompt. The guard
-        // hides the file, thus a shell in watch mode starts without its
-        // history.
+        // makes it sensitive, so a shell asks before it reads its history.
         ".bash_history",
         ".zsh_history",
         ".python_history",

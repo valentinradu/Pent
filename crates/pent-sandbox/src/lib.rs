@@ -44,9 +44,6 @@ mod linux_fdpass;
 mod linux_proxynet;
 
 #[cfg(target_os = "linux")]
-mod linux_overlayfs;
-
-#[cfg(target_os = "linux")]
 mod linux_watch;
 
 #[cfg(target_os = "linux")]
@@ -81,14 +78,7 @@ pub fn default_fuse_areas(home: Option<&std::path::Path>) -> Vec<std::path::Path
     linux::default_fuse_areas(home)
 }
 #[cfg(target_os = "linux")]
-pub use linux::compute_accessible_set;
-#[cfg(target_os = "linux")]
 pub use linux::{proc_isolation, ProcDenial, ProcIsolation};
-#[cfg(target_os = "linux")]
-pub use linux_overlayfs::{
-    cleanup_stale_overlays, DiscardKind, DiscardedWrite, FlushError, FlushFailure, OverlayHandle,
-    OverlayTeardownReport,
-};
 #[cfg(target_os = "linux")]
 pub use linux_proxynet::{child_proxy_addr, ProxyListeners, CHILD_DNS_PORT, CHILD_PROXY_PORT};
 pub use pent_settings::{Mount, NetworkMode, SandboxPaths, SandboxSettings};
@@ -96,116 +86,19 @@ pub use pent_settings::{Mount, NetworkMode, SandboxPaths, SandboxSettings};
 use std::process::Child;
 use thiserror::Error;
 
-/// Return the paths that the sandbox allows without a profile rule.
-///
-/// The list has the default paths of [`system_default_paths`], the paths that
-/// the platform backend always allows (on Linux: `/nix/store`, `/proc`, the
-/// device nodes, ...), the directories in `path_env` (a `PATH` value) that
-/// are inside a system path, and their canonical targets. The summary of watch mode omits accesses below
-/// these paths, because a profile does not need a rule for them.
-#[must_use]
-pub fn implicit_allowed_paths(path_env: &str) -> Vec<std::path::PathBuf> {
-    let (_traversal, read, execute, read_write) = system_default_paths().expand_paths();
-    let mut paths: Vec<std::path::PathBuf> = read
-        .into_iter()
-        .chain(execute)
-        .chain(read_write)
-        .map(|(path, _glob)| path)
-        .collect();
-    #[cfg(target_os = "linux")]
-    {
-        paths.extend(linux::implicit_paths());
-        paths.extend(linux::base_path_dirs(path_env));
-    }
-    paths.sort();
-    paths.dedup();
-    paths
-}
-
-/// The options of watch mode.
-///
-/// Watch mode does not apply the sandbox policy. It records each access of
-/// the process tree and blocks only the accesses that `guard` names. The
-/// kernel enforces the guard with mount masks.
-#[derive(Debug, Clone)]
-pub struct WatchOptions {
-    /// The dangerous accesses to block (see [`pent_profile::guard_rules`]).
-    pub guard: Vec<pent_profile::GuardRule>,
-    /// The Unix socket paths that the child can connect to. See
-    /// [`SandboxConfig::unix_sockets`]. Watch mode records each connection
-    /// that it refuses, so the review can propose the path.
-    pub unix_sockets: Vec<std::path::PathBuf>,
-}
-
-/// A process that runs in watch mode.
-pub struct WatchedChild {
-    /// The child and the platform resources (the overlay and the proxy
-    /// listeners on Linux).
-    pub child: SandboxChild,
-    /// The recorded events. The channel closes when the last process of the
-    /// tree exits and the recorder has sent all events.
-    pub events: std::sync::mpsc::Receiver<pent_profile::WatchEvent>,
-}
-
-/// Spawn `cmd` in watch mode.
-///
-/// `config.network` selects the network path as for [`spawn_sandboxed`].
-/// Watch mode uses [`NetworkMode::ProxyOnly`] with the proxy in observe mode,
-/// so that network events have domain names.
-///
-/// On Linux, a seccomp filter with user notification reports the path
-/// syscalls of the process tree to a supervisor thread, and masks in the
-/// private mount namespace of the child enforce the guard.
-///
-/// The event channel closes only after the caller reaps the last process of
-/// the tree, because a zombie still holds the seccomp filter. Call `wait()`
-/// on the child (and `teardown_overlay` when pent is a child subreaper)
-/// before you wait for the channel to close.
-///
-/// # Errors
-/// Returns [`SandboxError::SandboxUnavailable`] on a CPU architecture
-/// without a recorder or when the recorder does not start,
-/// [`SandboxError::UnsupportedPlatform`] on a platform other than Linux, or a
-/// spawn error.
-pub fn spawn_watched(
-    config: &SandboxConfig,
-    options: &WatchOptions,
-    cmd: &str,
-    args: &[String],
-) -> Result<WatchedChild, SandboxError> {
-    #[cfg(target_os = "linux")]
-    {
-        linux_watch::spawn_watched(config, options, cmd, args)
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        // Pent runs on Linux only: the arguments have no use here.
-        let _ = (config, options, cmd, args);
-        Err(SandboxError::UnsupportedPlatform)
-    }
-}
-
-/// A sandboxed child process, optionally with an overlayfs handle.
+/// A sandboxed child process.
 pub struct SandboxChild {
     /// The child process handle.
     pub child: Child,
-    /// Overlay handle for Linux (inotify watcher + in-place flush on exit).
-    /// Pass this to [`teardown_overlay`] after `child.wait()` returns.
-    #[cfg(target_os = "linux")]
-    pub overlay: Option<linux_overlayfs::OverlayHandle>,
     /// The proxy listeners for `ProxyOnly` mode on Linux. The child made
     /// them in its network namespace before `exec`. Give them to the proxy;
     /// the child can reach nothing else.
     #[cfg(target_os = "linux")]
     pub proxy_listeners: Option<ProxyListeners>,
-    /// The recorded events when [`SandboxConfig::record_events`] is set
-    /// (`pent run --trace`). The recorder observes next to the enforcement.
-    /// Events that the policy denies have [`pent_profile::Outcome::Denied`].
-    ///
-    /// On Linux, the seccomp recorder reports each access, and the outcome is
-    /// `Denied` when the Landlock policy does not allow the access. The
-    /// channel closes only after the caller reaps the last process of the
-    /// tree.
+    /// The events of the run: each decision of the FUSE server, and each
+    /// connection to a Unix socket or to a port on localhost that the
+    /// supervisor decides. The channel closes only after the caller reaps
+    /// the last process of the tree.
     pub events: Option<std::sync::mpsc::Receiver<pent_profile::WatchEvent>>,
 }
 
@@ -235,10 +128,6 @@ pub enum SandboxError {
 
 /// Spawn a command in a sandbox, returning a [`SandboxChild`] handle.
 ///
-/// On Linux, the returned [`SandboxChild::overlay`] may contain an
-/// [`OverlayHandle`] for write-listed file paths. Pass it to [`teardown_overlay`]
-/// after `child.wait()` returns to flush writes and clean up.
-///
 /// On Linux, the child gets `PR_SET_PDEATHSIG(SIGKILL)`: it dies when pent
 /// dies. The kernel sends this signal when the *thread* that called `fork`
 /// exits. Thus call this function on a thread that lives as long as the
@@ -256,9 +145,6 @@ pub fn spawn_sandboxed(
     // The binary's directories receive read + execute access (see
     // `binary_grant_dirs` for the rules). This lets runtimes like Node.js read
     // the files of their own package.
-    //
-    // Do this before the Linux spawn: the overlay code makes the accessible
-    // set from the config when it mounts the overlay.
     let mut effective_config = config.clone();
     // Directories that need ReadFile for execve to work. On Linux these get
     // read + execute access (ReadFile | ReadDir | Execute), not the
@@ -306,17 +192,9 @@ pub fn spawn_sandboxed(
                 path_dirs.push(p);
             }
         }
-        let spawned = linux::spawn_linux(
-            config,
-            cmd,
-            args,
-            &config.env,
-            &path_dirs,
-            linux::SpawnMode::Sandbox,
-        )?;
+        let spawned = linux::spawn_linux(config, cmd, args, &config.env, &path_dirs)?;
         Ok(SandboxChild {
             child: spawned.child,
-            overlay: spawned.overlay,
             proxy_listeners: spawned.proxy_listeners,
             events: spawned.events,
         })
@@ -486,29 +364,6 @@ pub(crate) fn binary_grant_dirs(
         }
     }
     dirs
-}
-
-/// Flush write-listed files from the overlay upper layer back to the real
-/// filesystem inodes and clean up staging directories.
-///
-/// Call this **after** `child.wait()` returns.
-///
-/// # Linux
-///
-/// First waits until no background process of the session is alive. Pent
-/// is a child subreaper (the spawn sets this), so the kernel gives orphaned
-/// session processes to pent. Processes that do not exit in a grace time get
-/// `SIGKILL`. Then the function stops the inotify watcher thread, does a
-/// final flush of any writes not already caught by inotify, and removes the
-/// staging directories.
-///
-/// The returned report lists the paths that pent could not flush and the
-/// writes that the overlay discards. When a flush fails, the function keeps
-/// the staging directory, so the data stays recoverable. Show the report to
-/// the user.
-#[cfg(target_os = "linux")]
-pub fn teardown_overlay(handle: OverlayHandle) -> OverlayTeardownReport {
-    linux_overlayfs::teardown(handle)
 }
 
 /// Check if sandboxing is available on this system.

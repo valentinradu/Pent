@@ -14,7 +14,8 @@ use crate::ui;
 /// The starter text of `pent config init`.
 const STARTER: &str = "\
 # The global settings of pent.
-# The paths and the domains are in the profiles: record one with `pent watch`.
+# The paths and the domains are rules: pent asks while a program runs, and
+# `pent rules` shows the answers that it keeps.
 
 [proxy]
 # upstream_dns = [\"1.1.1.1:53\"]

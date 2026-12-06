@@ -15,10 +15,6 @@ use std::path::PathBuf;
 pub enum LocalhostPorts {
     /// Only the ports in the list. An empty list opens no port.
     Listed(Vec<NonZeroU16>),
-    /// Each port, except the control ports that the watch guard blocks
-    /// ([`pent_profile::CONTROL_PORTS`]). Watch mode with an open network
-    /// uses this value.
-    All,
 }
 
 impl Default for LocalhostPorts {
@@ -35,18 +31,8 @@ impl LocalhostPorts {
         let Some(port) = NonZeroU16::new(port) else {
             return false;
         };
-        match self {
-            Self::Listed(ports) => ports.contains(&port),
-            Self::All => pent_profile::control_port(port.get()).is_none(),
-        }
-    }
-
-    /// Return true if the watch guard blocks `port`: the value opens each
-    /// port, and `port` is a control port. A listed control port is not
-    /// guarded: the profile names it.
-    #[must_use]
-    pub fn guards(&self, port: u16) -> bool {
-        matches!(self, Self::All) && pent_profile::control_port(port).is_some()
+        let Self::Listed(ports) = self;
+        ports.contains(&port)
     }
 
     /// Return true if the value opens no port.
@@ -127,14 +113,9 @@ pub struct SandboxConfig {
     /// Working directory for the process.
     pub cwd: PathBuf,
 
-    /// When true, skip filesystem enforcement (no Landlock, no overlayfs).
+    /// When true, skip filesystem enforcement (no Landlock, no FUSE).
     /// Network isolation is unaffected.  Used by `--no-sandbox`.
     pub no_enforcement: bool,
-
-    /// When true, record the accesses of the process tree next to the
-    /// enforcement, and return them in [`crate::SandboxChild::events`].
-    /// Used by `pent run --trace`.
-    pub record_events: bool,
 
     /// The Unix socket paths that the child can connect to.
     ///
@@ -242,7 +223,6 @@ impl SandboxConfig {
             network: NetworkMode::default(),
             cwd,
             no_enforcement: false,
-            record_events: false,
             unix_sockets: Vec::new(),
             localhost: LocalhostPorts::default(),
             decider: None,
@@ -279,7 +259,7 @@ impl SandboxConfig {
         self
     }
 
-    /// Disable filesystem enforcement (no Landlock, no overlayfs).
+    /// Disable filesystem enforcement (no Landlock, no FUSE).
     #[must_use]
     pub const fn with_no_enforcement(mut self) -> Self {
         self.no_enforcement = true;
@@ -373,16 +353,8 @@ mod tests {
         assert!(!listed.is_empty());
         assert!(listed.permits(5432));
         assert!(!listed.permits(5433));
-        assert!(LocalhostPorts::All.permits(1));
-        assert!(!LocalhostPorts::All.permits(0));
-        // The watch guard keeps the control ports closed, but a profile can
-        // name one.
-        assert!(!LocalhostPorts::All.permits(2375));
-        assert!(LocalhostPorts::All.guards(2375));
-        assert!(!LocalhostPorts::All.guards(5432));
+        // A profile can name a control port.
         let docker = LocalhostPorts::Listed(vec![NonZeroU16::MIN.saturating_add(2374)]);
         assert!(docker.permits(2375));
-        assert!(!docker.guards(2375));
-        assert!(!LocalhostPorts::All.is_empty());
     }
 }

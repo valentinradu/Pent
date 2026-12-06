@@ -64,7 +64,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV6};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::time::{Duration, Instant};
 
-use pent_profile::{GuardClass, Outcome};
+use pent_profile::Outcome;
 
 use crate::linux_unixconn::{errno, set_nonblock, FdFlags};
 use crate::LocalhostPorts;
@@ -194,8 +194,6 @@ pub(crate) enum PortPolicy {
     Open,
     /// The policy does not open the port.
     Closed,
-    /// The watch guard blocks the port (a control port).
-    Guarded,
 }
 
 impl PortPolicy {
@@ -203,8 +201,6 @@ impl PortPolicy {
     pub(crate) fn of(ports: &LocalhostPorts, port: u16) -> Self {
         if ports.permits(port) {
             Self::Open
-        } else if ports.guards(port) {
-            Self::Guarded
         } else {
             Self::Closed
         }
@@ -215,27 +211,23 @@ impl PortPolicy {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LoopbackDecision {
     /// The child listens on the port: the call runs in its namespace, and
-    /// the recorder makes no event.
+    /// the supervisor makes no event.
     Child,
     /// The supervisor connects to the port of the host.
     Host,
     /// The policy does not open the port: the call runs in the namespace of
     /// the child, where nothing listens.
     Refuse,
-    /// The watch guard blocks the port: the call runs in the namespace of
-    /// the child, and the event has the guard class.
-    Guarded,
 }
 
 impl LoopbackDecision {
-    /// The outcome of the decision for the recorded event, or `None` when
+    /// The outcome of the decision for the event, or `None` when
     /// the decision makes no event.
     pub(crate) const fn outcome(self) -> Option<Outcome> {
         match self {
             Self::Child => None,
             Self::Host => Some(Outcome::Allowed),
             Self::Refuse => Some(Outcome::Denied),
-            Self::Guarded => Some(Outcome::Blocked(GuardClass::ControlPort)),
         }
     }
 }
@@ -252,7 +244,6 @@ pub(crate) fn decide(policy: PortPolicy, child_listens: impl FnOnce() -> bool) -
     match policy {
         PortPolicy::Open => LoopbackDecision::Host,
         PortPolicy::Closed => LoopbackDecision::Refuse,
-        PortPolicy::Guarded => LoopbackDecision::Guarded,
     }
 }
 
@@ -781,24 +772,6 @@ mod tests {
         assert_eq!(
             decide(policy(&listed, 5433), || false),
             LoopbackDecision::Refuse
-        );
-        assert_eq!(
-            decide(policy(&LocalhostPorts::All, 1), || false),
-            LoopbackDecision::Host
-        );
-        // The watch guard blocks a control port, unless the child itself
-        // serves it.
-        assert_eq!(
-            decide(policy(&LocalhostPorts::All, 2375), || false),
-            LoopbackDecision::Guarded
-        );
-        assert_eq!(
-            decide(policy(&LocalhostPorts::All, 2375), || true),
-            LoopbackDecision::Child
-        );
-        assert_eq!(
-            LoopbackDecision::Guarded.outcome(),
-            Some(Outcome::Blocked(GuardClass::ControlPort))
         );
         assert_eq!(LoopbackDecision::Child.outcome(), None);
         assert_eq!(LoopbackDecision::Host.outcome(), Some(Outcome::Allowed));

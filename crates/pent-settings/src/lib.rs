@@ -80,7 +80,7 @@ pub enum SettingsError {
 #[derive(Error, Debug, Clone, PartialEq, Eq)]
 #[error(
     "read_write path {entry:?} uses a glob ('*') which is not supported \
-     on Linux (overlayfs requires exact paths); \
+     on Linux (a Landlock rule binds to one existing path); \
      remove the trailing '*' or use the exact filename"
 )]
 pub struct RwGlobError {
@@ -203,10 +203,10 @@ impl SandboxPaths {
 
     /// Validate that no `read_write` entry ends with `*`.
     ///
-    /// On Linux, `read_write` paths that name specific files are protected by
-    /// overlayfs so that atomic writes (create-temp → rename) preserve the real
-    /// file inode that Landlock is bound to. Glob patterns (`~/.claude.json*`)
-    /// are not supported for `read_write` because overlayfs requires exact paths.
+    /// On Linux, a Landlock rule binds to the inode of one existing path, so
+    /// a glob pattern (`~/.claude.json*`) cannot name the files that a
+    /// program makes later. A file in a FUSE area needs no such rule: the
+    /// FUSE server decides each access by its path.
     ///
     /// # Errors
     ///
@@ -635,23 +635,25 @@ const MOVED_KEYS: &[(&str, &str, &str)] = &[
     (
         "",
         "profiles",
-        "`profiles` was removed: the @profiles do not exist now; record a profile with `pent watch`",
+        "`profiles` was removed: pent asks while a program runs and keeps each answer as a rule; \
+         see `pent rules`",
     ),
     (
         "sandbox",
         "paths",
-        "`sandbox.paths` moved to profiles; record one with `pent watch`",
+        "`sandbox.paths` was removed: pent asks for each path and keeps the answer as a rule; \
+         see `pent rules`",
     ),
     (
         "proxy",
         "domain_allowlist",
-        "`domain_allowlist` moved to profiles; record one with `pent watch`",
+        "`domain_allowlist` was removed: pent asks for each domain and keeps the answer as a \
+         rule; see `pent rules`",
     ),
     (
         "sandbox",
         "network",
-        "`sandbox.network` was removed; the profile sets the network mode, \
-         and `pent run --network` changes it",
+        "`sandbox.network` was removed; `pent run --network` sets the network mode",
     ),
 ];
 
@@ -959,7 +961,7 @@ mod tests {
             assert!(msg.contains(key), "{toml:?}: {msg}");
             assert!(msg.starts_with("pent.toml: "), "{toml:?}: {msg}");
             if key != "`sandbox.network`" {
-                assert!(msg.contains("pent watch"), "{toml:?}: {msg}");
+                assert!(msg.contains("pent rules"), "{toml:?}: {msg}");
             }
         }
     }
@@ -973,7 +975,8 @@ mod tests {
         .unwrap_err();
         assert_eq!(
             err.to_string(),
-            "/x/pent.toml: `domain_allowlist` moved to profiles; record one with `pent watch`"
+            "/x/pent.toml: `domain_allowlist` was removed: pent asks for each domain and keeps \
+             the answer as a rule; see `pent rules`"
         );
     }
 

@@ -6,8 +6,8 @@
 //! `docs/security/linux-sandbox.md`, LS-2):
 //!
 //! 1. Only the paths that the session needs come back.
-//! 2. The child reaches neither the staging directory of the overlay nor
-//!    the store of pent nor the socket of a daemon of the host.
+//! 2. The child reaches neither the store of pent nor the socket of a
+//!    daemon of the host.
 //! 3. A symbolic link in a bound path does not lead outside.
 //! 4. The child cannot undo a mount.
 //!
@@ -379,46 +379,6 @@ fn each_private_directory_is_nosuid_and_nodev() -> TestResult {
 }
 
 // ── Property 2: the private resources of pent and of the host ───────────────
-
-/// The child cannot reach the staging directory of the overlay. A write
-/// rule on a file makes an overlay over its directory, and the staging
-/// directory of that overlay holds the stubs that hide the other files.
-#[test]
-fn the_child_cannot_reach_the_staging_directory_of_the_overlay() -> TestResult {
-    let test = "the_child_cannot_reach_the_staging_directory_of_the_overlay";
-    if !ready(test) {
-        return Ok(());
-    }
-    let env = TestEnv::new()?;
-    let allowed = env.write_home("data/allowed.txt", "PENT_ALLOWED_DATA")?;
-    env.write_home("data/secret.txt", "PENT_SIBLING_SECRET")?;
-    env.install_rules("sh", &[&format!("write {}", allowed.display())])?;
-    let uid = unsafe { libc::getuid() };
-    let script = format!(
-        "echo {RAN}; cat '{a}'; echo; echo MORE >> '{a}'; echo rc=$?; \
-         cat '{s}' 2>&1; echo; echo STAGE $(ls -a /tmp/pent-{uid} 2>&1 | tr '\\n' ' ')",
-        a = allowed.display(),
-        s = env.home_path("data/secret.txt").display()
-    );
-    let out = env.pent(&["run", "-w", "--key", "sh", "--", "sh", "-c", &script])?;
-    let all = assert_ran(&out);
-    assert_allowed(&all, "PENT_ALLOWED_DATA", "the read-write file");
-    assert_allowed(&all, "rc=0", "the write to the read-write file");
-    assert_absent(
-        &all,
-        "PENT_SIBLING_SECRET",
-        "the overlay did not hide the sibling of the write target",
-    );
-    let line = all
-        .lines()
-        .find(|l| l.starts_with("STAGE "))
-        .ok_or("the child did not report the staging directory")?;
-    assert!(
-        line.contains("No such file") || line.contains("Permission denied"),
-        "the child reached the staging root of the overlay: {line}\n{all}"
-    );
-    Ok(())
-}
 
 /// The child cannot read or change the store of pent. A program that
 /// rewrites its own rule file gets more access in the next run.

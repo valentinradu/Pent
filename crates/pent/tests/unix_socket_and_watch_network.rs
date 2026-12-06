@@ -1,15 +1,9 @@
-//! Integration tests for the Unix socket rules and for the network options
-//! of `pent watch`.
+//! Integration tests for the Unix socket rules of `pent run`.
 //!
 //! Each test uses its own `HOME`, `XDG_CONFIG_HOME` and `XDG_STATE_HOME`
 //! below `CARGO_TARGET_TMPDIR`, thus no test reads or changes the real files
-//! of the user. The home directory is not below `/tmp`, because the summary
-//! omits each path below `/tmp`. Each pent process starts in a new session
-//! (`setsid`), so pent cannot open `/dev/tty` and never waits for an answer.
-//!
-//! `pent watch` needs the recorder of the platform. A host without
-//! unprivileged user namespaces cannot run it. Each test that records a run
-//! checks the message of such a host and stops.
+//! of the user. Each pent process starts in a new session (`setsid`), so
+//! pent cannot open `/dev/tty` and never waits for an answer.
 
 mod common;
 
@@ -149,11 +143,3 @@ fn run_accepts_a_socket_rule_of_the_key() -> TestResult {
     }
     Ok(())
 }
-
-// ============================================================================
-// B. The network options of pent watch
-// ============================================================================
-
-// ============================================================================
-// C. The warning lines of the summary
-// ============================================================================

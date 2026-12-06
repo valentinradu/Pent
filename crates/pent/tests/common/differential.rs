@@ -53,7 +53,7 @@ pub enum Access {
     /// Read the content of the file.
     Read,
     /// Append to the file. The test reads the file on the host after the
-    /// run: a write that the overlay discards is not a write.
+    /// run: only a write that reaches the host counts.
     Write,
     /// Run the file.
     Execute,

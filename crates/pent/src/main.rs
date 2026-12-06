@@ -26,8 +26,6 @@ async fn main() {
     };
     setup_tracing(cli.verbose, quiet);
 
-    pent_sandbox::cleanup_stale_overlays();
-
     let result = dispatch(cli).await;
     if let Err(e) = result {
         ui::error(e);

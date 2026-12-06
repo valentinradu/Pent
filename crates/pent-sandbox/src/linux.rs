@@ -35,13 +35,6 @@
 //! `unshare`. Where the answer is [`ProcIsolation::Shared`], pent runs the
 //! command without the PID namespace and names what the command can see.
 //!
-//! Watch mode (`SpawnMode::Watch`) creates the same three namespaces. It
-//! applies no Landlock, no overlay and no masks. The mount namespace holds
-//! the private directories and the mounts of the watch guard (see
-//! `linux_watch.rs`). The PID namespace of watch mode differs in one
-//! point: PID 1 waits for the orphans of the program before it exits, so
-//! that the recorder gets their events (see [`Orphans`]).
-//!
 //! # Landlock architecture
 //!
 //! ```text
@@ -66,10 +59,6 @@
 //! the UID and GID maps, the mount targets and the working directory. The
 //! `pre_exec` hook uses only raw system calls on this data.
 //!
-//! The overlayfs helpers (`linux_overlayfs::setup_overlay_dirs` and
-//! `mount_overlays`) still allocate in the child. They run only when write
-//! listed files need an overlay.
-//!
 //! # Private temporary and runtime directories
 //!
 //! `/tmp`, `/var/tmp`, `/dev/shm` and `/run` of the host hold the temporary
@@ -93,7 +82,6 @@
 use crate::linux_landlock::{access, PreparedRuleset};
 use crate::{NetworkMode, SandboxConfig, SandboxError};
 use pent_profile::{ESCAPE_SOCKETS, HOME_AGENT_SOCKETS, RESOLVER_SOCKETS};
-use std::collections::HashSet;
 use std::ffi::{CStr, CString};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicI32, Ordering};
@@ -351,51 +339,8 @@ pub(crate) fn default_fuse_areas(home: Option<&Path>) -> Vec<PathBuf> {
     fuse_areas_in(Path::new("/"), &base_roots(), &private_roots(), home)
 }
 
-/// Compute the set of paths the sandboxed process is allowed to read/execute.
-///
-/// The set is a part of the accessible set that `spawn_with_landlock` gives
-/// to the overlay setup. The set does not tell the access type. To predict
-/// whether the policy denies one access, the recorder uses [`AccessPolicy`].
-///
-/// `read_files` are the files below `/sys` that the base reads (see
-/// [`base_read_files`]); the caller reads them one time for each spawn.
-#[must_use]
-pub fn compute_accessible_set(
-    config: &SandboxConfig,
-    path_dirs: &[PathBuf],
-    read_files: &[PathBuf],
-) -> HashSet<PathBuf> {
-    let (_, read_expanded, execute_expanded, rw_expanded) = config.paths.expand_paths();
-    let mut accessible: HashSet<PathBuf> = HashSet::new();
-    for (p, _) in read_expanded
-        .iter()
-        .chain(&execute_expanded)
-        .chain(&rw_expanded)
-    {
-        accessible.insert(p.clone());
-    }
-    accessible.extend(config.workspace.iter().cloned());
-    for mount in &config.mounts {
-        accessible.insert(mount.path.clone());
-    }
-    for p in SYSTEM_PATHS
-        .iter()
-        .chain(TEMP_PATHS)
-        .chain(DEV_RW_PATHS)
-        .chain(DEV_READ_PATHS)
-        .chain(PROC_PATHS)
-    {
-        accessible.insert(PathBuf::from(p));
-    }
-    accessible.extend(read_files.iter().cloned());
-    for path_dir in path_dirs {
-        accessible.insert(path_dir.clone());
-    }
-    accessible
-}
-
-/// A destination for Landlock rules: the real ruleset, or the prediction of
-/// the recorder. Both get the same rules from `add_ruleset_rules`.
+/// A destination for Landlock rules: the real ruleset, or the policy of the
+/// FUSE server. Both get the same rules from `add_ruleset_rules`.
 trait RuleSink {
     /// Grant `access` beneath `path`.
     fn add_rule(&mut self, path: &Path, access: u64);
@@ -409,17 +354,10 @@ impl RuleSink for PreparedRuleset {
 
 /// The Landlock policy of a sandbox as a list of path prefixes.
 ///
-/// The seccomp recorder of `pent run --trace` sees each system call before
-/// Landlock decides. Thus the recorder predicts the decision with this
-/// policy. The policy has the same rules as the real ruleset (see
-/// `add_ruleset_rules`). Landlock binds a rule to an inode, so the policy
-/// keeps the canonical path of each rule and also the path as written.
-///
-/// Landlock is not the only layer that refuses an access. Below an overlay
-/// mount, the upper layer hides each path that the profile does not name,
-/// and the program gets `ENOENT` instead of `EACCES`. The policy holds the
-/// overlay mount points and the paths that the overlay shows, so that such
-/// a read becomes a recorded denial too (see [`AccessPolicy::hidden`]).
+/// The FUSE server applies the grants of this policy in its areas. The
+/// policy has the same rules as the real ruleset (see `add_ruleset_rules`).
+/// Landlock binds a rule to an inode, so the policy keeps the canonical
+/// path of each rule and also the path as written.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct AccessPolicy {
     rules: Vec<(PathBuf, u64)>,
@@ -427,10 +365,6 @@ pub(crate) struct AccessPolicy {
     /// rule, but the FUSE server applies it to the path (see
     /// [`AccessPolicy::for_fuse`]).
     keep_missing: bool,
-    /// The mount point of each overlay.
-    overlay_roots: Vec<PathBuf>,
-    /// The paths that the overlay shows below a mount point.
-    shown: Vec<PathBuf>,
 }
 
 impl RuleSink for AccessPolicy {
@@ -467,61 +401,6 @@ impl AccessPolicy {
         self
     }
 
-    /// Tell the policy which paths the overlay shows.
-    ///
-    /// `roots` are the mount points and `shown` is the accessible set that
-    /// `linux_overlayfs::setup_overlay_dirs` uses. The function keeps the
-    /// canonical form of each path and also the path as written, because
-    /// the recorder does not resolve the symbolic links of a path.
-    fn set_overlay(&mut self, roots: &HashSet<PathBuf>, shown: &HashSet<PathBuf>) {
-        let both = |out: &mut Vec<PathBuf>, path: &Path| {
-            out.push(path.to_path_buf());
-            if let Ok(real) = std::fs::canonicalize(path) {
-                if real != path {
-                    out.push(real);
-                }
-            }
-        };
-        for root in roots {
-            both(&mut self.overlay_roots, root);
-        }
-        for path in shown {
-            both(&mut self.shown, path);
-        }
-    }
-
-    /// Return true when an overlay can hide a path: the policy has at least
-    /// one overlay mount point.
-    pub(crate) fn can_hide(&self) -> bool {
-        !self.overlay_roots.is_empty()
-    }
-
-    /// Return true when the upper layer of an overlay hides `path`.
-    ///
-    /// `populate_upper_stubs` in `linux_overlayfs.rs` makes a stub for
-    /// each entry below a mount point that the accessible set neither
-    /// covers nor leads to. A path below such an entry is not there for
-    /// the child, so a read of it gives `ENOENT` and no Landlock denial.
-    ///
-    /// The answer has one limit: the upper layer is writable, so a child
-    /// that makes a file of its own at a hidden name can read that file
-    /// back. The policy calls such a read a denial too. The report stays
-    /// true, because the file of the host stays hidden: the child reads
-    /// its own content, never the content that the overlay hides.
-    pub(crate) fn hidden(&self, path: &Path) -> bool {
-        if !self
-            .overlay_roots
-            .iter()
-            .any(|root| path.starts_with(root) && path != root)
-        {
-            return false;
-        }
-        !self
-            .shown
-            .iter()
-            .any(|p| path.starts_with(p) || p.starts_with(path))
-    }
-
     /// The rules: each path with its rights.
     pub(crate) fn rules(&self) -> &[(PathBuf, u64)] {
         &self.rules
@@ -529,15 +408,11 @@ impl AccessPolicy {
 
     /// Return the Landlock rights that the policy grants for `path`. Landlock
     /// adds the rights of all rules on the path and on its ancestors.
+    #[cfg(test)]
     pub(crate) fn rights(&self, path: &Path) -> u64 {
-        self.rights_except(path, &[])
-    }
-
-    /// [`AccessPolicy::rights`] without the rules on the paths of `skip`.
-    pub(crate) fn rights_except(&self, path: &Path, skip: &[PathBuf]) -> u64 {
         self.rules
             .iter()
-            .filter(|(p, _)| path.starts_with(p) && !skip.contains(p))
+            .filter(|(p, _)| path.starts_with(p))
             .fold(0, |acc, (_, a)| acc | a)
     }
 
@@ -558,44 +433,6 @@ impl AccessPolicy {
             .filter(|(p, _)| path.starts_with(p) && !skip.contains(p))
             .filter(|(_, a)| *a != access::TRAVERSAL)
             .fold(0, |acc, (_, a)| acc | a)
-    }
-
-    /// Predict the result of the operation `op` on `path`. `is_dir` tells
-    /// whether the path is a directory (a read of a directory needs only
-    /// `READ_DIR`).
-    #[must_use]
-    pub(crate) fn predict(
-        &self,
-        op: pent_profile::FsOp,
-        path: &Path,
-        is_dir: bool,
-    ) -> pent_profile::Outcome {
-        use pent_profile::FsOp;
-        // The overlay answers before Landlock. A read or an execution of a
-        // path that the upper layer hides gives `ENOENT`, which is a
-        // denial that the user must see (DIFF-1). A write or a create goes
-        // to the upper layer and works inside the run, so it stays a
-        // Landlock question.
-        if matches!(op, FsOp::Read | FsOp::Exec) && self.hidden(path) {
-            return pent_profile::Outcome::Denied;
-        }
-        let (subject, needed) = match op {
-            FsOp::List => (path, access::READ_DIR),
-            FsOp::Read if is_dir => (path, access::READ_DIR),
-            FsOp::Read => (path, access::READ_FILE),
-            FsOp::Write if is_dir => (path, access::MAKE_REG),
-            FsOp::Write => (path, access::WRITE_FILE),
-            FsOp::Exec => (path, access::EXECUTE),
-            // Landlock checks a new or a removed entry on the parent
-            // directory.
-            FsOp::Create => (path.parent().unwrap_or(path), access::MAKE_REG),
-            FsOp::Delete => (path.parent().unwrap_or(path), access::REMOVE_FILE),
-        };
-        if self.rights(subject) & needed == needed {
-            pent_profile::Outcome::Allowed
-        } else {
-            pent_profile::Outcome::Denied
-        }
     }
 }
 
@@ -804,9 +641,9 @@ impl ProcIsolation {
 /// Whether the mode of the spawn asks for a new PID namespace.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PidNamespace {
-    /// The sandbox and watch mode ask for one.
+    /// The sandbox asks for one.
     Wanted,
-    /// A run without enforcement and without watch asks for none.
+    /// A run without enforcement asks for none.
     NotWanted,
 }
 
@@ -1098,9 +935,6 @@ fn probe_proc_mount() -> libc::c_int {
 
 /// Add all filesystem rules for `config` to `ruleset`.
 ///
-/// * `write_set` - write-listed files that an overlay covers (skipped here;
-///   the overlay parent directory rule covers them).
-/// * `overlay_dirs` - directories with an overlay mount (read/write).
 /// * `read_files` - the files below `/sys` that the base reads (see
 ///   [`base_read_files`]).
 fn add_ruleset_rules(
@@ -1108,8 +942,6 @@ fn add_ruleset_rules(
     config: &SandboxConfig,
     path_dirs: &[PathBuf],
     read_files: &[PathBuf],
-    write_set: &HashSet<PathBuf>,
-    overlay_dirs: &HashSet<PathBuf>,
     resolv_target: Option<&Path>,
 ) {
     // The workspace of `pent run -w`. Without the flag it is not in the
@@ -1142,38 +974,7 @@ fn add_ruleset_rules(
         ruleset.add_rule(path, access::EXECUTE_ONLY);
     }
     for (path, _) in &rw {
-        if !write_set.contains(path) {
-            ruleset.add_rule(path, access::ALL);
-        }
-    }
-    // Overlay parent directories: inside the namespace, writes go to the
-    // upper layer; the watcher of the parent flushes write-listed files.
-    // The rule gives no execution: a `read` entry is not an `execute`
-    // entry, and the overlay must not turn one into the other (DIFF-4).
-    // The right to run a file comes from the rule of its own entry.
-    //
-    // A directory that the profile names `read` or `traversal`, and that
-    // holds nothing that the profile may write, keeps the read rights
-    // only. Landlock joins the rights of each rule on one path, so the
-    // wider rule of the overlay would otherwise give the write back, and a
-    // write to a `read` entry would work inside the run (DIFF-3).
-    let read_only_dirs: Vec<&PathBuf> = read
-        .iter()
-        .chain(&traversal)
-        .map(|(path, _)| path)
-        .filter(|path| {
-            !write_set.iter().any(|w| w.starts_with(path))
-                && !rw.iter().any(|(w, _)| w.starts_with(path))
-                && config.workspace.as_ref() != Some(*path)
-        })
-        .collect();
-    for dir in overlay_dirs {
-        let rights = if read_only_dirs.iter().any(|p| **p == *dir) {
-            access::READ
-        } else {
-            access::ALL_NO_EXECUTE
-        };
-        ruleset.add_rule(dir, rights);
+        ruleset.add_rule(path, access::ALL);
     }
     // PATH directories and system libraries: the dynamic linker must open()
     // binaries and shared libraries, so these get ReadFile too.
@@ -1201,23 +1002,6 @@ fn add_ruleset_rules(
     if let Some(path) = resolv_target {
         ruleset.add_rule(path, access::READ);
     }
-}
-
-/// Return the paths that the Landlock backend always allows, in addition to
-/// the configuration: the system paths, the temporary paths, the device
-/// nodes, `/proc`, the CPU files and the limits of the own cgroup.
-#[must_use]
-pub(crate) fn implicit_paths() -> Vec<PathBuf> {
-    let mut paths: Vec<PathBuf> = SYSTEM_PATHS
-        .iter()
-        .chain(TEMP_PATHS)
-        .chain(DEV_RW_PATHS)
-        .chain(DEV_READ_PATHS)
-        .chain(PROC_PATHS)
-        .map(PathBuf::from)
-        .collect();
-    paths.extend(base_read_files());
-    paths
 }
 
 /// Return the paths below `/sys` that the base gives for read: the CPU
@@ -1322,15 +1106,7 @@ pub fn build_landlock_ruleset(
     path_dirs: &[PathBuf],
 ) -> Result<PreparedRuleset, SandboxError> {
     let mut ruleset = PreparedRuleset::create()?;
-    add_ruleset_rules(
-        &mut ruleset,
-        config,
-        path_dirs,
-        &base_read_files(),
-        &HashSet::new(),
-        &HashSet::new(),
-        None,
-    );
+    add_ruleset_rules(&mut ruleset, config, path_dirs, &base_read_files(), None);
     Ok(ruleset)
 }
 
@@ -1801,66 +1577,13 @@ fn enter_nested_userns(uid_map: &[u8], gid_map: &[u8]) -> std::io::Result<()> {
     setup_userns_mappings(uid_map, gid_map)
 }
 
-/// What PID 1 of the new namespace does with a process that outlives the
-/// command.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Orphans {
-    /// End it. PID 1 exits with the command, and the kernel then ends
-    /// every other process of the namespace. `pent run` takes this: no
-    /// background process of the sandbox outlives the command.
-    End,
-    /// Wait for it, at most [`ORPHAN_GRACE_STEPS`] steps. `pent watch`
-    /// takes this: an orphan of the program must keep its events, and the
-    /// recorder reports an event only while the task runs.
-    Wait,
-}
-
-/// The length of one step of the wait for the orphans, in milliseconds.
-const ORPHAN_STEP_MS: libc::c_long = 50;
-
-/// The number of steps that PID 1 waits for the orphans in watch mode.
-/// 100 steps of 50 milliseconds are five seconds, the same limit that the
-/// CLI gives to the last events of a watch run.
-const ORPHAN_GRACE_STEPS: u32 = 100;
-
-/// Wait for the remaining children of this process, at most
-/// `ORPHAN_GRACE_STEPS` steps. Async-signal-safe: `waitpid` and
-/// `nanosleep` are both on the list.
-fn wait_for_orphans() {
-    let pause = libc::timespec {
-        tv_sec: 0,
-        tv_nsec: ORPHAN_STEP_MS.saturating_mul(1_000_000),
-    };
-    for _ in 0..ORPHAN_GRACE_STEPS {
-        // SAFETY: waitpid(2) on the children of this process, with a null
-        // status pointer.
-        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
-        let done = unsafe { libc::waitpid(-1, std::ptr::null_mut(), libc::WNOHANG) };
-        if done < 0 {
-            return; // ECHILD: no child is left.
-        }
-        if done > 0 {
-            continue; // Reap the next one at once.
-        }
-        // SAFETY: nanosleep(2) with a valid timespec and no remainder.
-        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
-        unsafe { libc::nanosleep(&raw const pause, std::ptr::null_mut()) };
-    }
-}
-
 /// The supervisor that is PID 1 of the new PID namespace. It reaps the
 /// orphans of the session. When it exits, the kernel ends every other
 /// process of the namespace.
 ///
-/// With [`Orphans::Wait`] it first gives the orphans their time, so that
-/// the recorder of watch mode gets their events.
-///
 /// Async-signal-safe; it never returns.
-fn supervise_init(command: libc::pid_t, status_fd: libc::c_int, orphans: Orphans) -> ! {
+fn supervise_init(command: libc::pid_t, status_fd: libc::c_int) -> ! {
     let status = wait_and_reap(command);
-    if orphans == Orphans::Wait {
-        wait_for_orphans();
-    }
     // The outer supervisor needs the real status; see `supervise_outer`.
     // Nothing can answer a failure here, and the exit code below still
     // carries the reason.
@@ -1889,7 +1612,7 @@ fn supervise_init(command: libc::pid_t, status_fd: libc::c_int, orphans: Orphans
 ///
 /// # Errors
 /// Returns the OS error of `pipe2(2)`, of `fork(2)` or of `prctl(2)`.
-fn fork_pid_namespace(orphans: Orphans, grafts: Option<libc::c_int>) -> std::io::Result<()> {
+fn fork_pid_namespace(grafts: Option<libc::c_int>) -> std::io::Result<()> {
     // The pipe that carries the wait status of the command from PID 1 of
     // the namespace to the stub; see `supervise_outer`.
     let mut pipe_fds = [-1 as libc::c_int; 2];
@@ -1928,7 +1651,7 @@ fn fork_pid_namespace(orphans: Orphans, grafts: Option<libc::c_int>) -> std::io:
     }
     if command > 0 {
         close_inherited_fds(&[write_fd]);
-        supervise_init(command, write_fd, orphans);
+        supervise_init(command, write_fd);
     }
     // The command keeps no end of the status pipe.
     // SAFETY: close(2) on descriptors that `pipe2` made.
@@ -2259,8 +1982,7 @@ struct MountPlan {
     /// The mounts that restore what the session needs inside the private
     /// tmpfs mounts, and the `resolv.conf` of the proxy.
     private_binds: Vec<PrivateBind>,
-    /// Paths to bind-mount read-only onto themselves (`<workspace>/.pent`,
-    /// and the write targets of the watch guard).
+    /// Paths to bind-mount read-only onto themselves (`<workspace>/.pent`).
     readonly: Vec<CString>,
     /// Directories to hide with an empty tmpfs. Only a directory that no
     /// private tmpfs already hides is in this list.
@@ -2269,14 +1991,9 @@ struct MountPlan {
     mask_files: Vec<CString>,
     /// The random identifier over `/etc/machine-id`.
     machine_id: Option<MachineIdMask>,
-    /// Directories to hide with an empty, read-only tmpfs: the masks of
-    /// the watch guard, and the config and the state directory of pent. A
-    /// write there fails with EROFS.
+    /// Directories to hide with an empty, read-only tmpfs: the config and
+    /// the state directory of pent. A write there fails with EROFS.
     guard_dirs: Vec<CString>,
-    /// Files that the watch guard hides with a read-only bind mount of
-    /// `/dev/null`. A write fails with EROFS, so that the program does not
-    /// lose data without an error.
-    guard_files: Vec<CString>,
 }
 
 fn to_cstring(path: &Path) -> Option<CString> {
@@ -2383,8 +2100,8 @@ fn mount_point_parents(target: &Path, root: &Path) -> Vec<CString> {
 /// Each directory of [`PRIVATE_DIRS`] gets an empty tmpfs. Pent binds back
 /// only the paths that the session needs: the workspace, the data directory,
 /// the working directory, each configured path and mount, each directory of
-/// `PATH` inside a system path, the system paths, and `extra` (the overlay mount points and the
-/// write targets of the watch guard).
+/// `PATH` inside a system path, the system paths, and `extra` (the FUSE
+/// areas).
 ///
 /// Pent binds the path that the configuration names, not a parent of it: a
 /// file over a file and a directory over a directory. The directories above
@@ -3010,9 +2727,7 @@ impl MountPlan {
         self.open_private_sources();
         // After unshare(CLONE_NEWNS) in a user namespace, inherited mounts
         // are slaves. Make the tree private before new mounts, so that no
-        // mount propagates to the host. This must come after the overlayfs
-        // mounts: a private tree before overlayfs gives EACCES on some
-        // kernels.
+        // mount propagates to the host.
         // SAFETY: mount(2) with static NUL-terminated strings.
         // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
         let ret = unsafe {
@@ -3096,8 +2811,8 @@ impl MountPlan {
             mask.apply()?;
         }
 
-        // The watch guard. The read-only bind mounts above come first, so a
-        // mask can be on a path below a read-only directory.
+        // The directories of pent. The read-only bind mounts above come
+        // first, so a mask can be on a path below a read-only directory.
         for dir in &self.guard_dirs {
             // SAFETY: mount(2) with NUL-terminated strings.
             // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
@@ -3111,11 +2826,8 @@ impl MountPlan {
                 )
             };
             if ret != 0 {
-                return Err(last_err(b"pent: the guard cannot hide a directory\n"));
+                return Err(last_err(b"pent: cannot hide a directory of pent\n"));
             }
-        }
-        for file in &self.guard_files {
-            bind_readonly(c"/dev/null", file, 0)?;
         }
         Ok(())
     }
@@ -3172,18 +2884,15 @@ struct ChildPlan {
     gid_map: Vec<u8>,
     /// `ProxyOnly`: make the proxy listeners and send them to the parent.
     proxy_sockets: Option<crate::linux_proxynet::ProxySocketsChild>,
-    overlays: Vec<super::linux_overlayfs::OverlayMount>,
-    accessible: HashSet<PathBuf>,
     mounts: MountPlan,
     cwd: Option<CString>,
     bring_up_lo: bool,
     /// Set `PR_SET_NO_NEW_PRIVS` and install the TIOCSTI filter.
     no_new_privs: bool,
-    /// What PID 1 of the new namespace does with an orphan of the command.
-    orphans: Orphans,
-    /// `None` when enforcement is off (`--no-sandbox`) and in watch mode.
+    /// `None` when enforcement is off (`--no-sandbox`).
     ruleset: Option<PreparedRuleset>,
-    /// The seccomp recorder (watch mode and `--trace`).
+    /// The seccomp supervisor: the control of the Unix sockets and of the
+    /// loopback.
     recorder: Option<crate::linux_watch::RecorderChild>,
     /// The FUSE areas and the socket of the graft helper.
     files: Option<crate::linux_graft::FileAreasChild>,
@@ -3195,12 +2904,12 @@ impl ChildPlan {
     /// Order matters:
     /// 1. Parent-death signal and close-on-exec for inherited fds.
     /// 2. All namespace work while `/proc/self` is still writable: unshare,
-    ///    UID/GID maps, overlay and private mounts, loopback, and the proxy
+    ///    UID/GID maps, private mounts, loopback, and the proxy
     ///    listeners (the child still has all capabilities in its user
     ///    namespace).
     /// 3. `PR_SET_NO_NEW_PRIVS`, the seccomp filter and Landlock.
-    /// 4. The seccomp filter of the recorder as the last step: after it, the
-    ///    supervisor in the parent must answer each recorded system call.
+    /// 4. The seccomp filter of the supervisor as the last step: after it,
+    ///    the supervisor in the parent must answer each trapped system call.
     fn run(&self) -> std::io::Result<()> {
         // SAFETY: prctl with integer arguments only. PDEATHSIG fires when the
         // *thread* that forked exits, so `spawn_sandboxed` must run on a
@@ -3232,22 +2941,10 @@ impl ChildPlan {
             let grafts = self.files.as_ref().map(|f| f.ctl);
             if self.unshare_flags & libc::CLONE_NEWPID != 0 {
                 // Only the command returns here; see `fork_pid_namespace`.
-                fork_pid_namespace(self.orphans, grafts)?;
+                fork_pid_namespace(grafts)?;
             } else if let Some(ctl) = grafts {
                 fork_graft_helper(ctl)?;
             }
-        }
-
-        if !self.overlays.is_empty() {
-            // These helpers live in linux_overlayfs.rs. They create the
-            // upper/work directories inside the user namespace (doing so in
-            // the parent gives EACCES on the overlay mount with a btrfs
-            // lower layer) and mount the overlays.
-            super::linux_overlayfs::setup_overlay_dirs(&self.overlays, &self.accessible)?;
-            // SAFETY: we are in the post-fork child, after
-            // unshare(CLONE_NEWUSER | CLONE_NEWNS) and the UID/GID maps.
-            // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
-            unsafe { super::linux_overlayfs::mount_overlays(&self.overlays) }?;
         }
 
         self.mounts.apply()?;
@@ -3349,20 +3046,12 @@ fn proxy_env(
 
 /// Spawn command with Landlock sandbox using `pre_exec`.
 ///
-/// For write-listed file paths, overlayfs is mounted over their parent directories
-/// inside the child's mount namespace so that atomic writes (rename-based) go to
-/// the overlay upper layer. An inotify watcher in the parent flushes completed
-/// writes back to the real file inodes in-place, preserving the inodes that
-/// Landlock rules are bound to.
-///
 /// The child gets `PR_SET_PDEATHSIG(SIGKILL)`. Call this function on a thread
 /// that lives as long as the child: the signal fires when the forking thread
 /// exits.
 ///
 /// # Returns
-/// `(child_handle, overlay_handle, proxy_listeners)` — `overlay_handle` is `Some`
-/// when overlayfs is in use; pass it to [`super::linux_overlayfs::teardown`]
-/// after the child exits.
+/// `(child_handle, proxy_listeners)`.
 ///
 /// # Errors
 /// * `SandboxUnavailable` - If Landlock unavailable
@@ -3380,43 +3069,21 @@ pub fn spawn_with_landlock(
 ) -> Result<
     (
         std::process::Child,
-        Option<super::linux_overlayfs::OverlayHandle>,
         Option<super::linux_proxynet::ProxyListeners>,
     ),
     SandboxError,
 > {
-    let spawned = spawn_linux(config, cmd, args, env, path_dirs, SpawnMode::Sandbox)?;
-    Ok((spawned.child, spawned.overlay, spawned.proxy_listeners))
-}
-
-/// The kind of a Linux spawn.
-#[derive(Debug, Clone, Copy)]
-pub(crate) enum SpawnMode<'a> {
-    /// The sandbox: Landlock (unless `no_enforcement`), the overlay and the
-    /// masks. The recorder runs next to it when `config.record_events` is
-    /// set.
-    Sandbox,
-    /// Watch mode: no Landlock, no overlay and no masks. The child gets the
-    /// mounts of the watch guard, and the recorder always runs.
-    Watch {
-        /// The mounts of the watch guard.
-        guard: &'a crate::linux_watch::GuardPlan,
-        /// The Unix socket paths of the profile. Watch mode does not
-        /// enforce them; it marks each connection with the decision that
-        /// `pent run` would make.
-        unix_sockets: &'a [PathBuf],
-    },
+    let spawned = spawn_linux(config, cmd, args, env, path_dirs)?;
+    Ok((spawned.child, spawned.proxy_listeners))
 }
 
 /// The result of [`spawn_linux`].
 pub(crate) struct Spawned {
     /// The child process.
     pub child: std::process::Child,
-    /// The overlay handle (only with enforcement and write-listed files).
-    pub overlay: Option<super::linux_overlayfs::OverlayHandle>,
     /// The proxy listeners that the child made for `ProxyOnly`.
     pub proxy_listeners: Option<super::linux_proxynet::ProxyListeners>,
-    /// The events of the recorder, if it runs.
+    /// The events of the run, when a decider is set.
     pub events: Option<std::sync::mpsc::Receiver<pent_profile::WatchEvent>>,
     /// The FUSE areas and the graft helper (with `config.file_areas`).
     // `pent run` only drops it after the spawn; the tests graft through it.
@@ -3424,15 +3091,15 @@ pub(crate) struct Spawned {
     pub files: Option<crate::linux_graft::FileAreas>,
 }
 
-/// Spawn `cmd` for the sandbox or for watch mode (see [`SpawnMode`]).
+/// Spawn `cmd` in the sandbox.
 ///
 /// The child gets `PR_SET_PDEATHSIG(SIGKILL)`. Call this function on a thread
 /// that lives as long as the child.
 ///
 /// # Errors
-/// * `SandboxUnavailable` - If Landlock is unavailable (sandbox mode)
+/// * `SandboxUnavailable` - If Landlock is unavailable
 /// * `NetworkSetupFailed` - If the proxy listeners do not arrive
-/// * `SpawnFailed` - If the spawn or the recorder setup fails
+/// * `SpawnFailed` - If the spawn or the supervisor setup fails
 #[allow(clippy::too_many_lines)]
 pub(crate) fn spawn_linux(
     config: &SandboxConfig,
@@ -3440,25 +3107,15 @@ pub(crate) fn spawn_linux(
     args: &[String],
     env: &std::collections::HashMap<String, String>,
     path_dirs: &[PathBuf],
-    mode: SpawnMode<'_>,
 ) -> Result<Spawned, SandboxError> {
     use std::os::unix::process::CommandExt;
     use std::process::{Command, Stdio};
 
-    let (guard, unix_sockets) = match mode {
-        SpawnMode::Sandbox => (None, config.unix_sockets.as_slice()),
-        SpawnMode::Watch {
-            guard,
-            unix_sockets,
-        } => (Some(guard), unix_sockets),
-    };
-    let watch = guard.is_some();
-    let enforce = !watch && !config.no_enforcement;
-    let record = watch || config.record_events;
+    let enforce = !config.no_enforcement;
 
     // The FUSE areas (step 5.3). Landlock gives all rights on each FUSE
-    // root, and the FUSE server applies the grants instead. A path in an
-    // area needs no overlay: the server writes each file in place.
+    // root, and the FUSE server applies the grants instead. The server
+    // writes each file in place.
     let areas: Vec<PathBuf> = if enforce {
         match &config.file_areas {
             crate::FuseAreas::OutsideBase => {
@@ -3475,90 +3132,9 @@ pub(crate) fn spawn_linux(
         Vec::new()
     };
 
-    // Identify write-listed file paths (as opposed to directories) and prepare
-    // overlayfs staging directories for them. Directories use regular Landlock
-    // write rules; files get inode-stable access via the overlayfs + inotify path.
-    let (_, read_expanded, execute_expanded, rw_expanded) = config.paths.expand_paths();
-    let overlay_file_paths: Vec<PathBuf> = rw_expanded
-        .iter()
-        .filter(|_| areas.is_empty())
-        .filter_map(|(path, _)| {
-            // Include paths that are files, or don't exist yet but whose parent
-            // directory exists (will be created as a file on first write).
-            if path.is_file() || (!path.exists() && path.parent().is_some_and(Path::is_dir)) {
-                Some(path.clone())
-            } else {
-                None
-            }
-        })
-        .collect();
-    let write_set: HashSet<PathBuf> = overlay_file_paths.iter().cloned().collect();
-
-    // Directory-type read_write entries: all files created or modified inside
-    // these directories during the session should be flushed back to the real FS.
-    // Include paths that are directories AND paths that don't exist yet but
-    // whose parent does (they may be created as directories in the sandbox).
-    let mut rw_dirs: HashSet<PathBuf> = rw_expanded
-        .iter()
-        .filter_map(|(path, _)| {
-            if path.is_dir()
-                || (!path.is_file() && !path.exists() && path.parent().is_some_and(Path::is_dir))
-            {
-                Some(path.clone())
-            } else {
-                None
-            }
-        })
-        .collect();
-    // The workspace is always flushed back: it may fall inside an
-    // overlayfs mount (e.g. the home-dir overlay).
-    rw_dirs.extend(config.workspace.iter().cloned());
-
-    // Build the set of paths the sandboxed process is allowed to read.
-    // Traversal-only paths are intentionally excluded (ReadDir but not ReadFile).
-    let mut accessible: HashSet<PathBuf> = HashSet::new();
-    for (p, _) in read_expanded
-        .iter()
-        .chain(&execute_expanded)
-        .chain(&rw_expanded)
-    {
-        accessible.insert(p.clone());
-    }
-    accessible.extend(write_set.iter().cloned());
     // The files below `/sys` of the base, read one time for this spawn.
     let read_files = base_read_files();
-    accessible.extend(compute_accessible_set(config, path_dirs, &read_files));
-    // A profile entry can name a symbolic link. The overlay shows only
-    // the paths of this set, and Landlock binds a rule to an inode, so an
-    // entry that names a link needs the file that the link reaches too;
-    // without it the entry gives access to nothing (DIFF-2). The messages
-    // keep the path as the user wrote it.
-    let resolved: Vec<PathBuf> = accessible
-        .iter()
-        .filter_map(|p| std::fs::canonicalize(p).ok().filter(|real| real != p))
-        .collect();
-    accessible.extend(resolved);
-
-    let home_dir: PathBuf = std::env::var("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| config.cwd.clone());
-
     let pid = std::process::id();
-    let overlay_mounts = if enforce && areas.is_empty() {
-        super::linux_overlayfs::prepare_overlay_dirs(&accessible, &home_dir, pid)?
-    } else {
-        Vec::new()
-    };
-    // Teardown must wait for orphaned session processes before the final
-    // flush. As a child subreaper, pent gets them instead of init.
-    if !overlay_mounts.is_empty() {
-        if let Err(e) = super::linux_overlayfs::enable_child_subreaper() {
-            tracing::warn!("cannot become a child subreaper: {e}");
-        }
-    }
-
-    let overlay_dirs: HashSet<PathBuf> =
-        overlay_mounts.iter().map(|m| m.real_dir.clone()).collect();
 
     // ProxyOnly: the child makes the proxy listeners in its network namespace
     // and sends them over a socket pair. It resolves names through the proxy
@@ -3589,8 +3165,6 @@ pub(crate) fn spawn_linux(
             config,
             path_dirs,
             &read_files,
-            &write_set,
-            &overlay_dirs,
             resolv_dst.as_deref(),
         );
         // One rule with all rights on each FUSE root. The child opens the
@@ -3614,8 +3188,6 @@ pub(crate) fn spawn_linux(
             config,
             path_dirs,
             &read_files,
-            &write_set,
-            &overlay_dirs,
             resolv_dst.as_deref(),
         );
         Some(std::sync::Arc::new(policy))
@@ -3628,10 +3200,6 @@ pub(crate) fn spawn_linux(
     };
     // A new PID namespace hides the processes of the host, so the child
     // cannot read `/proc/<pid>/cmdline` of another process of the user.
-    // Watch mode takes it too: the seccomp filter goes to each descendant,
-    // and `SECCOMP_IOCTL_NOTIF_RECV` names the task in the namespace of
-    // the reader, so an orphan that PID 1 of the sandbox adopts keeps its
-    // events. Only the end differs; see `Orphans`.
     //
     // The namespace needs the private `proc` mount: a child in a new PID
     // namespace with the `/proc` of the host sees the PIDs of another
@@ -3641,15 +3209,14 @@ pub(crate) fn spawn_linux(
     // the protection and names what the command can see; see
     // [`ProcIsolation`].
     let pid_flag = pid_namespace_flag(
-        if enforce || watch {
+        if enforce {
             PidNamespace::Wanted
         } else {
             PidNamespace::NotWanted
         },
         proc_isolation(),
     );
-    let orphans = if watch { Orphans::Wait } else { Orphans::End };
-    let unshare_flags = if enforce || watch {
+    let unshare_flags = if enforce {
         libc::CLONE_NEWUSER | libc::CLONE_NEWNS | net_flag | pid_flag
     } else if net_flag != 0 {
         let ns = if is_proxy { libc::CLONE_NEWNS } else { 0 };
@@ -3668,19 +3235,11 @@ pub(crate) fn spawn_linux(
         private_proc: pid_flag != 0,
         ..MountPlan::default()
     };
-    // The private temporary and runtime directories. The child keeps the
-    // overlay mount points and the write targets of the guard, because a
-    // mount needs a target that exists.
-    let mut keep_private: Vec<PathBuf> =
-        overlay_mounts.iter().map(|m| m.real_dir.clone()).collect();
-    // An area below a private directory (the home directory of a test)
-    // comes back before FUSE covers it.
-    keep_private.extend(areas.iter().cloned());
-    if let Some(plan) = guard {
-        keep_private.extend(plan.ro_binds.iter().cloned());
-    }
-    let mut private = if enforce || watch {
-        plan_private_dirs(config, path_dirs, &keep_private, uid)
+    // The private temporary and runtime directories. An area below a
+    // private directory (the home directory of a test) comes back before
+    // FUSE covers it, because a mount needs a target that exists.
+    let mut private = if enforce {
+        plan_private_dirs(config, path_dirs, &areas, uid)
     } else {
         PrivatePlan::default()
     };
@@ -3693,20 +3252,9 @@ pub(crate) fn spawn_linux(
             .private_binds
             .extend(resolv_bind(src, dst, &private.covered));
     }
-    // The masks also tell the recorder which sockets the policy hides. A
-    // path that a private tmpfs already hides needs no mask, and a mask on
-    // a path that the tmpfs removed would fail.
-    let (mut mask_dirs, mask_files) = mask_targets(config, uid);
-    // The overlay staging root holds the stub layers that hide the files
-    // which are not on the allowlist. If the child deletes a whiteout
-    // there, the hidden file appears. A private tmpfs over `/tmp` or over
-    // the runtime directory already covers the staging root; the mask is
-    // for a host that has neither.
-    for staging_root in overlay_mounts.iter().filter_map(|m| m.base_dir.parent()) {
-        if !mask_dirs.iter().any(|d| staging_root.starts_with(d)) {
-            mask_dirs.push(staging_root.to_path_buf());
-        }
-    }
+    // A path that a private tmpfs already hides needs no mask, and a mask
+    // on a path that the tmpfs removed would fail.
+    let (mask_dirs, mask_files) = mask_targets(config, uid);
     // The runtime directory of pent holds `pentd.sock`. A profile that names
     // a parent of it (for example `/run/user/<uid>`) binds it back, and the
     // program has the same user ID, so `SO_PEERCRED` would let it answer
@@ -3720,8 +3268,6 @@ pub(crate) fn spawn_linux(
     if let Err(e) = runtime_dir.ensure() {
         tracing::debug!("the runtime directory of pent is not usable: {e}");
     }
-    // This mask goes in also without `enforce`, in `pent watch`: a bind of
-    // a parent would show `pentd.sock` there too.
     let runtime_mask: Option<PathBuf> = std::fs::canonicalize(runtime_dir.path()).ok();
     let mask_dirs: Vec<PathBuf> = mask_dirs
         .into_iter()
@@ -3731,31 +3277,11 @@ pub(crate) fn spawn_linux(
         .into_iter()
         .filter(|p| !private.hides(p))
         .collect();
-    if let Some(plan) = guard {
-        mounts.readonly.extend(
-            plan.ro_binds
-                .iter()
-                .filter(|p| !private.hides(p))
-                .filter_map(|p| to_cstring(p)),
-        );
-        mounts.guard_dirs.extend(
-            plan.mask_dirs
-                .iter()
-                .filter(|p| !private.hides(p))
-                .filter_map(|p| to_cstring(p)),
-        );
-        mounts.guard_files.extend(
-            plan.mask_files
-                .iter()
-                .filter(|p| !private.hides(p))
-                .filter_map(|p| to_cstring(p)),
-        );
-    }
     if let Some(runtime) = &runtime_mask {
         // A mask of a parent hides it already; a second mask inside it
         // would fail.
-        let covered = enforce && mask_dirs.iter().any(|d| runtime.starts_with(d));
-        if (enforce || watch) && !covered && !private.hides(runtime) {
+        let covered = mask_dirs.iter().any(|d| runtime.starts_with(d));
+        if enforce && !covered && !private.hides(runtime) {
             mounts.mask_dirs.extend(to_cstring(runtime));
         }
     }
@@ -3781,14 +3307,12 @@ pub(crate) fn spawn_linux(
         // The config and the state directory of pent (the rules,
         // `pent.toml`) are the pent class: no flag and no rule opens them,
         // also when a flag gives a parent (`-w=~`). A mask hides each one.
-        // A directory that a private tmpfs or an overlay hides already is
-        // not there for the child, and a mount on it would fail.
-        let mut overlay_view = AccessPolicy::default();
-        overlay_view.set_overlay(&overlay_dirs, &accessible);
+        // A directory that a private tmpfs hides already is not there for
+        // the child, and a mount on it would fail.
         for dir in pent_file_dirs() {
             let covered = mask_dirs.iter().any(|d| dir.starts_with(d))
                 || runtime_mask.as_ref().is_some_and(|r| dir.starts_with(r));
-            if !covered && !private.hides(&dir) && !overlay_view.hidden(&dir) {
+            if !covered && !private.hides(&dir) {
                 mounts.guard_dirs.extend(to_cstring(&dir));
             }
         }
@@ -3801,14 +3325,13 @@ pub(crate) fn spawn_linux(
         }
     }
 
-    // The recorder. The supervisor thread starts before `spawn`: the child
+    // The seccomp supervisor. Its thread starts before `spawn`: the child
     // sends the listener file descriptor during `spawn`, and its `execve`
     // waits for an answer from the supervisor.
     //
-    // The supervisor also controls each `connect(2)` to a Unix socket, so
-    // it runs with enforcement too, even without `--trace`. It then traps
-    // only `connect` and makes no event. The cost is one notification for
-    // each connection of the child.
+    // The supervisor controls each `connect(2)` and each send with an
+    // address to a Unix socket, and each TCP connection to the loopback.
+    // The cost is one notification for each such call of the child.
     // An abstract name belongs to a network namespace. With its own
     // namespace the child reaches only its own names; with
     // `--network unrestricted` it reaches the names of the host.
@@ -3818,7 +3341,7 @@ pub(crate) fn spawn_linux(
         crate::linux_unixconn::AbstractNames::Private
     };
     let unix_policy = crate::linux_unixconn::UnixPolicy::new(
-        unix_sockets,
+        &config.unix_sockets,
         abstract_names,
         runtime_mask.as_slice(),
     );
@@ -3863,34 +3386,9 @@ pub(crate) fn spawn_linux(
             pent,
         }
     };
-    let recorder = if record || enforce || loopback.is_active() {
-        let judge = if record {
-            Some(match guard {
-                Some(plan) => crate::linux_watch::Judge::Guard {
-                    enforced: plan.effective.clone(),
-                    unenforced: plan.unenforced.clone(),
-                },
-                None => {
-                    let mut policy = AccessPolicy::default();
-                    add_ruleset_rules(
-                        &mut policy,
-                        config,
-                        path_dirs,
-                        &read_files,
-                        &write_set,
-                        &overlay_dirs,
-                        resolv_dst.as_deref(),
-                    );
-                    policy.set_overlay(&overlay_dirs, &accessible);
-                    crate::linux_watch::Judge::Policy(policy)
-                }
-            })
-        } else {
-            None
-        };
+    let recorder = if enforce || loopback.is_active() {
         Some(crate::linux_watch::start_recorder(
             crate::linux_watch::RecorderPlan {
-                judge,
                 unix,
                 loopback,
                 decider: config.decider.clone(),
@@ -3924,8 +3422,6 @@ pub(crate) fn spawn_linux(
         uid_map: format!("{uid} {uid} 1\n").into_bytes(),
         gid_map: format!("{gid} {gid} 1\n").into_bytes(),
         proxy_sockets: proxy_sockets.as_ref().map(|p| p.child),
-        overlays: overlay_mounts.clone(),
-        accessible,
         mounts,
         cwd: if has_mntns {
             to_cstring(&config.cwd)
@@ -3933,7 +3429,6 @@ pub(crate) fn spawn_linux(
             None
         },
         bring_up_lo: config.network == NetworkMode::LocalhostOnly || is_proxy,
-        orphans,
         no_new_privs: ruleset.is_some() || recorder.is_some(),
         ruleset,
         recorder: recorder.as_ref().map(|r| r.child.clone()),
@@ -3955,8 +3450,7 @@ pub(crate) fn spawn_linux(
     command.stdout(Stdio::inherit());
     command.stderr(Stdio::inherit());
     // SAFETY: `ChildPlan::run` uses only async-signal-safe raw system calls
-    // on data prepared before fork (except the overlayfs helpers, see the
-    // module documentation).
+    // on data prepared before fork.
     // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
     unsafe {
         command.pre_exec(move || plan.run());
@@ -3968,12 +3462,11 @@ pub(crate) fn spawn_linux(
     // Drop the parent copy of the socket end of the child. The supervisor
     // then sees EOF if the child died before it sent the listener.
     let events = recorder.map(crate::linux_watch::RecorderSetup::into_events);
-    // A recorder that only controls the Unix socket connections makes no
-    // event. The caller gets no channel, so it starts no reader. The
-    // supervisor then sends into a closed channel and ignores the error.
-    // A decider makes an event for each question, also without
-    // `--trace`, so `pent denials` shows the refusals of the questions.
-    let events = if record || config.decider.is_some() || config.file_decider.is_some() {
+    // Without a decider the supervisor makes no event. The caller gets no
+    // channel, so it starts no reader. The supervisor then sends into a
+    // closed channel and ignores the error. A decider makes an event for
+    // each question, so `pent denials` shows the refusals of the questions.
+    let events = if config.decider.is_some() || config.file_decider.is_some() {
         events
     } else {
         None
@@ -4007,21 +3500,8 @@ pub(crate) fn spawn_linux(
         }
     };
 
-    // Start the inotify watcher now that the child is running.
-    let overlay_handle = if overlay_mounts.is_empty() {
-        None
-    } else {
-        Some(super::linux_overlayfs::spawn_watcher(
-            overlay_mounts,
-            write_set,
-            rw_dirs,
-            child.id(),
-        ))
-    };
-
     Ok(Spawned {
         child,
-        overlay: overlay_handle,
         proxy_listeners,
         events,
         files,
@@ -4206,7 +3686,7 @@ mod tests {
     #[test]
     fn the_mount_step_follows_the_answer_of_the_probe() {
         let shared = ProcIsolation::Shared(ProcDenial(libc::EPERM));
-        // The sandbox and watch mode ask for the namespace. They get it
+        // The sandbox asks for the namespace. It gets it
         // only where the kernel gives the private `proc` mount with it.
         assert_eq!(
             pid_namespace_flag(PidNamespace::Wanted, ProcIsolation::Private),
@@ -4460,7 +3940,7 @@ mod tests {
 
         if check_available().is_ok() {
             match result {
-                Ok((mut child, _overlay, _proxy)) => {
+                Ok((mut child, _proxy)) => {
                     let status = child
                         .wait()
                         .map_err(|e| format!("Failed to wait on child: {e}"))?;
@@ -4505,7 +3985,7 @@ mod tests {
 
         if check_available().is_ok() {
             match result {
-                Ok((mut child, _overlay, _proxy)) => {
+                Ok((mut child, _proxy)) => {
                     let status = child
                         .wait()
                         .map_err(|e| format!("Failed to wait on child: {e}"))?;
@@ -4543,1454 +4023,6 @@ mod tests {
             assert!(result.is_err());
         }
     }
-
-    // ========================================================================
-    // Live inotify flush test (writes flushed mid-session, not just at exit)
-    //
-    // This is the scenario that matters for long-running apps like Claude:
-    // writes happen throughout the session and must reach the real FS as they
-    // occur (inotify path), not only when the process exits (teardown flush).
-    // ========================================================================
-
-    /// Spawn a long-running process that writes files in phases separated by
-    /// sleeps, and verify that each write reaches the real filesystem while
-    /// the process is still running (inotify live-flush), not only at teardown.
-    ///
-    /// This reproduces the "files are gone when I leave the sandbox" failure
-    /// mode: if only the teardown flush worked, the files would appear at exit
-    /// but not during the session — but since we check mid-session they would
-    /// be missing here if the live path is broken.
-    #[test]
-    #[serial]
-    fn test_overlay_live_flush_during_long_running_session() -> TestResult {
-        let temp = tempfile::tempdir().map_err(|e| format!("tempdir: {e}"))?;
-        let rw_dir = temp.path().join("data");
-        std::fs::create_dir_all(&rw_dir).map_err(|e| format!("create_dir_all: {e}"))?;
-
-        // Marker files the sandbox will create at different phases.
-        let file_a = rw_dir.join("phase_a.txt");
-        let file_b = rw_dir.join("sub").join("phase_b.txt");
-
-        // Flag files must be inside rw_dir so they are under an rw_dirs entry
-        // and get live-flushed to the real FS (the parent polls the real path).
-        let flag_a = rw_dir.join("flag_a");
-        let flag_b = rw_dir.join("flag_b");
-
-        // The shell script:
-        //  1. Write phase_a.txt, signal flag_a
-        //  2. Sleep briefly
-        //  3. Create sub/, write phase_b.txt, signal flag_b
-        //  4. Sleep briefly so the parent can check before exit
-        let cmd = format!(
-            "printf 'content-a' > '{file_a}' && touch '{flag_a}' && \
-             sleep 0.2 && \
-             mkdir -p '{subdir}' && printf 'content-b' > '{file_b}' && touch '{flag_b}' && \
-             sleep 0.5",
-            file_a = file_a.display(),
-            flag_a = flag_a.display(),
-            subdir = rw_dir.join("sub").display(),
-            file_b = file_b.display(),
-            flag_b = flag_b.display(),
-        );
-
-        let Some((mut child, overlay_handle)) =
-            spawn_rw(temp.path(), &[rw_dir.to_str().unwrap_or("")], &cmd)
-        else {
-            return Ok(()); // overlayfs unavailable
-        };
-        let Some(handle) = overlay_handle else {
-            child.wait().ok();
-            return Ok(()); // overlay not active, skip
-        };
-
-        // Wait for the sandbox to write phase_a (flag_a appears).
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while !flag_a.exists() {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "timed out waiting for flag_a"
-            );
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        }
-
-        // Give the inotify watcher time to pick up the event (polls at 50 ms).
-        std::thread::sleep(std::time::Duration::from_millis(200));
-
-        // Phase A: file_a must be on the real FS NOW — process still running.
-        assert!(
-            file_a.exists(),
-            "live inotify flush failed: file_a not on real FS while sandbox is still running"
-        );
-        assert_eq!(
-            std::fs::read_to_string(&file_a).unwrap_or_default(),
-            "content-a",
-            "file_a content wrong after live flush"
-        );
-
-        // Wait for phase_b.
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while !flag_b.exists() {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "timed out waiting for flag_b"
-            );
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        }
-        std::thread::sleep(std::time::Duration::from_millis(200));
-
-        // Phase B: nested file in a new subdir must also be on real FS mid-session.
-        assert!(
-            file_b.exists(),
-            "live inotify flush failed: file_b (nested) not on real FS while sandbox is still running"
-        );
-        assert_eq!(
-            std::fs::read_to_string(&file_b).unwrap_or_default(),
-            "content-b",
-            "file_b content wrong after live flush"
-        );
-
-        let status = child.wait().map_err(|e| format!("wait failed: {e}"))?;
-        crate::linux_overlayfs::teardown(handle);
-        assert!(status.success());
-        Ok(())
-    }
-
-    // ========================================================================
-    // Overlay flush correctness tests
-    //
-    // These tests verify that writes made inside the sandbox are flushed back
-    // to the real filesystem on teardown.  All tests use /tmp (always rw, no
-    // network required) and fall back gracefully when overlayfs is unavailable.
-    // ========================================================================
-
-    /// Helper: spawn a sandboxed shell command with the given `read_write` paths
-    /// and return `(child, overlay_handle)`.  Falls back gracefully when the
-    /// kernel does not support user namespaces or overlayfs.
-    ///
-    /// The overlay subsystem is only activated when `read_write` contains at
-    /// least one **file** entry (or a path that does not yet exist but whose
-    /// parent does — treated as a future file).  A config that lists only
-    /// directories produces no overlay and the handle will be `None`.
-    ///
-    /// To ensure the overlay is always active, this helper adds a sentinel
-    /// file (`workspace/.pent_sentinel`) to the `read_write` list.  Because
-    /// the sentinel lives in `workspace`, the overlay is mounted on `workspace`
-    /// itself — which is also the root of every `rw_paths` directory used in
-    /// these tests.  All rw directories therefore fall inside the overlay and
-    /// are covered by the `rw_dirs` flush path.
-    fn spawn_rw(
-        workspace: &std::path::Path,
-        rw_paths: &[&str],
-        cmd: &str,
-    ) -> Option<(
-        std::process::Child,
-        Option<crate::linux_overlayfs::OverlayHandle>,
-    )> {
-        use std::collections::HashMap;
-
-        if check_available().is_err() {
-            return None;
-        }
-
-        let mut paths = SandboxPaths::default();
-        for p in rw_paths {
-            paths.read_write.push((*p).to_string());
-        }
-        // Add a sentinel file entry so the overlay is always mounted on
-        // `workspace`.  Without at least one file-type entry the overlay is
-        // never created and all directory-based flush tests would skip.
-        let sentinel = workspace.join(".pent_sentinel");
-        std::fs::write(&sentinel, "sentinel").ok();
-        #[allow(clippy::unwrap_used)] // path always valid UTF-8 in tests
-        paths
-            .read_write
-            .push(sentinel.to_str().unwrap().to_string());
-
-        let config = SandboxConfig::new(workspace.to_path_buf(), paths, workspace.to_path_buf())
-            .with_env(HashMap::new());
-
-        let (test_env, path_dirs) = host_path_env();
-
-        match spawn_with_landlock(
-            &config,
-            "/bin/sh",
-            &["-c".to_string(), cmd.to_string()],
-            &test_env,
-            &path_dirs,
-        ) {
-            Ok((child, handle, _proxy)) => Some((child, handle)),
-            Err(SandboxError::SpawnFailed(e))
-                if e.kind() == std::io::ErrorKind::PermissionDenied =>
-            {
-                None
-            }
-            #[allow(clippy::panic)] // unexpected spawn error — fail loudly in test helper
-            Err(e) => panic!("spawn_with_landlock failed: {e:?}"),
-        }
-    }
-
-    /// Run `spawn_rw`, wait for the child, call teardown, then return whether
-    /// the overlay was active (`Some` handle → true, `None` → false).
-    fn run_sandboxed_rw(workspace: &std::path::Path, rw_paths: &[&str], cmd: &str) -> bool {
-        let Some((mut child, overlay_handle)) = spawn_rw(workspace, rw_paths, cmd) else {
-            return false;
-        };
-        #[allow(clippy::expect_used)] // infra helper — unexpected wait failure should fail loudly
-        let status = child.wait().expect("wait failed");
-        assert!(status.success(), "sandboxed command failed: {cmd}");
-        overlay_handle.is_some_and(|handle| {
-            crate::linux_overlayfs::teardown(handle);
-            true
-        })
-    }
-
-    /// Reproduce the real Claude-session failure mode:
-    ///
-    /// In a typical Claude session `~/.claude.json` is in `read_write` (file),
-    /// which causes the overlay to be mounted on `~`.  The workspace
-    /// `~/projects/myrepo` is under `~`, so all its writes go to the upper
-    /// layer.  But the workspace was NOT in `rw_dirs`, so those writes were
-    /// never flushed — every edit Claude made disappeared on session exit.
-    ///
-    /// This test fails before the fix (workspace added to `rw_dirs`) and passes
-    /// after it.
-    #[test]
-    #[serial]
-    fn test_overlay_flush_workspace_under_home_overlay() -> TestResult {
-        use std::collections::HashMap;
-
-        if check_available().is_err() {
-            return Ok(());
-        }
-
-        // fake_home/ mimics ~/.  fake_home/workspace/ mimics ~/projects/myrepo.
-        let fake_home = tempfile::tempdir().map_err(|e| format!("tempdir: {e}"))?;
-        let workspace = fake_home.path().join("workspace");
-        std::fs::create_dir_all(&workspace).map_err(|e| format!("create_dir_all: {e}"))?;
-
-        // Pre-create a source file the sandbox will edit.
-        let src_dir = workspace.join("src");
-        std::fs::create_dir_all(&src_dir).map_err(|e| format!("create_dir_all src: {e}"))?;
-        let target = src_dir.join("main.rs");
-        std::fs::write(&target, "fn main() {}").map_err(|e| format!("write: {e}"))?;
-
-        // Only the dot-file at home level is in read_write — this triggers the
-        // overlay on fake_home/, the same as ~/.claude.json does in production.
-        let dot_file = fake_home.path().join(".app.json");
-        std::fs::write(&dot_file, "{}").map_err(|e| format!("write dot_file: {e}"))?;
-
-        let mut paths = SandboxPaths::default();
-        paths
-            .read_write
-            .push(dot_file.to_str().unwrap_or("").to_string());
-        // workspace is intentionally NOT in read_write — it's the workspace arg.
-
-        let config = SandboxConfig::new(workspace.clone(), paths, workspace.clone())
-            .with_env(HashMap::new());
-
-        let (test_env, path_dirs) = host_path_env();
-        let cmd = format!(
-            "printf 'fn main() {{ println!(\"hi\"); }}' > '{}'",
-            target.display()
-        );
-
-        let result = spawn_with_landlock(
-            &config,
-            "/bin/sh",
-            &["-c".to_string(), cmd],
-            &test_env,
-            &path_dirs,
-        );
-
-        let (mut child, overlay_handle, _proxy) = match result {
-            Ok(r) => r,
-            Err(SandboxError::SpawnFailed(e))
-                if e.kind() == std::io::ErrorKind::PermissionDenied =>
-            {
-                return Ok(())
-            }
-            Err(e) => return Err(format!("spawn_with_landlock failed: {e:?}").into()),
-        };
-
-        let Some(handle) = overlay_handle else {
-            child.wait().ok();
-            return Ok(()); // no overlay active
-        };
-
-        let status = child.wait().map_err(|e| format!("wait failed: {e}"))?;
-        assert!(status.success(), "sandboxed command failed");
-        crate::linux_overlayfs::teardown(handle);
-
-        let content = std::fs::read_to_string(&target).unwrap_or_default();
-        assert_eq!(
-            content, "fn main() { println!(\"hi\"); }",
-            "workspace file edited inside sandbox must be flushed to real FS \
-             (overlay mounted on parent dir, workspace not in read_write)"
-        );
-        Ok(())
-    }
-
-    /// Modify an existing file that is listed directly in `read_write` (file-level
-    /// entry).  This is the original `write_set` path.
-    #[test]
-    #[serial]
-    fn test_overlay_flush_direct_file_entry() -> TestResult {
-        let temp = tempfile::tempdir().map_err(|e| format!("tempdir: {e}"))?;
-        let target = temp.path().join("config.json");
-        std::fs::write(&target, r#"{"v":1}"#).map_err(|e| format!("write: {e}"))?;
-
-        let active = run_sandboxed_rw(
-            temp.path(),
-            &[target.to_str().unwrap_or("")],
-            &format!("printf '{{\"v\":2}}' > '{}'", target.display()),
-        );
-        if !active {
-            return Ok(());
-        }
-
-        let content = std::fs::read_to_string(&target).map_err(|e| format!("read: {e}"))?;
-        assert_eq!(
-            content, r#"{"v":2}"#,
-            "direct file-level write_set entry must be flushed"
-        );
-        Ok(())
-    }
-
-    /// Modify a file inside a directory listed in `read_write` (directory-level
-    /// entry — the `rw_dirs` path that was broken before this fix).
-    #[test]
-    #[serial]
-    fn test_overlay_flush_file_inside_rw_dir() -> TestResult {
-        let temp = tempfile::tempdir().map_err(|e| format!("tempdir: {e}"))?;
-        let dir = temp.path().join("mydir");
-        std::fs::create_dir_all(&dir).map_err(|e| format!("create_dir: {e}"))?;
-        let target = dir.join("settings.json");
-        std::fs::write(&target, r#"{"v":1}"#).map_err(|e| format!("write: {e}"))?;
-
-        let active = run_sandboxed_rw(
-            temp.path(),
-            &[dir.to_str().unwrap_or("")], // directory, not file
-            &format!("printf '{{\"v\":2}}' > '{}'", target.display()),
-        );
-        if !active {
-            return Ok(());
-        }
-
-        let content = std::fs::read_to_string(&target).map_err(|e| format!("read: {e}"))?;
-        assert_eq!(content, r#"{"v":2}"#, "file inside rw_dir must be flushed");
-        Ok(())
-    }
-
-    /// Modify multiple files inside the same rw directory in one session.
-    #[test]
-    #[serial]
-    fn test_overlay_flush_multiple_files_in_rw_dir() -> TestResult {
-        let temp = tempfile::tempdir().map_err(|e| format!("tempdir: {e}"))?;
-        let dir = temp.path().join("store");
-        std::fs::create_dir_all(&dir).map_err(|e| format!("create_dir: {e}"))?;
-        let a = dir.join("a.txt");
-        let b = dir.join("b.txt");
-        std::fs::write(&a, "old-a").map_err(|e| format!("write a: {e}"))?;
-        std::fs::write(&b, "old-b").map_err(|e| format!("write b: {e}"))?;
-
-        let cmd = format!(
-            "printf 'new-a' > '{}' && printf 'new-b' > '{}'",
-            a.display(),
-            b.display()
-        );
-        let active = run_sandboxed_rw(temp.path(), &[dir.to_str().unwrap_or("")], &cmd);
-        if !active {
-            return Ok(());
-        }
-
-        assert_eq!(
-            std::fs::read_to_string(&a).map_err(|e| format!("read a: {e}"))?,
-            "new-a",
-            "a.txt must be flushed"
-        );
-        assert_eq!(
-            std::fs::read_to_string(&b).map_err(|e| format!("read b: {e}"))?,
-            "new-b",
-            "b.txt must be flushed"
-        );
-        Ok(())
-    }
-
-    /// Create a new file inside an rw directory (file did not exist at spawn time).
-    #[test]
-    #[serial]
-    fn test_overlay_flush_newly_created_file_in_rw_dir() -> TestResult {
-        let temp = tempfile::tempdir().map_err(|e| format!("tempdir: {e}"))?;
-        let dir = temp.path().join("newdir");
-        std::fs::create_dir_all(&dir).map_err(|e| format!("create_dir: {e}"))?;
-        let target = dir.join("created.txt");
-        assert!(!target.exists());
-
-        let active = run_sandboxed_rw(
-            temp.path(),
-            &[dir.to_str().unwrap_or("")],
-            &format!("printf 'hello' > '{}'", target.display()),
-        );
-        if !active {
-            return Ok(());
-        }
-
-        assert!(
-            target.exists(),
-            "newly created file must exist on real FS after teardown"
-        );
-        assert_eq!(
-            std::fs::read_to_string(&target).map_err(|e| format!("read: {e}"))?,
-            "hello"
-        );
-        Ok(())
-    }
-
-    /// Edit an existing file that is deeply nested inside an rw directory.
-    /// All parent directories exist at spawn time.
-    #[test]
-    #[serial]
-    fn test_overlay_flush_deeply_nested_existing_file() -> TestResult {
-        let temp = tempfile::tempdir().map_err(|e| format!("tempdir: {e}"))?;
-        let rw_dir = temp.path().join("store");
-        // Pre-create the full hierarchy before spawning.
-        let deep = rw_dir.join("a").join("b").join("c");
-        std::fs::create_dir_all(&deep).map_err(|e| format!("create_dir: {e}"))?;
-        let target = deep.join("state.json");
-        std::fs::write(&target, r#"{"v":1}"#).map_err(|e| format!("write: {e}"))?;
-
-        let active = run_sandboxed_rw(
-            temp.path(),
-            &[rw_dir.to_str().unwrap_or("")],
-            &format!("printf '{{\"v\":2}}' > '{}'", target.display()),
-        );
-        if !active {
-            return Ok(());
-        }
-
-        let content = std::fs::read_to_string(&target).map_err(|e| format!("read: {e}"))?;
-        assert_eq!(
-            content, r#"{"v":2}"#,
-            "deeply nested existing file must be flushed to real FS"
-        );
-        Ok(())
-    }
-
-    /// Create a new subdirectory and file inside an rw directory.
-    /// The subdirectory did not exist at spawn time.
-    #[test]
-    #[serial]
-    fn test_overlay_flush_file_in_new_subdir() -> TestResult {
-        let temp = tempfile::tempdir().map_err(|e| format!("tempdir: {e}"))?;
-        let rw_dir = temp.path().join("data");
-        std::fs::create_dir_all(&rw_dir).map_err(|e| format!("create_dir: {e}"))?;
-        // subdir does NOT exist at spawn time
-        let subdir = rw_dir.join("projects").join("alpha");
-        let target = subdir.join("state.json");
-
-        let cmd = format!(
-            "mkdir -p '{}' && printf '{{\"ok\":true}}' > '{}'",
-            subdir.display(),
-            target.display()
-        );
-        let active = run_sandboxed_rw(temp.path(), &[rw_dir.to_str().unwrap_or("")], &cmd);
-        if !active {
-            return Ok(());
-        }
-
-        assert!(
-            subdir.exists(),
-            "new subdirectory must exist on real FS after teardown"
-        );
-        assert!(
-            target.exists(),
-            "file in new subdir must be flushed to real FS"
-        );
-        assert_eq!(
-            std::fs::read_to_string(&target).map_err(|e| format!("read: {e}"))?,
-            r#"{"ok":true}"#
-        );
-        Ok(())
-    }
-
-    /// Atomic write (write-to-tmp then rename) inside an rw directory.
-    #[test]
-    #[serial]
-    fn test_overlay_flush_atomic_write_in_rw_dir() -> TestResult {
-        let temp = tempfile::tempdir().map_err(|e| format!("tempdir: {e}"))?;
-        let dir = temp.path().join("cfg");
-        std::fs::create_dir_all(&dir).map_err(|e| format!("create_dir: {e}"))?;
-        let target = dir.join("config.toml");
-        std::fs::write(&target, "version = 1").map_err(|e| format!("write: {e}"))?;
-        let tmp = dir.join("config.toml.tmp");
-
-        let cmd = format!(
-            "printf 'version = 2' > '{}' && mv '{}' '{}'",
-            tmp.display(),
-            tmp.display(),
-            target.display()
-        );
-        let active = run_sandboxed_rw(temp.path(), &[dir.to_str().unwrap_or("")], &cmd);
-        if !active {
-            return Ok(());
-        }
-
-        assert_eq!(
-            std::fs::read_to_string(&target).map_err(|e| format!("read: {e}"))?,
-            "version = 2",
-            "atomic write (tmp→rename) in rw_dir must be flushed"
-        );
-        Ok(())
-    }
-
-    /// Mix of a direct file entry and a directory entry in the same session.
-    #[test]
-    #[serial]
-    fn test_overlay_flush_mixed_file_and_dir_entries() -> TestResult {
-        let temp = tempfile::tempdir().map_err(|e| format!("tempdir: {e}"))?;
-        let file_entry = temp.path().join("config.json");
-        let dir_entry = temp.path().join("cache");
-        std::fs::write(&file_entry, "old").map_err(|e| format!("write file_entry: {e}"))?;
-        std::fs::create_dir_all(&dir_entry).map_err(|e| format!("create_dir: {e}"))?;
-        let cache_file = dir_entry.join("data.bin");
-        std::fs::write(&cache_file, "stale").map_err(|e| format!("write cache_file: {e}"))?;
-
-        let cmd = format!(
-            "printf 'new' > '{}' && printf 'fresh' > '{}'",
-            file_entry.display(),
-            cache_file.display()
-        );
-        let active = run_sandboxed_rw(
-            temp.path(),
-            &[
-                file_entry.to_str().unwrap_or(""),
-                dir_entry.to_str().unwrap_or(""),
-            ],
-            &cmd,
-        );
-        if !active {
-            return Ok(());
-        }
-
-        assert_eq!(
-            std::fs::read_to_string(&file_entry).map_err(|e| format!("read file_entry: {e}"))?,
-            "new",
-            "direct file entry must be flushed"
-        );
-        assert_eq!(
-            std::fs::read_to_string(&cache_file).map_err(|e| format!("read cache_file: {e}"))?,
-            "fresh",
-            "file inside directory entry must be flushed"
-        );
-        Ok(())
-    }
-
-    /// Append to an existing file inside an rw directory.
-    #[test]
-    #[serial]
-    fn test_overlay_flush_append_to_file_in_rw_dir() -> TestResult {
-        let temp = tempfile::tempdir().map_err(|e| format!("tempdir: {e}"))?;
-        let dir = temp.path().join("logs");
-        std::fs::create_dir_all(&dir).map_err(|e| format!("create_dir: {e}"))?;
-        let target = dir.join("app.log");
-        std::fs::write(&target, "line1\n").map_err(|e| format!("write: {e}"))?;
-
-        let active = run_sandboxed_rw(
-            temp.path(),
-            &[dir.to_str().unwrap_or("")],
-            &format!("printf 'line2\\n' >> '{}'", target.display()),
-        );
-        if !active {
-            return Ok(());
-        }
-
-        let content = std::fs::read_to_string(&target).map_err(|e| format!("read: {e}"))?;
-        assert_eq!(
-            content, "line1\nline2\n",
-            "appended content must be flushed"
-        );
-        Ok(())
-    }
-
-    /// A `read_write` path that does not exist at spawn time and is created as a
-    /// directory by the sandbox process.  Its contents must be flushed.
-    #[test]
-    #[serial]
-    fn test_overlay_flush_nonexistent_rw_path_created_as_dir() -> TestResult {
-        let temp = tempfile::tempdir().map_err(|e| format!("tempdir: {e}"))?;
-        // rw_dir does NOT exist at spawn time — it will be created by the sandbox.
-        let rw_dir = temp.path().join("cache");
-        assert!(!rw_dir.exists());
-        let target = rw_dir.join("state.json");
-
-        let cmd = format!(
-            "mkdir -p '{}' && printf '{{\"ok\":true}}' > '{}'",
-            rw_dir.display(),
-            target.display()
-        );
-        let active = run_sandboxed_rw(temp.path(), &[rw_dir.to_str().unwrap_or("")], &cmd);
-        if !active {
-            return Ok(());
-        }
-
-        assert!(
-            rw_dir.exists(),
-            "directory created by sandbox must exist on real FS"
-        );
-        assert!(
-            target.exists(),
-            "file inside newly-created rw dir must be flushed"
-        );
-        assert_eq!(
-            std::fs::read_to_string(&target).map_err(|e| format!("read: {e}"))?,
-            r#"{"ok":true}"#
-        );
-        Ok(())
-    }
-
-    /// Files outside both the workspace and all `read_write` directories must NOT
-    /// be flushed to the real FS.  The overlay covers the entire parent
-    /// directory, so writes from the sandbox land in the upper layer, but the
-    /// flush logic only persists files that are in `write_set` or `rw_dirs`
-    /// (which includes the workspace).  Files in a sibling directory that is
-    /// neither the workspace nor an explicit rw path are protected on two
-    /// levels: Landlock denies the write entirely, and even if a write somehow
-    /// reached the upper layer, the flush condition would not match.
-    #[test]
-    #[serial]
-    fn test_overlay_no_flush_for_non_rw_dir() -> TestResult {
-        use std::collections::HashMap;
-
-        if check_available().is_err() {
-            return Ok(());
-        }
-
-        // base/ is the overlay root (triggered by base/.sentinel file entry).
-        // workspace/ is the workspace — its contents ARE flushed.
-        // sibling/ is a sibling directory outside the workspace — writes are
-        // blocked by Landlock and must not be flushed.
-        // The default temp dir is under /tmp, which the sandbox can always
-        // write. This test needs a directory outside of it.
-        let Some(base) = non_tmp_tempdir() else {
-            return Ok(());
-        };
-        let workspace = base.path().join("workspace");
-        let sibling = base.path().join("sibling");
-        std::fs::create_dir_all(&workspace).map_err(|e| format!("create workspace: {e}"))?;
-        std::fs::create_dir_all(&sibling).map_err(|e| format!("create sibling: {e}"))?;
-
-        let ws_file = workspace.join("ok.txt");
-        let sibling_file = sibling.join("secret.txt");
-        std::fs::write(&ws_file, "original-ws").map_err(|e| format!("write ws_file: {e}"))?;
-        std::fs::write(&sibling_file, "original-sibling")
-            .map_err(|e| format!("write sibling_file: {e}"))?;
-
-        // Sentinel in base/ triggers overlay on base/ (covering both workspace/
-        // and sibling/).
-        let sentinel = base.path().join(".sentinel");
-        std::fs::write(&sentinel, "s").map_err(|e| format!("write sentinel: {e}"))?;
-
-        let mut paths = SandboxPaths::default();
-        paths
-            .read_write
-            .push(sentinel.to_str().unwrap_or("").to_string());
-        // workspace is NOT in read_write but is the workspace arg — it gets
-        // added to rw_dirs automatically and its files are flushed.
-
-        let config = SandboxConfig::new(workspace.clone(), paths, workspace.clone())
-            .with_env(HashMap::new());
-        let (test_env, path_dirs) = host_path_env();
-
-        // The sandbox can write to workspace (Landlock allows it) but not to
-        // sibling (Landlock denies it — the write fails silently).
-        let cmd = format!(
-            "printf 'modified-ws' > '{}'; printf 'should-not-persist' > '{}' 2>/dev/null; true",
-            ws_file.display(),
-            sibling_file.display()
-        );
-
-        let result = spawn_with_landlock(
-            &config,
-            "/bin/sh",
-            &["-c".to_string(), cmd],
-            &test_env,
-            &path_dirs,
-        );
-        let (mut child, overlay_handle, _proxy) = match result {
-            Ok(r) => r,
-            Err(SandboxError::SpawnFailed(e))
-                if e.kind() == std::io::ErrorKind::PermissionDenied =>
-            {
-                return Ok(())
-            }
-            Err(e) => return Err(format!("spawn_with_landlock failed: {e:?}").into()),
-        };
-        let Some(handle) = overlay_handle else {
-            child.wait().ok();
-            return Ok(());
-        };
-        let status = child.wait().map_err(|e| format!("wait failed: {e}"))?;
-        assert!(status.success());
-        crate::linux_overlayfs::teardown(handle);
-
-        assert_eq!(
-            std::fs::read_to_string(&ws_file).map_err(|e| format!("read ws_file: {e}"))?,
-            "modified-ws",
-            "workspace file must be flushed"
-        );
-        assert_eq!(
-            std::fs::read_to_string(&sibling_file)
-                .map_err(|e| format!("read sibling_file: {e}"))?,
-            "original-sibling",
-            "file outside workspace and rw_dirs must NOT be modified on real FS"
-        );
-        Ok(())
-    }
-
-    #[test]
-    #[serial]
-    fn test_overlay_atomic_write_preserves_inode() -> TestResult {
-        // Verify that the overlayfs + inotify pipeline correctly:
-        //   1. lets the child atomically replace a write-listed file
-        //      (create-temp → rename), and
-        //   2. flushes the new content to the *real* inode so the inode
-        //      number is unchanged after teardown.
-        //
-        // The test only asserts inode-preservation when the overlay handle is
-        // `Some` (i.e. overlayfs mounted successfully). If the kernel lacks
-        // user namespaces or the overlayfs module, the handle will be `None`
-        // and the test exits without assertion failures.
-        use std::collections::HashMap;
-        use std::os::unix::fs::MetadataExt;
-        if check_available().is_err() {
-            return Ok(());
-        }
-
-        // The default temp dir is under /tmp, which the sandbox can always
-        // write. This test needs a directory outside of it.
-        let Some(temp) = non_tmp_tempdir() else {
-            return Ok(());
-        };
-        let target = temp.path().join("target.json");
-        std::fs::write(&target, r#"{"version":1}"#).map_err(|e| format!("write: {e}"))?;
-        let inode_before = std::fs::metadata(&target)
-            .map_err(|e| format!("metadata: {e}"))?
-            .ino();
-
-        // A SandboxConfig that lists target.json in read_write.
-        let workspace = temp.path().to_path_buf();
-        let mut paths = SandboxPaths::default();
-        paths
-            .read_write
-            .push(target.to_str().unwrap_or("").to_string());
-
-        let config =
-            SandboxConfig::new(workspace.clone(), paths, workspace).with_env(HashMap::new());
-
-        let (test_env, path_dirs) = host_path_env();
-
-        let new_content = r#"{"version":2}"#;
-        // Atomic write: write to a sibling tmp file then rename into place.
-        let tmp_path = temp.path().join("target.json.tmp");
-        let cmd = format!(
-            "printf '{}' > '{}' && mv '{}' '{}'",
-            new_content,
-            tmp_path.display(),
-            tmp_path.display(),
-            target.display(),
-        );
-
-        let result = spawn_with_landlock(
-            &config,
-            "/bin/sh",
-            &["-c".to_string(), cmd],
-            &test_env,
-            &path_dirs,
-        );
-
-        let (mut child, overlay_handle, _proxy) = match result {
-            Err(SandboxError::SpawnFailed(e))
-                if e.kind() == std::io::ErrorKind::PermissionDenied =>
-            {
-                // Some CI/container environments deny pre_exec operations.
-                return Ok(());
-            }
-            Err(e) => return Err(format!("spawn_with_landlock failed: {e:?}").into()),
-            Ok(pair) => pair,
-        };
-
-        let status = child
-            .wait()
-            .map_err(|e| format!("Failed to wait on child: {e}"))?;
-
-        if let Some(handle) = overlay_handle {
-            // Flush upper-layer writes back to real inodes and clean up staging.
-            crate::linux_overlayfs::teardown(handle);
-
-            assert!(
-                status.success(),
-                "atomic write shell command should succeed"
-            );
-
-            let content = std::fs::read_to_string(&target).unwrap_or_default();
-            let inode_after = std::fs::metadata(&target).map(|m| m.ino()).unwrap_or(0);
-
-            assert_eq!(
-                content, new_content,
-                "overlayfs flush must write new content to real file"
-            );
-            assert_eq!(
-                inode_before, inode_after,
-                "real file inode must not change after overlayfs flush"
-            );
-        }
-        // If overlay_handle is None, overlayfs is unavailable; skip assertions.
-        Ok(())
-    }
-
-    // ========================================================================
-    // Overlay coverage and permission tests
-    //
-    // These tests verify that:
-    //   1. Non-accessible siblings inside an overlay dir get EACCES (mode 0000).
-    //   2. The mode 0000 stub in the upper layer never leaks to the real FS.
-    //   3. execute_access does not include ReadFile (execute-only enforcement).
-    //
-    // Tests that control $HOME set it temporarily via HomeGuard, which restores
-    // the original value on drop — safe under #[serial] (tests don't run in
-    // parallel).
-    // ========================================================================
-
-    /// RAII guard that saves and restores the HOME environment variable.
-    ///
-    /// Used by tests that temporarily redirect HOME to a temp directory so that
-    /// `spawn_with_landlock` computes overlay roots relative to a fake home.
-    struct HomeGuard(String);
-
-    impl HomeGuard {
-        fn set(new_home: &std::path::Path) -> Self {
-            let old = std::env::var("HOME").unwrap_or_default();
-            // SAFETY: this is a single-threaded test context (enforced by #[serial]).
-            #[allow(deprecated)] // set_var is safe in single-threaded serial tests
-            std::env::set_var("HOME", new_home);
-            Self(old)
-        }
-    }
-
-    impl Drop for HomeGuard {
-        fn drop(&mut self) {
-            #[allow(deprecated)]
-            std::env::set_var("HOME", &self.0);
-        }
-    }
-
-    /// Spawn a sandboxed shell command with HOME pointed at `fake_home`.
-    ///
-    /// `rw_files` are added to `read_write` (file-level entries, which trigger
-    /// overlay mounts via the MCA algorithm).  `rw_dirs` are added as directory
-    /// entries so their writes are flushed back.  The command's working
-    /// directory and the workspace are both `work_dir`.
-    #[allow(clippy::too_many_arguments)]
-    fn spawn_with_fake_home(
-        fake_home: &std::path::Path,
-        work_dir: &std::path::Path,
-        rw_files: &[&std::path::Path],
-        rw_dirs: &[&std::path::Path],
-        cmd: &str,
-    ) -> Option<(
-        std::process::Child,
-        Option<crate::linux_overlayfs::OverlayHandle>,
-    )> {
-        use std::collections::HashMap;
-
-        if check_available().is_err() {
-            return None;
-        }
-
-        let mut paths = SandboxPaths::default();
-        for f in rw_files {
-            if let Some(s) = f.to_str() {
-                paths.read_write.push(s.to_string());
-            }
-        }
-        for d in rw_dirs {
-            if let Some(s) = d.to_str() {
-                paths.read_write.push(s.to_string());
-            }
-        }
-
-        let config = SandboxConfig::new(work_dir.to_path_buf(), paths, work_dir.to_path_buf())
-            .with_env(HashMap::new());
-
-        let (test_env, path_dirs) = host_path_env();
-
-        // HOME must be set to fake_home before this call so that
-        // spawn_with_landlock computes overlay roots relative to it.
-        let _guard = HomeGuard::set(fake_home);
-
-        match spawn_with_landlock(
-            &config,
-            "/bin/sh",
-            &["-c".to_string(), cmd.to_string()],
-            &test_env,
-            &path_dirs,
-        ) {
-            Ok((child, handle, _proxy)) => Some((child, handle)),
-            Err(SandboxError::SpawnFailed(e))
-                if e.kind() == std::io::ErrorKind::PermissionDenied =>
-            {
-                None
-            }
-            #[allow(clippy::panic)] // unexpected spawn error in test helper — fail loudly
-            Err(e) => panic!("spawn_with_landlock failed unexpectedly: {e:?}"),
-        }
-    }
-
-    /// Non-accessible directories that are siblings of an accessible file inside
-    /// the overlay root must be EACCES inside the sandbox.
-    ///
-    /// Setup: fake_home/.config/allowed.txt (accessible via read_write) and
-    ///        fake_home/.config/secret/ (not accessible).
-    ///
-    /// Overlay root: ~/.config (MCA of accessible paths under home).
-    ///
-    /// Inside the overlay, `secret/` gets mode 0000 + opaque=y in the upper
-    /// layer.  The sandboxed `ls` on that directory must return non-zero.
-    #[test]
-    #[serial]
-    fn test_overlay_non_accessible_sibling_is_eacces() -> TestResult {
-        // The default temp dir is under /tmp, which the sandbox can always
-        // write. This test needs a directory outside of it.
-        let Some(fake_home) = non_tmp_tempdir() else {
-            return Ok(());
-        };
-        let config_dir = fake_home.path().join(".config");
-        let allowed_file = config_dir.join("allowed.txt");
-        let secret_dir = config_dir.join("secret");
-        let work_dir = fake_home.path().join("work");
-        let result_file = work_dir.join("ls_exit.txt");
-
-        std::fs::create_dir_all(&config_dir).map_err(|e| format!("mkdir config: {e}"))?;
-        std::fs::create_dir_all(&secret_dir).map_err(|e| format!("mkdir secret: {e}"))?;
-        std::fs::create_dir_all(&work_dir).map_err(|e| format!("mkdir work: {e}"))?;
-        std::fs::write(&allowed_file, "allowed").map_err(|e| format!("write: {e}"))?;
-        std::fs::write(secret_dir.join("top-secret.txt"), "secret")
-            .map_err(|e| format!("write secret: {e}"))?;
-
-        // Command: attempt ls on the non-accessible dir; record exit status in work_dir.
-        let cmd = format!(
-            "ls '{secret}' > /dev/null 2>&1; echo $? > '{out}'",
-            secret = secret_dir.display(),
-            out = result_file.display(),
-        );
-
-        let Some((mut child, overlay_handle)) = spawn_with_fake_home(
-            fake_home.path(),
-            &work_dir,
-            &[&allowed_file],
-            &[&work_dir],
-            &cmd,
-        ) else {
-            return Ok(()); // overlayfs or user namespaces unavailable
-        };
-        let Some(handle) = overlay_handle else {
-            child.wait().ok();
-            return Ok(()); // overlay not active (no file-type rw entries produced roots)
-        };
-
-        let status = child.wait().map_err(|e| format!("wait: {e}"))?;
-        crate::linux_overlayfs::teardown(handle);
-
-        assert!(status.success(), "outer shell command should exit 0");
-
-        let ls_exit: i32 = std::fs::read_to_string(&result_file)
-            .map_err(|e| format!("read result: {e}"))?
-            .trim()
-            .parse()
-            .map_err(|e| format!("parse exit: {e}"))?;
-
-        assert_ne!(
-            ls_exit, 0,
-            "ls on non-accessible dir must fail inside sandbox \
-             (expected EACCES from mode-0000 upper-layer stub)"
-        );
-        Ok(())
-    }
-
-    /// Mode 0000 stubs in the overlay's upper layer must NOT leak to the real
-    /// filesystem after teardown.
-    ///
-    /// The upper layer is a separate staging directory; the real directory is
-    /// never chmod'd.  After the sandbox exits and teardown() is called, the
-    /// real directory permissions must be identical to what they were before
-    /// the sandbox ran.
-    #[test]
-    #[serial]
-    fn test_overlay_real_permissions_not_leaked() -> TestResult {
-        use std::os::unix::fs::PermissionsExt;
-
-        let fake_home = tempfile::tempdir().map_err(|e| format!("tempdir: {e}"))?;
-        let config_dir = fake_home.path().join(".config");
-        let allowed_file = config_dir.join("allowed.txt");
-        let private_dir = config_dir.join("private");
-        let work_dir = fake_home.path().join("work");
-
-        std::fs::create_dir_all(&config_dir).map_err(|e| format!("mkdir config: {e}"))?;
-        std::fs::create_dir_all(&private_dir).map_err(|e| format!("mkdir private: {e}"))?;
-        std::fs::create_dir_all(&work_dir).map_err(|e| format!("mkdir work: {e}"))?;
-        std::fs::write(&allowed_file, "data").map_err(|e| format!("write: {e}"))?;
-
-        // Record original permissions of private_dir before the sandbox touches anything.
-        let perms_before = std::fs::metadata(&private_dir)
-            .map_err(|e| format!("metadata before: {e}"))?
-            .permissions()
-            .mode();
-
-        let Some((mut child, overlay_handle)) = spawn_with_fake_home(
-            fake_home.path(),
-            &work_dir,
-            &[&allowed_file],
-            &[&work_dir],
-            "true",
-        ) else {
-            return Ok(());
-        };
-        let Some(handle) = overlay_handle else {
-            child.wait().ok();
-            return Ok(());
-        };
-
-        child.wait().map_err(|e| format!("wait: {e}"))?;
-        crate::linux_overlayfs::teardown(handle);
-
-        let perms_after = std::fs::metadata(&private_dir)
-            .map_err(|e| format!("metadata after: {e}"))?
-            .permissions()
-            .mode();
-
-        assert_eq!(
-            perms_before, perms_after,
-            "mode 0000 in overlay upper layer must not leak to real filesystem: \
-             before=0o{perms_before:o} after=0o{perms_after:o}"
-        );
-        Ok(())
-    }
-
-    /// Delete a pre-existing file that lives inside an rw directory.
-    /// After teardown the file must be gone from the real filesystem.
-    #[test]
-    #[serial]
-    fn test_overlay_flush_delete_file_in_rw_dir() -> TestResult {
-        let temp = tempfile::tempdir().map_err(|e| format!("tempdir: {e}"))?;
-        let dir = temp.path().join("data");
-        std::fs::create_dir_all(&dir).map_err(|e| format!("create_dir: {e}"))?;
-        let target = dir.join("to_delete.txt");
-        std::fs::write(&target, "will be deleted").map_err(|e| format!("write: {e}"))?;
-        assert!(
-            target.exists(),
-            "pre-condition: file must exist before sandbox"
-        );
-
-        let active = run_sandboxed_rw(
-            temp.path(),
-            &[dir.to_str().unwrap_or("")],
-            &format!("rm '{}'", target.display()),
-        );
-        if !active {
-            return Ok(());
-        }
-
-        assert!(
-            !target.exists(),
-            "file deleted inside sandbox must be removed from real FS after teardown"
-        );
-        Ok(())
-    }
-
-    /// Delete a pre-existing file that is listed directly in `read_write`
-    /// (write_set entry rather than rw_dir).  After teardown the file must be
-    /// gone from the real filesystem.
-    #[test]
-    #[serial]
-    fn test_overlay_flush_delete_direct_write_set_entry() -> TestResult {
-        let temp = tempfile::tempdir().map_err(|e| format!("tempdir: {e}"))?;
-        let target = temp.path().join("config.json");
-        std::fs::write(&target, r#"{"v":1}"#).map_err(|e| format!("write: {e}"))?;
-        assert!(
-            target.exists(),
-            "pre-condition: file must exist before sandbox"
-        );
-
-        let active = run_sandboxed_rw(
-            temp.path(),
-            &[target.to_str().unwrap_or("")],
-            &format!("rm '{}'", target.display()),
-        );
-        if !active {
-            return Ok(());
-        }
-
-        assert!(
-            !target.exists(),
-            "write_set file deleted inside sandbox must be removed from real FS after teardown"
-        );
-        Ok(())
-    }
-
-    /// Delete a pre-existing file inside an rw_dir that lives under the overlay
-    /// root (i.e. under `fake_home`).
-    ///
-    /// This is the scenario that exposed the char-device whiteout bug: overlayfs
-    /// only creates a `user.overlay.whiteout` xattr when USERSPACE creates the
-    /// whiteout stub.  When the kernel itself handles `unlink(2)` for a file that
-    /// exists in the lower layer, it creates a **char device (major=0, minor=0)**
-    /// whiteout instead.  The old `is_overlay_whiteout` only checked for the
-    /// xattr, so kernel-created whiteouts were silently skipped and the real file
-    /// was never deleted.
-    ///
-    /// The previous deletion tests (`test_overlay_flush_delete_file_in_rw_dir`)
-    /// used a temp dir under `/tmp`, which is outside `home_dir`.  No overlayfs
-    /// is mounted for paths outside `home_dir`, so `rm` hit the real FS directly
-    /// and no whiteout was ever produced — the bug was invisible.
-    ///
-    /// This test uses `spawn_with_fake_home` so the rw_dir IS under the overlay
-    /// root, triggering the full overlayfs whiteout path.
-    #[test]
-    #[serial]
-    fn test_overlay_flush_delete_under_overlay_root() -> TestResult {
-        let fake_home = tempfile::tempdir().map_err(|e| format!("tempdir: {e}"))?;
-        let work_dir = fake_home.path().join("work");
-        std::fs::create_dir_all(&work_dir).map_err(|e| format!("mkdir work: {e}"))?;
-
-        // Place the rw_dir and the target file INSIDE fake_home so that
-        // `overlay_roots_for_accessible` computes an overlay root and
-        // overlayfs is actually mounted.
-        let rw_dir = fake_home.path().join("data");
-        std::fs::create_dir_all(&rw_dir).map_err(|e| format!("mkdir rw_dir: {e}"))?;
-        let target = rw_dir.join("to_delete.txt");
-        std::fs::write(&target, "will be deleted").map_err(|e| format!("write: {e}"))?;
-        assert!(
-            target.exists(),
-            "pre-condition: file must exist before sandbox"
-        );
-
-        // A file-level read_write entry is needed to trigger the overlay mount
-        // on fake_home (the MCA algorithm picks the parent of file entries as
-        // the overlay root).
-        let dot_file = fake_home.path().join(".sentinel");
-        std::fs::write(&dot_file, "").map_err(|e| format!("write sentinel: {e}"))?;
-
-        let Some((mut child, overlay_handle)) = spawn_with_fake_home(
-            fake_home.path(),
-            &work_dir,
-            &[&dot_file], // file entry → overlay mounted on fake_home/
-            &[&rw_dir],   // dir entry → deletions inside rw_dir are flushed
-            &format!("rm '{}'", target.display()),
-        ) else {
-            return Ok(());
-        };
-        let Some(handle) = overlay_handle else {
-            child.wait().ok();
-            return Ok(());
-        };
-
-        child.wait().map_err(|e| format!("wait: {e}"))?;
-        crate::linux_overlayfs::teardown(handle);
-
-        assert!(
-            !target.exists(),
-            "file deleted inside sandbox must be removed from real FS: \
-             char-device whiteout (major=0, minor=0) must be detected by \
-             is_overlay_whiteout, not just the user.overlay.whiteout xattr"
-        );
-        Ok(())
-    }
-
-    /// An upper-layer-only directory that is deleted inside the sandbox must be
-    /// removed from the real filesystem.
-    ///
-    /// When an upper-layer-only directory is removed with `rmdir`/`rm -rf`,
-    /// overlayfs simply removes it from upper with no whiteout — it fires
-    /// `IN_DELETE | IN_ISDIR` on the parent.  Previously the `IN_ISDIR` branch
-    /// only handled creation events, so directory deletions were silently ignored
-    /// and the real directory was left behind.
-    #[test]
-    #[serial]
-    fn test_overlay_delete_session_created_dir() -> TestResult {
-        let fake_home = tempfile::tempdir().map_err(|e| format!("tempdir: {e}"))?;
-        let work_dir = fake_home.path().join("work");
-        std::fs::create_dir_all(&work_dir).map_err(|e| format!("mkdir work: {e}"))?;
-
-        let rw_dir = fake_home.path().join("data");
-        std::fs::create_dir_all(&rw_dir).map_err(|e| format!("mkdir rw_dir: {e}"))?;
-
-        let dot_file = fake_home.path().join(".sentinel");
-        std::fs::write(&dot_file, "").map_err(|e| format!("write sentinel: {e}"))?;
-
-        // Reproduce the exact sequence from the manual test:
-        // mkdir sub, write sub/file, mv sub/file .., rm -rf sub
-        let sub = rw_dir.join("sub");
-        let kept = rw_dir.join("kept.txt");
-        let cmd = format!(
-            "mkdir -p '{sub}' && \
-             echo hi > '{sub}/tmp.txt' && \
-             mv '{sub}/tmp.txt' '{kept}' && \
-             rm -rf '{sub}'",
-            sub = sub.display(),
-            kept = kept.display(),
-        );
-        let Some((mut child, overlay_handle)) =
-            spawn_with_fake_home(fake_home.path(), &work_dir, &[&dot_file], &[&rw_dir], &cmd)
-        else {
-            return Ok(());
-        };
-        let Some(handle) = overlay_handle else {
-            child.wait().ok();
-            return Ok(());
-        };
-
-        child.wait().map_err(|e| format!("wait: {e}"))?;
-        crate::linux_overlayfs::teardown(handle);
-
-        assert!(
-            kept.exists(),
-            "file moved out of deleted subdir must exist on real FS"
-        );
-        assert!(
-            !sub.exists(),
-            "upper-layer-only directory deleted inside sandbox must be removed \
-             from real FS: IN_DELETE|IN_ISDIR must trigger flush_deletion"
-        );
-        Ok(())
-    }
-
-    /// Atomic write pattern (write tmp → rename to target) must not leave the
-    /// tmp file on the real filesystem.
-    ///
-    /// This is the Edit tool pattern: write content to `file.rs.tmp.PID.TS`,
-    /// then `rename(tmp, file.rs)`.  In overlayfs, if `tmp` has no lower-layer
-    /// copy, the rename produces only `IN_MOVED_FROM` on `tmp` — no whiteout,
-    /// no `IN_DELETE`.  Without watching `IN_MOVED_FROM` the tmp file flushed
-    /// during `IN_CLOSE_WRITE` would stay on the real FS forever.
-    #[test]
-    #[serial]
-    fn test_overlay_atomic_write_no_tmp_residue() -> TestResult {
-        let fake_home = tempfile::tempdir().map_err(|e| format!("tempdir: {e}"))?;
-        let work_dir = fake_home.path().join("work");
-        std::fs::create_dir_all(&work_dir).map_err(|e| format!("mkdir work: {e}"))?;
-
-        let rw_dir = fake_home.path().join("data");
-        std::fs::create_dir_all(&rw_dir).map_err(|e| format!("mkdir rw_dir: {e}"))?;
-        let target = rw_dir.join("file.rs");
-        let tmp = rw_dir.join("file.rs.tmp.99999.1234567890");
-
-        let dot_file = fake_home.path().join(".sentinel");
-        std::fs::write(&dot_file, "").map_err(|e| format!("write sentinel: {e}"))?;
-
-        // Simulate Edit tool: write to tmp, then atomically rename to target.
-        let cmd = format!(
-            "echo 'content' > '{}' && mv '{}' '{}'",
-            tmp.display(),
-            tmp.display(),
-            target.display(),
-        );
-        let Some((mut child, overlay_handle)) =
-            spawn_with_fake_home(fake_home.path(), &work_dir, &[&dot_file], &[&rw_dir], &cmd)
-        else {
-            return Ok(());
-        };
-        let Some(handle) = overlay_handle else {
-            child.wait().ok();
-            return Ok(());
-        };
-
-        child.wait().map_err(|e| format!("wait: {e}"))?;
-        crate::linux_overlayfs::teardown(handle);
-
-        assert!(
-            target.exists(),
-            "target file must exist on real FS after atomic write"
-        );
-        assert!(
-            !tmp.exists(),
-            "tmp file must be deleted from real FS after rename: \
-             IN_MOVED_FROM must trigger flush_deletion for upper-layer-only files"
-        );
-        Ok(())
-    }
-
-    /// Delete a pre-existing directory (with nested content) inside an rw_dir
-    /// that lives under the overlay root.
-    ///
-    /// `rm -rf dir` triggers an overlayfs opaque-directory whiteout followed by
-    /// an `IN_DELETE | IN_ISDIR` inotify event on the parent.  `flush_deletion`
-    /// must use `remove_dir_all`, not `remove_file`, to propagate this.
-    #[test]
-    #[serial]
-    fn test_overlay_flush_delete_dir_under_overlay_root() -> TestResult {
-        let fake_home = tempfile::tempdir().map_err(|e| format!("tempdir: {e}"))?;
-        let work_dir = fake_home.path().join("work");
-        std::fs::create_dir_all(&work_dir).map_err(|e| format!("mkdir work: {e}"))?;
-
-        let rw_dir = fake_home.path().join("data");
-        let target_dir = rw_dir.join("to_delete");
-        let nested_file = target_dir.join("sub").join("file.txt");
-        let nested_parent = nested_file.parent().ok_or("nested file has no parent")?;
-        std::fs::create_dir_all(nested_parent).map_err(|e| format!("mkdir nested: {e}"))?;
-        std::fs::write(&nested_file, "nested").map_err(|e| format!("write nested: {e}"))?;
-        assert!(
-            target_dir.exists(),
-            "pre-condition: dir must exist before sandbox"
-        );
-
-        let dot_file = fake_home.path().join(".sentinel");
-        std::fs::write(&dot_file, "").map_err(|e| format!("write sentinel: {e}"))?;
-
-        let Some((mut child, overlay_handle)) = spawn_with_fake_home(
-            fake_home.path(),
-            &work_dir,
-            &[&dot_file],
-            &[&rw_dir],
-            &format!("rm -rf '{}'", target_dir.display()),
-        ) else {
-            return Ok(());
-        };
-        let Some(handle) = overlay_handle else {
-            child.wait().ok();
-            return Ok(());
-        };
-
-        child.wait().map_err(|e| format!("wait: {e}"))?;
-        crate::linux_overlayfs::teardown(handle);
-
-        assert!(
-            !target_dir.exists(),
-            "directory deleted inside sandbox must be removed from real FS: \
-             flush_deletion must handle EISDIR by falling back to remove_dir_all"
-        );
-        Ok(())
-    }
-
-    /// A file written inside the sandbox with non-default permissions must have
-    /// those permissions flushed to the real filesystem.
-    ///
-    /// Regression for the case where `flush_file` preserved content but the
-    /// flushed file ended up with default umask permissions instead of the
-    /// permissions set inside the sandbox.
-    #[test]
-    #[serial]
-    fn test_overlay_flush_permissions_under_overlay_root() -> TestResult {
-        use std::os::unix::fs::PermissionsExt;
-
-        let fake_home = tempfile::tempdir().map_err(|e| format!("tempdir: {e}"))?;
-        let work_dir = fake_home.path().join("work");
-        std::fs::create_dir_all(&work_dir).map_err(|e| format!("mkdir work: {e}"))?;
-
-        let rw_dir = fake_home.path().join("data");
-        std::fs::create_dir_all(&rw_dir).map_err(|e| format!("mkdir rw_dir: {e}"))?;
-        let target = rw_dir.join("script.sh");
-        std::fs::write(&target, "#!/bin/sh\necho hi\n").map_err(|e| format!("write: {e}"))?;
-
-        let dot_file = fake_home.path().join(".sentinel");
-        std::fs::write(&dot_file, "").map_err(|e| format!("write sentinel: {e}"))?;
-
-        // chmod 755 inside the sandbox; teardown must preserve 0o755.
-        let Some((mut child, overlay_handle)) = spawn_with_fake_home(
-            fake_home.path(),
-            &work_dir,
-            &[&dot_file],
-            &[&rw_dir],
-            &format!("chmod 755 '{}'", target.display()),
-        ) else {
-            return Ok(());
-        };
-        let Some(handle) = overlay_handle else {
-            child.wait().ok();
-            return Ok(());
-        };
-
-        child.wait().map_err(|e| format!("wait: {e}"))?;
-        crate::linux_overlayfs::teardown(handle);
-
-        let mode = std::fs::metadata(&target)
-            .map_err(|e| format!("metadata: {e}"))?
-            .permissions()
-            .mode()
-            & 0o777;
-        assert_eq!(
-            mode, 0o755,
-            "permissions set inside sandbox must be flushed to real FS: got 0o{mode:o}"
-        );
-        Ok(())
-    }
-
-    /// Deleting a non-rw file inside the sandbox must NOT affect the real FS.
-    ///
-    /// Files and directories that are accessible (readable) but not in any
-    /// `rw_dir` or `write_set` entry are session-scoped: the overlayfs whiteout
-    /// stays in the upper layer but is never flushed back.  The real file must
-    /// survive the sandbox session intact.
-    #[test]
-    #[serial]
-    fn test_overlay_delete_readonly_not_flushed() -> TestResult {
-        let fake_home = tempfile::tempdir().map_err(|e| format!("tempdir: {e}"))?;
-        let work_dir = fake_home.path().join("work");
-        std::fs::create_dir_all(&work_dir).map_err(|e| format!("mkdir work: {e}"))?;
-
-        // readonly_dir is accessible but NOT in rw_dirs — deletions must not
-        // propagate to real FS.
-        let readonly_dir = fake_home.path().join("readonly");
-        std::fs::create_dir_all(&readonly_dir).map_err(|e| format!("mkdir readonly: {e}"))?;
-        let readonly_file = readonly_dir.join("protected.txt");
-        std::fs::write(&readonly_file, "must survive").map_err(|e| format!("write: {e}"))?;
-
-        let readonly_subdir = readonly_dir.join("subdir");
-        std::fs::create_dir_all(&readonly_subdir).map_err(|e| format!("mkdir subdir: {e}"))?;
-        let readonly_nested = readonly_subdir.join("nested.txt");
-        std::fs::write(&readonly_nested, "also survives").map_err(|e| format!("write: {e}"))?;
-
-        // dot_file triggers the overlay mount; rw_dirs is empty so nothing is
-        // ever flushed back.
-        let dot_file = fake_home.path().join(".sentinel");
-        std::fs::write(&dot_file, "").map_err(|e| format!("write sentinel: {e}"))?;
-
-        let cmd = format!(
-            "rm '{}' && rm -rf '{}'",
-            readonly_file.display(),
-            readonly_subdir.display(),
-        );
-        let Some((mut child, overlay_handle)) = spawn_with_fake_home(
-            fake_home.path(),
-            &work_dir,
-            &[&dot_file],
-            &[], // no rw_dirs → nothing flushed
-            &cmd,
-        ) else {
-            return Ok(());
-        };
-        let Some(handle) = overlay_handle else {
-            child.wait().ok();
-            return Ok(());
-        };
-
-        child.wait().map_err(|e| format!("wait: {e}"))?;
-        crate::linux_overlayfs::teardown(handle);
-
-        assert!(
-            readonly_file.exists(),
-            "non-rw file deleted inside sandbox must still exist on real FS"
-        );
-        assert!(
-            readonly_subdir.exists(),
-            "non-rw directory deleted inside sandbox must still exist on real FS"
-        );
-        assert!(
-            readonly_nested.exists(),
-            "non-rw nested file deleted inside sandbox must still exist on real FS"
-        );
-        Ok(())
-    }
-
     /// Execute-only access must NOT include `ReadFile`.
     ///
     /// Paths in `paths.execute` should be execute-only: the sandboxed process
@@ -6026,9 +4058,6 @@ mod tests {
             assert!(DEV_RW_PATHS.contains(&p), "{p} must be writable");
         }
         assert!(DEV_READ_PATHS.contains(&"/dev/urandom"));
-        let set = compute_accessible_set(&make_test_config(), &[], &[]);
-        assert!(!set.contains(Path::new("/dev")));
-        assert!(set.contains(Path::new("/dev/null")));
     }
 
     #[test]
@@ -6156,9 +4185,6 @@ mod tests {
             "the link reaches {system:?}: {dirs:?}"
         );
         assert!(dirs.contains(&std::fs::canonicalize(system)?));
-        let implicit = crate::implicit_allowed_paths(&path_env);
-        assert!(!implicit.contains(&own));
-        assert!(implicit.contains(&link));
         Ok(())
     }
 
@@ -6570,7 +4596,7 @@ mod tests {
         Ok(())
     }
 
-    /// With no overlays and `LocalhostOnly`, the child must write its UID map
+    /// With `LocalhostOnly`, the child must write its UID map
     /// before Landlock applies. A wrong order runs the child as UID 65534.
     #[test]
     #[serial]
@@ -6594,7 +4620,7 @@ mod tests {
         // SAFETY: getuid has no preconditions.
         let uid = unsafe { libc::getuid() };
         let script = format!("[ \"$({} -u)\" = {uid} ]", id_bin.display());
-        let (mut child, _overlay, _proxy) = spawn_with_landlock(
+        let (mut child, _proxy) = spawn_with_landlock(
             &config,
             &sh.to_string_lossy(),
             &["-c".to_string(), script],
@@ -6641,7 +4667,7 @@ mod tests {
                       read -r ns < /etc/resolv.conf; \
                       [ \"$ns\" = 'nameserver 127.0.0.1' ] && printf ' resolv' >&3; \
                       [ \"$HTTPS_PROXY\" = http://127.0.0.1:3128 ] && printf ' env' >&3";
-        let (mut child, _overlay, listeners) = spawn_with_landlock(
+        let (mut child, listeners) = spawn_with_landlock(
             &config,
             &bash.to_string_lossy(),
             &["-c".to_string(), script.to_string()],
@@ -6666,34 +4692,6 @@ mod tests {
     // ========================================================================
     // Test helpers
     // ========================================================================
-
-    /// A temp dir outside /tmp and /var/tmp (which the sandbox can always
-    /// write), in the crate directory. Returns `None` if the crate directory
-    /// is itself under a temp path.
-    fn non_tmp_tempdir() -> Option<TempDir> {
-        let base = Path::new(env!("CARGO_MANIFEST_DIR"));
-        if TEMP_PATHS.iter().any(|t| base.starts_with(t)) {
-            return None;
-        }
-        tempfile::tempdir_in(base).ok()
-    }
-
-    /// The PATH of the test process as a child environment, and the PATH
-    /// directories with their canonical targets (for the Landlock rules).
-    fn host_path_env() -> (std::collections::HashMap<String, String>, Vec<PathBuf>) {
-        let path = std::env::var("PATH").unwrap_or_default();
-        let mut dirs: Vec<PathBuf> = std::env::split_paths(&path).collect();
-        for d in dirs.clone() {
-            if let Ok(real) = std::fs::canonicalize(&d) {
-                dirs.push(real);
-            }
-        }
-        dirs.push(PathBuf::from("/bin"));
-        dirs.push(PathBuf::from("/usr/bin"));
-        let mut env = std::collections::HashMap::new();
-        env.insert("PATH".to_string(), path);
-        (env, dirs)
-    }
 
     /// Find `name` in PATH (like `which`). Returns `None` if it is absent.
     fn which(name: &str) -> Option<PathBuf> {
@@ -6723,7 +4721,6 @@ mod tests {
     /// gives the working directory a right.
     #[test]
     fn a_run_with_no_workspace_gives_the_cwd_no_right() -> TestResult {
-        use pent_profile::{FsOp, Outcome};
         // A directory outside each base path: a test directory below
         // `/tmp` would get the right of the temporary directory. The policy
         // keeps a rule only for a path that exists.
@@ -6733,30 +4730,22 @@ mod tests {
         let ws = std::fs::canonicalize(temp.path())?;
         let config = SandboxConfig::new(ws.clone(), SandboxPaths::default(), ws.clone());
         let file = ws.join("a.txt");
-        let predict = |config: &SandboxConfig, op| {
+        let allows = |config: &SandboxConfig, needed: u64| {
             let mut policy = AccessPolicy::default();
-            add_ruleset_rules(
-                &mut policy,
-                config,
-                &[],
-                &[],
-                &HashSet::new(),
-                &HashSet::new(),
-                None,
-            );
-            policy.predict(op, &file, false)
+            add_ruleset_rules(&mut policy, config, &[], &[], None);
+            policy.rights(&file) & needed == needed
         };
-        assert_eq!(predict(&config, FsOp::Write), Outcome::Allowed);
+        assert!(allows(&config, access::WRITE_FILE));
         let bare = config.with_workspace(None);
-        assert_eq!(predict(&bare, FsOp::Read), Outcome::Denied);
-        assert_eq!(predict(&bare, FsOp::Write), Outcome::Denied);
-        assert!(!compute_accessible_set(&bare, &[], &[]).contains(&ws));
+        assert!(!allows(&bare, access::READ_FILE));
+        assert!(!allows(&bare, access::WRITE_FILE));
         Ok(())
     }
 
+    /// The policy holds the same rights as the Landlock ruleset. Landlock
+    /// checks a new or a removed entry on the parent directory.
     #[test]
-    fn access_policy_predicts_landlock() -> TestResult {
-        use pent_profile::{FsOp, Outcome};
+    fn access_policy_holds_the_rights_of_landlock() -> TestResult {
         let dirs = make_test_dirs();
         let config = SandboxConfig::new(
             dirs.workspace.clone(),
@@ -6769,80 +4758,20 @@ mod tests {
             dirs.workspace.clone(),
         );
         let mut policy = AccessPolicy::default();
-        add_ruleset_rules(
-            &mut policy,
-            &config,
-            &[],
-            &[],
-            &HashSet::new(),
-            &HashSet::new(),
-            None,
-        );
+        add_ruleset_rules(&mut policy, &config, &[], &[], None);
         let ws = std::fs::canonicalize(&dirs.workspace)?;
-        let allowed = Outcome::Allowed;
-        let denied = Outcome::Denied;
-        assert_eq!(
-            policy.predict(FsOp::Read, Path::new("/etc/passwd"), false),
-            allowed
-        );
-        assert_eq!(
-            policy.predict(FsOp::Write, Path::new("/etc/passwd"), false),
-            denied
-        );
-        assert_eq!(
-            policy.predict(FsOp::Create, Path::new("/etc/new"), false),
-            denied
-        );
-        assert_eq!(
-            policy.predict(FsOp::Create, &ws.join("new"), false),
-            allowed
-        );
-        assert_eq!(
-            policy.predict(FsOp::Delete, &ws.join("old"), false),
-            allowed
-        );
+        let allows = |path: &Path, needed: u64| policy.rights(path) & needed == needed;
+        assert!(allows(Path::new("/etc/passwd"), access::READ_FILE));
+        assert!(!allows(Path::new("/etc/passwd"), access::WRITE_FILE));
+        // A new file in `/etc`, and a new and a removed file in the
+        // workspace.
+        assert!(!allows(Path::new("/etc"), access::MAKE_REG));
+        assert!(allows(&ws, access::MAKE_REG));
+        assert!(allows(&ws, access::REMOVE_FILE));
         // The traversal grant on / allows a directory listing, not a read.
-        assert_eq!(policy.predict(FsOp::Read, Path::new("/var"), true), allowed);
-        assert_eq!(
-            policy.predict(FsOp::Read, Path::new("/var/x"), false),
-            denied
-        );
-        assert_eq!(
-            policy.predict(FsOp::Exec, Path::new("/var/x"), false),
-            denied
-        );
-        Ok(())
-    }
-
-    /// DIFF-1. A read that the overlay hides must be a recorded denial.
-    /// Landlock permits the path, because the rule of the overlay mount
-    /// point covers the whole home directory; the upper layer hides each
-    /// path that the profile does not name.
-    #[test]
-    fn access_policy_reports_a_path_that_the_overlay_hides() -> TestResult {
-        use pent_profile::{FsOp, Outcome};
-        let tmp = tempfile::tempdir()?;
-        let home = std::fs::canonicalize(tmp.path())?;
-        let open = home.join("open.txt");
-        let secret = home.join("secret.txt");
-        std::fs::write(&open, "o")?;
-        std::fs::write(&secret, "s")?;
-        let mut policy = AccessPolicy::default();
-        // The rule of the overlay mount point, as `add_ruleset_rules`
-        // makes it.
-        policy.add_rule(&home, access::ALL_NO_EXECUTE);
-        let roots: HashSet<PathBuf> = [home.clone()].into_iter().collect();
-        let shown: HashSet<PathBuf> = [open.clone()].into_iter().collect();
-        policy.set_overlay(&roots, &shown);
-        assert_eq!(policy.predict(FsOp::Read, &open, false), Outcome::Allowed);
-        assert_eq!(policy.predict(FsOp::Read, &secret, false), Outcome::Denied);
-        // The mount point itself and a parent of a shown path stay open.
-        assert_eq!(policy.predict(FsOp::Read, &home, true), Outcome::Allowed);
-        // A write goes to the upper layer and works inside the run.
-        assert_eq!(
-            policy.predict(FsOp::Write, &secret, false),
-            Outcome::Allowed
-        );
+        assert!(allows(Path::new("/var"), access::READ_DIR));
+        assert!(!allows(Path::new("/var/x"), access::READ_FILE));
+        assert!(!allows(Path::new("/var/x"), access::EXECUTE));
         Ok(())
     }
 }

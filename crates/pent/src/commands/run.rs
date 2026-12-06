@@ -209,8 +209,8 @@ pub(crate) async fn run(args: RunArgs, cwd: PathBuf) -> Result<(), CliError> {
         }
     }
     paths.resolve_relative(&cwd);
-    // The read_write paths must be exact filenames — glob ('*') patterns
-    // are not supported because overlayfs requires specific paths to mount over.
+    // The read_write paths must be exact filenames: pent does not support a
+    // glob ('*') pattern there.
     paths.validate_no_rw_globs()?;
 
     // Decide the network mode before `--allow` merges into the domains of
@@ -242,7 +242,6 @@ pub(crate) async fn run(args: RunArgs, cwd: PathBuf) -> Result<(), CliError> {
         let (access_tx, access_rx) = tokio::sync::mpsc::unbounded_channel::<WatchEvent>();
         forward_tokio(access_rx, event_tx.clone(), RunEvent::Access, &stop);
         let channels = ProxyChannels {
-            trace: None,
             events: Some(access_tx),
         };
         Some(
@@ -339,12 +338,7 @@ pub(crate) async fn run(args: RunArgs, cwd: PathBuf) -> Result<(), CliError> {
 
     let sandbox_child = spawn_sandboxed(&sandbox_cfg, cmd, cmd_args)?;
 
-    let cleanup = SessionCleanup::new(
-        sandbox_child.child.id(),
-        crate::commands::session::LinuxResources {
-            overlay: sandbox_child.overlay,
-        },
-    );
+    let cleanup = SessionCleanup::new(sandbox_child.child.id());
     // The child made the proxy listeners in its network namespace. If the
     // proxy cannot use them, the error drops `cleanup`, which stops the
     // child.
@@ -372,9 +366,7 @@ pub(crate) async fn run(args: RunArgs, cwd: PathBuf) -> Result<(), CliError> {
     };
     let (exit_status, rest) = wait_child(child, &mut signals, Some(event_rx), &mut sink).await;
 
-    // Flush overlayfs write-listed files back to real inodes and clean up
-    // staging directories. This must happen after the wait, so the child's
-    // mount namespace is already destroyed and no writes are in flight.
+    // The child exited: the cleanup must not stop it.
     cleanup.finish();
 
     // Stop the forwarders, then read the rest of the events.
@@ -599,7 +591,6 @@ fn localhost_status(network: &NetworkMode, ports: &LocalhostPorts) -> Option<Str
                 .collect::<Vec<_>>()
                 .join(", ")
         )),
-        LocalhostPorts::All => Some("each port".to_string()),
     }
 }
 
@@ -1069,7 +1060,10 @@ mod tests {
             Some("ports 5432, 6379".to_string())
         );
         assert_eq!(
-            localhost_status(&NetworkMode::Unrestricted, &LocalhostPorts::All),
+            localhost_status(
+                &NetworkMode::Unrestricted,
+                &LocalhostPorts::Listed(vec![port(5432)])
+            ),
             None
         );
         assert_eq!(

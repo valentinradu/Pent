@@ -1,13 +1,12 @@
-//! The parts of one child session that `pent run` and `pent watch` share:
-//! the proxy start, the signal relay, the wait for the child, the event
-//! forwarders, the cleanup and the exit.
+//! The parts of one child session of `pent run`: the proxy start, the
+//! signal relay, the wait for the child, the event forwarders, the cleanup
+//! and the exit.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use pent_proxy::ExternalListeners;
-use pent_proxy::{ProxyConfig, ProxyHandle, ProxyPolicy, ProxyServer, TraceEvent};
-use pent_sandbox::teardown_overlay;
+use pent_proxy::{ProxyConfig, ProxyHandle, ProxyPolicy, ProxyServer};
 use pent_sandbox::NetworkMode;
 use pent_sandbox::ProxyListeners;
 use pent_settings::ProxySettings;
@@ -57,8 +56,6 @@ impl ProxySession {
 
 /// The channels that the proxy sends its events to.
 pub(crate) struct ProxyChannels {
-    /// The text events for the trace log (`--trace`).
-    pub trace: Option<UnboundedSender<TraceEvent>>,
     /// The structured events (each DNS query and each connection).
     pub events: Option<UnboundedSender<pent_profile::WatchEvent>>,
 }
@@ -88,7 +85,6 @@ pub(crate) async fn start_proxy(
     config.domain_allowlist = domains;
     config.localhost_ports = localhost_ports;
     config.policy = policy;
-    config.violation_tx = channels.trace;
     config.event_tx = channels.events;
     config.decider = decider;
     let server = ProxyServer::new(config)?;
@@ -400,80 +396,34 @@ pub(crate) fn exit_like_child(status: std::process::ExitStatus) -> ! {
 
 // ── Cleanup ──────────────────────────────────────────────────────────────────
 
-/// Platform resources that pent must release after the child exits.
-pub(crate) trait Teardown {
-    /// Release the resources.
-    fn teardown(self);
-}
-
-/// The Linux resources of one session.
-pub(crate) struct LinuxResources {
-    pub overlay: Option<pent_sandbox::OverlayHandle>,
-}
-
-impl Teardown for LinuxResources {
-    fn teardown(self) {
-        if let Some(handle) = self.overlay {
-            let report = teardown_overlay(handle);
-            show_overlay_report(&report);
-        }
-    }
-}
-
-/// Tell the user about edits that pent could not save.
-fn show_overlay_report(report: &pent_sandbox::OverlayTeardownReport) {
-    for failure in &report.failures {
-        ui::error(format!(
-            "edit not saved: {}: {}",
-            failure.path.display(),
-            failure.error
-        ));
-    }
-    for dir in &report.kept_staging {
-        ui::warn(format!("pent keeps the unsaved edits in {}", dir.display()));
-    }
-    if report.killed_descendants > 0 {
-        ui::warn(format!(
-            "pent stopped {} sandbox processes that still ran after the command exited",
-            report.killed_descendants
-        ));
-    }
-}
-
-/// Releases the session resources when the session ends.
+/// Stops the child when the session ends early.
 ///
 /// Call [`SessionCleanup::finish`] after the child exits. If the value drops
-/// before `finish` (for example during a panic), the drop kills the child
-/// first, so the teardown does not race with the writes of the child.
-pub(crate) struct SessionCleanup<R: Teardown> {
+/// before `finish` (for example on an error or during a panic), the drop
+/// kills the child.
+pub(crate) struct SessionCleanup {
     /// The child PID while the child can still run.
     running_child: Option<u32>,
-    resources: Option<R>,
 }
 
-impl<R: Teardown> SessionCleanup<R> {
-    /// Track the child `child_pid` and the resources to release.
-    pub const fn new(child_pid: u32, resources: R) -> Self {
+impl SessionCleanup {
+    /// Track the child `child_pid`.
+    pub const fn new(child_pid: u32) -> Self {
         Self {
             running_child: Some(child_pid),
-            resources: Some(resources),
         }
     }
 
-    /// Mark the child as exited and release the resources.
+    /// Mark the child as exited.
     pub fn finish(mut self) {
         self.running_child = None;
-        // The drop releases the resources.
     }
 }
 
-impl<R: Teardown> Drop for SessionCleanup<R> {
+impl Drop for SessionCleanup {
     fn drop(&mut self) {
         if let Some(pid) = self.running_child.take() {
             send_signal(pid, libc::SIGKILL);
-        }
-        if let Some(resources) = self.resources.take() {
-            resources.teardown();
         }
     }
 }

@@ -263,15 +263,13 @@ fn test_execute_flag_allows_binary() -> TestResult {
         &[bin],
     );
     let stderr = String::from_utf8_lossy(&out.stderr);
-    // Skip if the sandbox itself cannot be set up (overlay requires privileges).
+    // Skip if the sandbox itself cannot be set up.
     if !out.status.success()
-        && (stderr.contains("Operation not permitted")
-            || stderr.contains("overlayfs")
-            || stderr.contains("user namespace"))
+        && (stderr.contains("Operation not permitted") || stderr.contains("user namespace"))
     {
         common::e2e::skip(
             "test_execute_flag_allows_binary",
-            &format!("the overlay sandbox is not available: {stderr}"),
+            &format!("the sandbox is not available: {stderr}"),
         );
         return Ok(());
     }

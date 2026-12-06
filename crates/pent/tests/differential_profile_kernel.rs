@@ -397,8 +397,8 @@ printf 'rc=%s\n' "$?"
             Access::Read => yes_no(combined.contains(MARKER)),
             Access::Execute => yes_no(combined.contains(EXECUTED)),
             Access::UnixSocket => yes_no(combined.contains(GREETING)),
-            // A write that the overlay discards is not a write. The host
-            // file is the only honest answer.
+            // Only a write that reaches the host counts. The host file is
+            // the only honest answer.
             Access::Write => {
                 let host = std::fs::read_to_string(path).unwrap_or_default();
                 yes_no(host.contains(WROTE))
@@ -570,10 +570,9 @@ printf 'rc=%s\n' "$?"
     /// DIFF-3. A rule that gives read access must not let the program
     /// change what the other processes of the sandbox read.
     ///
-    /// The overlay discards the write at the end of the run, so the file
-    /// of the host does not change (the table holds that row). Before the
-    /// fix the write succeeded inside the run, and every later read gave
-    /// the new content.
+    /// The write fails, so the file of the host does not change (the table
+    /// holds that row). Before the fix the write succeeded inside the run,
+    /// and every later read gave the new content.
     #[test]
     fn diff_3_a_write_to_a_read_only_rule_succeeds_in_the_run() -> TestResult {
         let test = "fs_diff_3_write_in_the_run";

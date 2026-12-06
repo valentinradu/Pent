@@ -1264,14 +1264,7 @@ ls /proc/self/fd | tr '\n' ' '
         config.file_areas = crate::FuseAreas::Listed(vec![area.clone(), area2.clone()]);
         let args = vec!["-c".to_string(), SCRIPT.to_string()];
         let path_dirs = crate::resolve_path_directories();
-        let spawned = crate::linux::spawn_linux(
-            &config,
-            "sh",
-            &args,
-            &env,
-            &path_dirs,
-            crate::linux::SpawnMode::Sandbox,
-        )?;
+        let spawned = crate::linux::spawn_linux(&config, "sh", &args, &env, &path_dirs)?;
         let mut child = spawned.child;
         let files = spawned.files.ok_or("the spawn gave no FUSE areas")?;
         let result = (|| -> TestResult {
@@ -1417,14 +1410,7 @@ grep -c " $A/swapped " /proc/self/mountinfo || true
         config.file_areas = crate::FuseAreas::Listed(vec![area.clone()]);
         let args = vec!["-c".to_string(), STALE_SCRIPT.to_string()];
         let path_dirs = crate::resolve_path_directories();
-        let spawned = crate::linux::spawn_linux(
-            &config,
-            "sh",
-            &args,
-            &env,
-            &path_dirs,
-            crate::linux::SpawnMode::Sandbox,
-        )?;
+        let spawned = crate::linux::spawn_linux(&config, "sh", &args, &env, &path_dirs)?;
         let mut child = spawned.child;
         let files = spawned.files.ok_or("the spawn gave no FUSE areas")?;
         let result = (|| -> TestResult {
@@ -1565,14 +1551,7 @@ cat "$H/graft/file"
         }
         let args = vec!["-c".to_string(), HOME_SCRIPT.to_string()];
         let path_dirs = crate::resolve_path_directories();
-        let spawned = crate::linux::spawn_linux(
-            &config,
-            "sh",
-            &args,
-            &env,
-            &path_dirs,
-            crate::linux::SpawnMode::Sandbox,
-        )?;
+        let spawned = crate::linux::spawn_linux(&config, "sh", &args, &env, &path_dirs)?;
         let mut child = spawned.child;
         let files = spawned.files.ok_or("the spawn gave no FUSE areas")?;
         let result = (|| -> TestResult {
@@ -1825,7 +1804,6 @@ cat "$H/.claude.json"
             &args,
             &env,
             &crate::resolve_path_directories(),
-            crate::linux::SpawnMode::Sandbox,
         )?;
         let mut child = spawned.child;
         let events = spawned.events.ok_or("the run has no event channel")?;
@@ -2031,7 +2009,6 @@ cat "$H/keep/two"
             &args,
             &env,
             &crate::resolve_path_directories(),
-            crate::linux::SpawnMode::Sandbox,
         )?;
         let mut child = spawned.child;
         drop(spawned.files);
@@ -2133,7 +2110,6 @@ cat "$H/cfg/open2.txt"
             &args,
             &env,
             &crate::resolve_path_directories(),
-            crate::linux::SpawnMode::Sandbox,
         )?;
         let mut child = spawned.child;
         drop(spawned.files);
@@ -2249,7 +2225,6 @@ cat "$H/ans/a/f"
             &args,
             &env,
             &crate::resolve_path_directories(),
-            crate::linux::SpawnMode::Sandbox,
         )?;
         let mut child = spawned.child;
         drop(spawned.files);
@@ -2376,7 +2351,6 @@ cat "$H/w/new"
             &args,
             &env,
             &crate::resolve_path_directories(),
-            crate::linux::SpawnMode::Sandbox,
         )?;
         let mut child = spawned.child;
         drop(spawned.files);
@@ -2446,7 +2420,6 @@ cat "$A/no/f" 2>/dev/null || echo refused
             &args,
             &env,
             &crate::resolve_path_directories(),
-            crate::linux::SpawnMode::Sandbox,
         )?;
         let mut child = spawned.child;
         let result = (|| -> TestResult {
