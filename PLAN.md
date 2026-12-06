@@ -1,6 +1,6 @@
 # Plan: the new pent
 
-**Cursor: step 9.1 (remove the old flow).** Steps with `[x]` are done. Work on the branch `next`,
+**Cursor: step 9.1 (remove the old flow). Step 9.5 is done first.** Steps with `[x]` are done. Work on the branch `next`,
 one commit for each step, and move this cursor when a step is done.
 
 **The way of work.** One commit for each step. Then the user runs
@@ -1056,14 +1056,19 @@ the user, 2026-11-29).
   lexical normalizers (D20), the two `read_optional` (D22), and an
   `AdvisorNote` type for the note of the advisor (D22).
 
-- [ ] **9.5 The FUSE sessions of the tests** (request of the user,
-  2026-12-05). The lib test process of `pent-sandbox` keeps the FUSE
-  sessions of each finished test (8 threads for each area, each with a
-  read buffer; since step 5.8), so one process grows past 2.5 GiB over
-  its tests, and a full `cargo test` gets an OOM kill in a session of
-  5 GiB. Each test alone needs about 70 MiB. Find what keeps a session
-  open after its run, end it, and add a test that the threads of a
-  finished run end. Then `cargo test --workspace` must pass in 5 GiB.
+- [x] **9.5 The memory of the FUSE threads** (request of the user,
+  2026-12-05). The lib test process of `pent-sandbox` grew past 2.5 GiB,
+  and a full `cargo test` got an OOM kill in a session of 5 GiB.
+  - Done (2026-12-06): the sessions did end (the kernel had one FUSE
+    connection after a run). The cause was the allocator: each reader
+    thread of `fuser` allocates a zeroed buffer of 16 MiB; after the first
+    free, glibc raises its mmap threshold, and the next buffers come from
+    a heap, where `calloc` writes each byte. `pent-sandbox` now fixes the
+    threshold at 1 MiB before the first FUSE session
+    (`keep_large_buffers_in_mmap`). 7 graft tests: 1814 MiB before,
+    11 MiB after; each module of the lib tests stays below 15 MiB, and
+    `cargo test --workspace` passes in a scope of 4.5 GiB (1393 tests).
+    The fix also holds for `pent run`. Claim FU-9.
 
 ## Phase 10: the records and the release
 

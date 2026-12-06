@@ -1,6 +1,6 @@
 # The FUSE server and the grafts
 
-Status: the branch `next`, steps 5.1 to 5.12 of `PLAN.md` (2026-11-26).
+Status: the branch `next`, steps 5.1 to 5.12 of `PLAN.md` (2026-11-26), and step 9.5 (2026-12-06).
 This report lists the security properties of the FUSE server of pent, of
 the graft helper and of the FUSE areas, the test of each property, and the
 properties that later steps must add.
@@ -70,6 +70,7 @@ makes the skip a failure. The container runs of the pipeline give
 | FU-6 | A new file and a new directory get the mode of the request, with the umask of the program. The umask of pent does not cut it, and the server does not make it wider. | `linux_fuse::tests::create_write_and_modes` |
 | FU-7 | A slow request blocks no other request, also in the same directory. The answer to `INIT` has `FUSE_PARALLEL_DIROPS`. Each request that can ask or wait (a lookup, an open, a create, a change of the tree) goes to a pool of workers that starts one more worker when none is idle, up to 1024 (step 5.8); an operation on a handle or a known node runs at once in one of the threads that read the requests (2 to 8). When no worker can start and none runs, the request runs in the reading thread, so it still gets its answer. | `linux_fuse::tests::a_slow_lookup_blocks_no_other_lookup_in_its_directory` (the worker that cannot start: no test) |
 | FU-8 | Until the first `GETATTR` of the root, the kernel refuses each write in the root of the mount. The kernel makes the root inode with UID 0, and UID 0 has no map in the user namespace of the session. Thus the hook does one `stat` of each FUSE root before the program starts. Pent serves each area in a thread that starts before the spawn, so the `stat` gets its answer during the spawn. | `linux_fuse::tests::a_write_in_the_root_waits_for_its_first_getattr` (it records the behavior of the kernel), `linux_graft::tests::a_graft_during_a_run_holds_and_the_program_cannot_remove_it` (the create in the second area) |
+| FU-9 | A FUSE area costs little memory (step 9.5). Each reader thread of `fuser` allocates a zeroed buffer of 16 MiB; pent fixes the mmap threshold of glibc at 1 MiB before the first session, so each buffer is its own mapping, the kernel gives only the pages that a request touches, and a free returns the mapping. Before the fix, glibc raised its threshold after the first free and took the next buffers from a heap, where `calloc` writes each byte: 7 graft tests used 1814 MiB, and 11 MiB after it. A program in the sandbox cannot make pent hold the memory of many areas. | `linux_fuse::tests::a_large_buffer_keeps_its_own_mapping_after_a_free` |
 
 ## The graft helper
 

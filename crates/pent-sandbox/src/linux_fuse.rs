@@ -444,7 +444,40 @@ fn entry_rights(mode: u32) -> (u64, u64) {
     }
 }
 
+/// The allocations from this size up get their own mapping (glibc
+/// `M_MMAP_THRESHOLD`).
+#[cfg(target_env = "gnu")]
+const MMAP_THRESHOLD: libc::c_int = 1024 * 1024;
+
+/// Keep each large allocation in its own mapping (`PLAN.md`, step 9.5).
+///
+/// Each reader thread of `fuser` allocates a zeroed buffer of 16 MiB. After
+/// the first free of such a buffer, glibc raises its threshold, and the next
+/// buffers come from a heap, where `calloc` writes the zeros: each buffer is
+/// then in memory, and the heaps keep it after the free. A run with a few
+/// areas used more than 1 GiB in this way. With a fixed threshold, each
+/// buffer is a new mapping: the kernel gives only the pages that a request
+/// touches, and the free returns the mapping. The setting holds for the
+/// whole process, and it changes only where large blocks come from.
+fn keep_large_buffers_in_mmap() {
+    #[cfg(target_env = "gnu")]
+    {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| {
+            // SAFETY: mallopt(3) with integer arguments only.
+            // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+            let set = unsafe { libc::mallopt(libc::M_MMAP_THRESHOLD, MMAP_THRESHOLD) };
+            if set != 1 {
+                tracing::debug!(
+                    "glibc refused the mmap threshold; FUSE buffers can use more memory"
+                );
+            }
+        });
+    }
+}
+
 fn serve_tree(dev: OwnedFd, tree: FuseTree) -> Result<FuseServer, FuseError> {
+    keep_large_buffers_in_mmap();
     let shared = Arc::clone(&tree.tree);
     // Several threads read the requests, so the operations that run at
     // once (`FuseTree::now`) still run in parallel. Each thread has its own
@@ -2759,6 +2792,26 @@ impl Filesystem for FuseTree {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    /// After the setting, a buffer of the size of a reader of `fuser`
+    /// comes from its own mapping, also after the free of an earlier one:
+    /// glibc gives a mapped block a usable size that is a whole number of
+    /// pages less its 16 bytes of header.
+    #[cfg(target_env = "gnu")]
+    #[test]
+    fn a_large_buffer_keeps_its_own_mapping_after_a_free() {
+        super::keep_large_buffers_in_mmap();
+        const READ_BUFFER: usize = 16 * 1024 * 1024 + 4096;
+        for _ in 0..3 {
+            let buffer = vec![0_u8; READ_BUFFER];
+            // SAFETY: the pointer comes from the global allocator (malloc
+            // of glibc), and the buffer lives until after the call.
+            // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+            let usable = unsafe { libc::malloc_usable_size(buffer.as_ptr().cast_mut().cast()) };
+            assert_eq!(usable % 4096, 4096 - 16, "a block of a heap: {usable}");
+            drop(buffer);
+        }
+    }
+
     use super::*;
     use std::os::unix::fs::PermissionsExt;
     use std::os::unix::process::CommandExt;
