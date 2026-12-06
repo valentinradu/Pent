@@ -280,7 +280,7 @@ that runs when an attacker is at work.
 
 | Where | The function | State |
 |-------|--------------|-------|
-| `server.rs` | `ProxyHandle::allowlist`, `connections_accepted_ref`, `dropped_trace_events`, `add_domain`. `add_domain` changes the allowlist of a running proxy, so it is a security function. | Closed |
+| `server.rs` | `ProxyHandle::allowlist`, `connections_accepted_ref`, `dropped_events`, `add_domain`. `add_domain` changes the allowlist of a running proxy, so it is a security function. | Closed |
 | `event.rs` | `PathVisitor::expecting`. | Closed |
 
 **A branch of a security decision that no test reaches.**

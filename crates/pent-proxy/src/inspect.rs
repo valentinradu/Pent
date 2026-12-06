@@ -17,7 +17,6 @@
 //! - A client that sends no SNI, or a ClientHello that the parser cannot
 //!   read, gets only the IP-cache check.
 
-use std::net::IpAddr;
 use std::sync::atomic::{AtomicU16, Ordering};
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt};
@@ -297,7 +296,9 @@ pub(crate) fn extract_sni(record: &[u8]) -> Option<String> {
 ///
 /// The function removes the port. It returns `None` if there is no `Host`
 /// header, if the head is not valid UTF-8, or if the host is an IP literal
-/// (an IP literal gives no domain name to check).
+/// (an IP literal gives no domain name to check). A value that is not a
+/// valid authority (see [`pent_profile::parse_authority`]) comes back as
+/// written: it is no valid host name, so the check of the name refuses it.
 pub(crate) fn extract_http_host(head: &[u8]) -> Option<String> {
     let end = head
         .windows(4)
@@ -317,15 +318,16 @@ pub(crate) fn extract_http_host(head: &[u8]) -> Option<String> {
             continue;
         }
         let value = value.trim();
-        if value.starts_with('[') {
-            // An IPv6 literal such as "[::1]:80" gives no name to check.
-            return None;
-        }
-        let host = value.rsplit_once(':').map_or(value, |(h, _)| h);
-        if host.parse::<IpAddr>().is_ok() {
-            return None;
-        }
-        return Some(host.to_string());
+        return match pent_profile::parse_authority(value) {
+            // An IP literal such as "[::1]:80" gives no name to check.
+            Ok(authority) => match authority.host() {
+                pent_profile::AuthorityHost::Ip(_) => None,
+                pent_profile::AuthorityHost::Name(host) => Some(host.to_string()),
+            },
+            // A value that is not a valid authority is the name to check,
+            // as written. It is no valid host name, so the check refuses it.
+            Err(_) => Some(value.to_string()),
+        };
     }
     None
 }
@@ -464,6 +466,16 @@ pub(crate) mod tests {
         );
         assert_eq!(extract_http_host(b"GET / HTTP/1.1\r\n\r\n"), None);
         assert_eq!(extract_http_host(b"\x16\x03\x01"), None);
+        // A value that is not a valid authority comes back as written, so
+        // that the check refuses it.
+        for value in ["example.com:0", "example.com:", "[junk]:80", "::1", "a:b:c"] {
+            let head = format!("GET / HTTP/1.1\r\nHost: {value}\r\n\r\n");
+            assert_eq!(
+                extract_http_host(head.as_bytes()),
+                Some(value.to_string()),
+                "{value}"
+            );
+        }
     }
 
     #[tokio::test]
@@ -946,8 +958,10 @@ mod inspect_properties {
         }
     }
 
-    /// The `Host` header reader must never report an IP address and never
-    /// report text that is not in the head.
+    /// The `Host` header reader must never report a valid IP literal as a
+    /// name and never report text that is not in the head. A value that is
+    /// not a valid authority comes back as written (for example `::1`
+    /// without brackets), and the check of the name refuses it.
     #[test]
     fn the_host_reader_invents_no_name() {
         let mut rng = Rng::new(0x5EED_0204);
@@ -986,7 +1000,8 @@ mod inspect_properties {
             if let Some(found) = extract_http_host(&bytes) {
                 checked = checked.saturating_add(1);
                 assert!(
-                    found.parse::<IpAddr>().is_err(),
+                    found.parse::<std::net::IpAddr>().is_err()
+                        || pent_profile::parse_authority(&found).is_err(),
                     "the reader reported the address {found:?} as a host name"
                 );
                 assert!(

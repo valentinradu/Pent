@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use pent_proxy::ExternalListeners;
-use pent_proxy::{ProxyConfig, ProxyHandle, ProxyPolicy, ProxyServer};
+use pent_proxy::{ProxyConfig, ProxyHandle, ProxyServer};
 use pent_sandbox::NetworkMode;
 use pent_sandbox::ProxyListeners;
 use pent_settings::ProxySettings;
@@ -60,9 +60,9 @@ pub(crate) struct ProxyChannels {
     pub events: Option<UnboundedSender<pent_profile::WatchEvent>>,
 }
 
-/// Start the proxy with `domains` and `policy`. `decider` decides a domain
-/// off the list in enforce mode (`pent run`); without it, the list alone
-/// decides.
+/// Start the proxy with `domains` and the ports `localhost_ports` on the
+/// loopback of the host. `decider` decides a domain off the list
+/// (`pent run`); without it, the list alone decides.
 ///
 /// The proxy has no host listener. The child unshares its network
 /// namespace and makes the listeners there (127.0.0.1:3128 for SOCKS5 and
@@ -76,15 +76,13 @@ pub(crate) struct ProxyChannels {
 pub(crate) async fn start_proxy(
     settings: &ProxySettings,
     domains: Vec<String>,
-    localhost_ports: Vec<std::num::NonZeroU16>,
-    policy: ProxyPolicy,
+    localhost_ports: pent_profile::LocalhostPorts,
     channels: ProxyChannels,
     decider: Option<std::sync::Arc<dyn pent_proxy::DomainDecider>>,
 ) -> Result<ProxySession, CliError> {
     let mut config = ProxyConfig::try_from(settings).map_err(|e| CliError::Other(e.to_string()))?;
     config.domain_allowlist = domains;
     config.localhost_ports = localhost_ports;
-    config.policy = policy;
     config.event_tx = channels.events;
     config.decider = decider;
     let server = ProxyServer::new(config)?;

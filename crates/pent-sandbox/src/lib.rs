@@ -61,7 +61,7 @@ mod linux_graft;
 #[cfg(target_os = "linux")]
 mod linux_procfacts;
 
-pub use config::{system_default_paths, AccessDecider, FuseAreas, LocalhostPorts, SandboxConfig};
+pub use config::{system_default_paths, AccessDecider, FuseAreas, SandboxConfig};
 pub use env::{build_env, resolve_path_directories, resolve_path_dirs_from};
 #[cfg(target_os = "linux")]
 pub use linux::check_user_namespaces;

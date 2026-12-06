@@ -67,7 +67,7 @@ use std::time::{Duration, Instant};
 use pent_profile::Outcome;
 
 use crate::linux_unixconn::{errno, set_nonblock, FdFlags};
-use crate::LocalhostPorts;
+use pent_profile::LocalhostPorts;
 
 /// The longest address that the supervisor reads: `struct sockaddr_in6`.
 pub(crate) const SOCKADDR_INET_LEN: usize = std::mem::size_of::<libc::sockaddr_in6>();
@@ -759,7 +759,7 @@ mod tests {
     #[test]
     fn a_server_of_the_child_has_priority() {
         let port = NonZeroU16::MIN.saturating_add(5431);
-        let listed = LocalhostPorts::Listed(vec![port]);
+        let listed = LocalhostPorts::new([port]);
         let policy = |ports: &LocalhostPorts, port| PortPolicy::of(ports, port);
         assert_eq!(
             decide(policy(&listed, 5432), || true),

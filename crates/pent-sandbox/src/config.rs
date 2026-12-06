@@ -1,46 +1,9 @@
 //! Sandbox configuration types.
 
 use crate::{Mount, NetworkMode, SandboxPaths, SandboxSettings};
+use pent_profile::LocalhostPorts;
 use std::collections::HashMap;
-use std::num::NonZeroU16;
 use std::path::PathBuf;
-
-/// The TCP ports on the loopback of the host that the child can reach.
-///
-/// The child has its own network namespace, so it cannot reach a service on
-/// the loopback of the host
-/// (`127.0.0.1`, `::1`). This value opens such ports. A server that the
-/// child itself runs on the loopback needs no rule.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum LocalhostPorts {
-    /// Only the ports in the list. An empty list opens no port.
-    Listed(Vec<NonZeroU16>),
-}
-
-impl Default for LocalhostPorts {
-    fn default() -> Self {
-        Self::Listed(Vec::new())
-    }
-}
-
-impl LocalhostPorts {
-    /// Return true if the child can reach `port` on the loopback of the
-    /// host. Port 0 is never reachable.
-    #[must_use]
-    pub fn permits(&self, port: u16) -> bool {
-        let Some(port) = NonZeroU16::new(port) else {
-            return false;
-        };
-        let Self::Listed(ports) = self;
-        ports.contains(&port)
-    }
-
-    /// Return true if the value opens no port.
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        matches!(self, Self::Listed(ports) if ports.is_empty())
-    }
-}
 
 /// The directories that the FUSE server of pent covers in a sandbox with
 /// enforcement.
@@ -342,19 +305,5 @@ mod tests {
         assert_eq!(config.mounts.len(), 1);
         assert_eq!(config.mounts[0].path, PathBuf::from("/opt/tools"));
         assert!(config.mounts[0].readonly);
-    }
-
-    #[test]
-    fn localhost_ports_permit_only_their_ports() {
-        let none = LocalhostPorts::default();
-        assert!(none.is_empty());
-        assert!(!none.permits(5432));
-        let listed = LocalhostPorts::Listed(vec![NonZeroU16::MIN.saturating_add(5431)]);
-        assert!(!listed.is_empty());
-        assert!(listed.permits(5432));
-        assert!(!listed.permits(5433));
-        // A profile can name a control port.
-        let docker = LocalhostPorts::Listed(vec![NonZeroU16::MIN.saturating_add(2374)]);
-        assert!(docker.permits(2375));
     }
 }

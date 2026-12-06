@@ -129,9 +129,9 @@ mod tests {
         classify(text.parse().unwrap())
     }
 
-    /// Each reason has its own text. The proxy puts the text in the
-    /// violation message that the user reads, so an empty text or the same
-    /// text twice makes the message useless.
+    /// Each reason has its own text. The proxy puts the text in the error
+    /// of a refused destination, so an empty text or the same text twice
+    /// makes the error useless.
     #[test]
     fn each_reason_has_its_own_text() {
         const ALL: [NonPublic; 8] = [

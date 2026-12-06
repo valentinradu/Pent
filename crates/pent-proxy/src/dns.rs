@@ -777,8 +777,7 @@ impl DnsServer {
     ///
     /// # Behavior
     /// * Answers FORMERR if the query does not have exactly one valid question
-    /// * Checks the domain against the policy (in observe mode, the policy
-    ///   permits each valid name)
+    /// * Checks the domain against the policy
     /// * Sends one watch event for each query with a valid question that the
     ///   server does not reject as not implemented
     /// * If allowed: forwards the query type to upstream, caches A/AAAA
@@ -817,8 +816,7 @@ impl DnsServer {
 
         // Check the domain against the policy (ASCII case-insensitive). The
         // server forwards the same normalized name that it checks, and
-        // nothing goes upstream before the policy permits the name. In
-        // observe mode, the policy permits each valid name.
+        // nothing goes upstream before the policy permits the name.
         //
         // A refusal is REFUSED, never NXDOMAIN: pent never says that a name
         // that exists does not exist. At the deadline of a question the
@@ -826,11 +824,7 @@ impl DnsServer {
         // open, so a later try can get the answer.
         let name = match normalize_hostname(&question.name) {
             Ok(name) => name,
-            Err(e) => {
-                self.state.report_violation(format!(
-                    "network: DNS query for {:?} ({type_name}) blocked: {e}",
-                    question.name
-                ));
+            Err(_) => {
                 // The name is not valid, thus it has no normalized form. The
                 // event uses the lowercase name without the trailing dot.
                 let raw = question.name.trim_end_matches('.').to_ascii_lowercase();
@@ -845,34 +839,19 @@ impl DnsServer {
         {
             crate::DomainVerdict::Allow => {}
             crate::DomainVerdict::Deny => {
-                self.state.report_violation(format!(
-                    "network: DNS query for \"{name}\" ({type_name}) blocked: {}",
-                    crate::refusal_reason(&self.state)
-                ));
                 self.emit_dns(name, type_name, Outcome::Denied);
                 return Ok(respond(rcode::REFUSED));
             }
             crate::DomainVerdict::Deadline => {
-                self.state.report_violation(format!(
-                    "network: DNS query for \"{name}\" ({type_name}) blocked: \
-                     no answer came in time, and the question stays open"
-                ));
                 self.emit_dns(name, type_name, Outcome::Denied);
                 return Ok(respond(rcode::SERVFAIL));
             }
             // "Cannot answer now": the C library tries again later.
             crate::DomainVerdict::Busy => {
-                self.state.report_violation(format!(
-                    "network: DNS query for \"{name}\" ({type_name}) blocked: \
-                     too many questions wait"
-                ));
                 self.emit_dns(name, type_name, Outcome::Denied);
                 return Ok(respond(rcode::SERVFAIL));
             }
         }
-        self.state.report_access(format!(
-            "network: DNS query for \"{name}\" ({type_name}) allowed"
-        ));
         // The event records the policy decision. An upstream failure after
         // this point does not change the outcome.
         self.emit_dns(name.clone(), type_name, Outcome::Allowed);
@@ -1923,19 +1902,21 @@ mod tests {
         Some((addr, handle))
     }
 
+    /// A server with the upstream `upstream`, and the channel of its watch
+    /// events.
     fn server_with_upstream(
         upstream: SocketAddr,
         allowlist: &[&str],
     ) -> (
         DnsServer,
         Arc<SharedState>,
-        tokio::sync::mpsc::UnboundedReceiver<crate::TraceEvent>,
+        tokio::sync::mpsc::UnboundedReceiver<WatchEvent>,
     ) {
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
-        let state = Arc::new(SharedState::with_violation_tx(
-            allowlist.iter().map(|s| (*s).to_string()).collect(),
-            Some(tx),
-        ));
+        let state = Arc::new(
+            SharedState::new(allowlist.iter().map(|s| (*s).to_string()).collect())
+                .with_event_tx(Some(tx)),
+        );
         let config = DnsServerConfig {
             upstream: Some(vec![upstream]),
             resolve_timeout: Duration::from_secs(3),
@@ -2159,12 +2140,10 @@ mod tests {
         let v4: IpAddr = "93.184.216.34".parse().unwrap();
         assert_eq!(state.cache.lookup(&v4), None);
 
-        match rx.try_recv() {
-            Ok(crate::TraceEvent::Access(m)) => {
-                assert_eq!(m, "network: DNS query for \"example.com\" (AAAA) allowed");
-            }
-            other => panic!("expected an access event, got {other:?}"),
-        }
+        assert_eq!(
+            rx.try_recv().ok(),
+            Some(dns_event("example.com", "AAAA", Outcome::Allowed))
+        );
     }
 
     #[tokio::test]
@@ -2536,11 +2515,7 @@ mod tests {
         let Some((good, _t2)) = fake_upstream("127.0.0.1:0").await else {
             return;
         };
-        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
-        let state = Arc::new(SharedState::with_violation_tx(
-            vec!["example.com".to_string()],
-            Some(tx),
-        ));
+        let state = Arc::new(SharedState::new(vec!["example.com".to_string()]));
         let config = DnsServerConfig {
             upstream: Some(vec![bad, good]),
             resolve_timeout: Duration::from_secs(3),
@@ -2750,30 +2725,6 @@ mod tests {
     // Watch Event Tests
     // ========================================================================
 
-    fn watched_server(
-        upstream: SocketAddr,
-        allowlist: &[&str],
-        policy: crate::ProxyPolicy,
-    ) -> (
-        DnsServer,
-        Arc<SharedState>,
-        tokio::sync::mpsc::UnboundedReceiver<WatchEvent>,
-    ) {
-        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
-        let state = Arc::new(
-            SharedState::new(allowlist.iter().map(|s| (*s).to_string()).collect())
-                .with_policy(policy)
-                .with_event_tx(Some(tx)),
-        );
-        let config = DnsServerConfig {
-            upstream: Some(vec![upstream]),
-            resolve_timeout: Duration::from_secs(3),
-            ..Default::default()
-        };
-        let server = DnsServer::new(config, Arc::clone(&state)).unwrap();
-        (server, state, rx)
-    }
-
     fn dns_event(name: &str, qtype: &str, outcome: Outcome) -> WatchEvent {
         WatchEvent::Dns {
             name: name.to_string(),
@@ -2782,13 +2733,15 @@ mod tests {
         }
     }
 
+    /// A listed name gets the answer of the upstream and one event, with
+    /// the name in lowercase. The cache keeps the normalized name.
     #[tokio::test]
-    async fn test_observe_answers_unlisted_name_and_emits_event() {
+    async fn test_a_listed_name_gets_an_answer_and_one_event() {
         let Some((upstream, _task)) = fake_upstream("127.0.0.1:0").await else {
             return;
         };
         let (server, state, mut rx) =
-            watched_server(upstream, &["allowed.example"], crate::ProxyPolicy::Observe);
+            server_with_upstream(upstream, &["allowed.example", "unlisted.example.com"]);
         let query = build_test_dns_query("Unlisted.Example.com", rtype::A);
         let response = server.handle_query(&query).await.unwrap();
         assert_eq!(rcode_of(&response), rcode::NOERROR);
@@ -2817,11 +2770,8 @@ mod tests {
         let Some((upstream, _task)) = fake_upstream("127.0.0.1:0").await else {
             return;
         };
-        let (server, _state, mut rx) = watched_server(
-            upstream,
-            &["example.com", "nx.example.com"],
-            crate::ProxyPolicy::Enforce,
-        );
+        let (server, _state, mut rx) =
+            server_with_upstream(upstream, &["example.com", "nx.example.com"]);
 
         let query = build_test_dns_query("blocked.test", rtype::AAAA);
         let response = server.handle_query(&query).await.unwrap();
@@ -2968,9 +2918,8 @@ mod tests {
         run.abort();
     }
 
-    /// Every query type has a text. The text goes into the violation
-    /// message and into the watch event, so a wrong or empty text makes
-    /// the record of the run wrong.
+    /// Every query type has a text. The text goes into the watch event, so
+    /// a wrong or empty text makes the record of the run wrong.
     #[test]
     fn every_query_type_has_a_text() {
         let known = [
@@ -3056,9 +3005,9 @@ mod tests {
         assert_eq!(rcode_of(&response), rcode::NOTIMP);
     }
 
-    /// A question whose name is not a valid host name gets REFUSED, the
-    /// server reports a violation, and the event holds the name in
-    /// lowercase without the trailing dot.
+    /// A question whose name is not a valid host name gets REFUSED, and the
+    /// event holds the name in lowercase without the trailing dot, with the
+    /// outcome `Denied`.
     #[tokio::test]
     async fn a_name_that_is_not_a_host_name_is_blocked() {
         let Some((upstream, _task)) = fake_upstream("127.0.0.1:0").await else {
@@ -3070,12 +3019,9 @@ mod tests {
         let query = build_test_dns_query("BAD$NAME.example", rtype::A);
         let response = server.handle_query(&query).await.unwrap();
         assert_eq!(rcode_of(&response), rcode::REFUSED);
-        let Ok(crate::TraceEvent::Violation(message)) = rx.try_recv() else {
-            panic!("the server must report a violation");
-        };
-        assert!(
-            message.contains("BAD$NAME.example"),
-            "the message must name the query: {message}"
+        assert_eq!(
+            rx.try_recv().ok(),
+            Some(dns_event("bad$name.example", "A", Outcome::Denied))
         );
     }
 

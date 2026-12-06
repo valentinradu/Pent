@@ -486,23 +486,17 @@ impl TryFrom<String> for AdvisorServer {
         let bad = || BadAdvisorServer(url.clone());
         let rest = url.strip_prefix("http://").ok_or_else(bad)?;
         let rest = rest.strip_suffix('/').unwrap_or(rest);
-        let (host, port) = match rest.rsplit_once(':') {
-            Some((host, port)) if !host.is_empty() && !port.contains(']') => {
-                (host, port.parse::<u16>().map_err(|_| bad())?)
-            }
-            _ => (rest, 80),
-        };
+        let authority = pent_profile::parse_authority(rest).map_err(|_| bad())?;
+        let port = authority.port().map_or(80, std::num::NonZeroU16::get);
         let v4 = std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST);
         let v6 = std::net::IpAddr::V6(std::net::Ipv6Addr::LOCALHOST);
-        let ips = match host {
+        // The host as written: only these three forms name the loopback.
+        let ips = match authority.written_host() {
             "127.0.0.1" => vec![v4],
             "[::1]" => vec![v6],
             "localhost" => vec![v4, v6],
             _ => return Err(bad()),
         };
-        if port == 0 {
-            return Err(bad());
-        }
         Ok(Self {
             addrs: ips
                 .into_iter()
@@ -872,6 +866,11 @@ mod tests {
             "http://127.0.0.1:99999",
             "http://:8012",
             "127.0.0.1:8012",
+            "http://127.0.0.1:+8012",
+            "http://localhost:",
+            "http://[::1]:",
+            "http://[::1",
+            "http://::1:8012",
         ] {
             assert!(AdvisorServer::try_from(url.to_string()).is_err(), "{url}");
         }

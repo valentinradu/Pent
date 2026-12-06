@@ -26,26 +26,20 @@
 //! Relay data (idle timeout resets on each transfer)
 //! ```
 //!
-//! # Observe mode and watch events
-//!
-//! With [`crate::ProxyPolicy::Observe`], the proxy permits each domain and
-//! each IP address. The rule for destinations that are not public still
-//! applies. The TLS SNI and the HTTP `Host` header only name the connection.
-//!
 //! # The loopback of the host
 //!
 //! A request for `localhost` (or a name below it) or for a loopback address
 //! asks for a port on the loopback of the host. The proxy connects to such a
-//! port in observe mode, and in enforce mode when the port is in
-//! [`TcpProxyConfig::localhost_ports`]. The allowlist, the DNS cache and the
-//! TLS SNI do not apply to it: the port is the rule. A domain that resolves
-//! to a loopback address does not count, so a rebound name still gets the
-//! rule for destinations that are not public.
+//! port when the port is in [`TcpProxyConfig::localhost_ports`]. The
+//! allowlist, the DNS cache and the TLS SNI do not apply to it: the port is
+//! the rule. A domain that resolves to a loopback address does not count, so
+//! a rebound name still gets the rule for destinations that are not public.
 //!
-//! In both policies, the proxy sends one [`WatchEvent::Connect`] for each
-//! connection attempt, if the configuration has an event channel. A domain
-//! that does not resolve gets the outcome `Allowed`, because the policy
-//! permitted it.
+//! # Watch events
+//!
+//! The proxy sends one [`WatchEvent::Connect`] for each connection attempt,
+//! if the configuration has an event channel. A domain that does not
+//! resolve gets the outcome `Allowed`, because the policy permitted it.
 //!
 //! # Proxy Protocol
 //!
@@ -55,7 +49,7 @@
 //!   that a client sends for an `http://` URL when `HTTP_PROXY` names the
 //!   proxy. The proxy forwards the request and sends no reply of its own,
 //!   so the destination reaches the same checks as a tunnel and each
-//!   refusal becomes a violation and a watch event. The new head of the
+//!   refusal becomes a watch event. The new head of the
 //!   request asks the server to close the connection after its answer
 //!   ([`forward_head`]), because the proxy checks the destination one
 //!   time: a connection must carry one request only.
@@ -63,10 +57,9 @@
 
 use crate::inspect::{self, Inspect};
 use crate::netaddr::{self, PrivateDestinations};
-use crate::{normalize_hostname, ProxyError, ProxyPolicy, Result, SharedState};
-use pent_profile::{NetProtocol, Outcome, WatchEvent};
+use crate::{normalize_hostname, ProxyError, Result, SharedState};
+use pent_profile::{AuthorityHost, LocalhostPorts, NetProtocol, Outcome, WatchEvent};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-use std::num::NonZeroU16;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -104,10 +97,10 @@ pub struct TcpProxyConfig {
     /// Default: [`PrivateDestinations::Deny`]
     pub private_destinations: PrivateDestinations,
 
-    /// The TCP ports on the loopback of the host that a client can reach in
-    /// enforce mode. See the module documentation.
+    /// The TCP ports on the loopback of the host that a client can reach.
+    /// See the module documentation.
     /// Default: no port
-    pub localhost_ports: Vec<NonZeroU16>,
+    pub localhost_ports: LocalhostPorts,
 
     /// The ports of the other listeners of pent on the loopback of the host
     /// (the DNS server). The proxy never connects to them, as it never
@@ -127,7 +120,7 @@ impl Default for TcpProxyConfig {
             max_connections: 1000,
             handshake_timeout: Duration::from_secs(10),
             private_destinations: PrivateDestinations::Deny,
-            localhost_ports: Vec::new(),
+            localhost_ports: LocalhostPorts::default(),
             own_ports: Vec::new(),
         }
     }
@@ -141,19 +134,13 @@ enum LocalTarget {
     Other,
     /// The policy opens the port. The proxy connects to these addresses.
     Open(Vec<SocketAddr>),
-    /// The policy closes the port. The proxy reported the refusal.
+    /// The policy closes the port.
     Refused(ProxyError),
-    /// The target is a listener of pent itself. The proxy reported the
-    /// refusal, and it sends no watch event: no rule can open the port, so
-    /// the summary must not propose it.
+    /// The target is a listener of pent itself. The proxy sends no watch
+    /// event for it: no rule can open the port, so no question must
+    /// propose it.
     Own(ProxyError),
 }
-
-/// The hint that each refusal of a destination that is not public
-/// carries. The user who does not know the setting sees the reason and
-/// the fix in the same line.
-const PRIVATE_HINT: &str =
-    "Set private_destinations = \"allow\" in ~/.config/pent/pent.toml to permit it.";
 
 /// The proxy protocol of a client connection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -570,7 +557,7 @@ impl TcpProxy {
         } = negotiated;
 
         let mut record = ConnectRecord::new(&self.state, protocol, &target);
-        let local = self.local_grant(protocol, &target);
+        let local = self.local_grant(&target);
         let is_local = matches!(local, LocalTarget::Open(_));
         let checked = match local {
             LocalTarget::Open(addrs) => Ok(addrs),
@@ -579,7 +566,7 @@ impl TcpProxy {
                 record.discard();
                 Err(e)
             }
-            LocalTarget::Other => self.check_target(protocol, &target, &mut record).await,
+            LocalTarget::Other => self.check_target(&target, &mut record).await,
         };
         let candidates = match checked {
             Ok(c) => c,
@@ -619,10 +606,7 @@ impl TcpProxy {
                     .map_err(|e| {
                         ProxyError::Internal(format!("failed to read client data: {e}"))
                     })?;
-            match self
-                .check_requested_host(protocol, &target, kind, &initial)
-                .await
-            {
+            match self.check_requested_host(&target, kind, &initial).await {
                 Ok(peeked) => record.peeked = peeked,
                 Err(e) => {
                     if let ProxyError::DomainBlocked { domain } = &e {
@@ -652,11 +636,9 @@ impl TcpProxy {
     /// the resolver cannot give another address for it.
     ///
     /// The proxy never connects to its own listener: a client could chain
-    /// requests through the proxy and use up its connections. In observe
-    /// mode the policy opens each port except the control ports of the
-    /// guard list ([`pent_profile::CONTROL_PORTS`]); in enforce mode it
+    /// requests through the proxy and use up its connections. The policy
     /// opens the ports of [`TcpProxyConfig::localhost_ports`].
-    fn local_grant(&self, protocol: Protocol, target: &Target) -> LocalTarget {
+    fn local_grant(&self, target: &Target) -> LocalTarget {
         let port = target.port();
         let addrs = match target {
             Target::Ip(addr) if pent_profile::is_loopback(addr.ip()) => vec![*addr],
@@ -676,103 +658,39 @@ impl TcpProxy {
                 reason: "loopback".to_string(),
             }
         };
-        let refuse = |why: String| {
-            self.state.report_violation(format!(
-                "network: {protocol} connection to {target} blocked: {why}"
-            ));
-            LocalTarget::Refused(error())
-        };
         let own = self.config.bind_addr.port();
         if (own != 0 && port == own) || self.config.own_ports.contains(&port) {
-            self.state.report_violation(format!(
-                "network: {protocol} connection to {target} blocked: the port is a \
-                 listener of pent"
-            ));
             return LocalTarget::Own(error());
         }
-        match self.state.policy() {
-            ProxyPolicy::Observe => {
-                if let Some(name) = pent_profile::control_port(port) {
-                    return refuse(format!(
-                        "port {port} on localhost is a control port ({name}), which the \
-                         watch guard blocks"
-                    ));
-                }
+        if !self.config.localhost_ports.permits(port) {
+            if self.config.private_destinations == PrivateDestinations::Allow {
+                // The settings can still permit an allowlisted
+                // `localhost`, as before the port rules.
+                return LocalTarget::Other;
             }
-            ProxyPolicy::Enforce => {
-                let listed = NonZeroU16::new(port)
-                    .is_some_and(|port| self.config.localhost_ports.contains(&port));
-                if !listed {
-                    if self.config.private_destinations == PrivateDestinations::Allow {
-                        // The settings can still permit an allowlisted
-                        // `localhost`, as before the port rules.
-                        return LocalTarget::Other;
-                    }
-                    self.state.report_localhost_closed(
-                        format!(
-                            "network: {protocol} connection to {target} blocked: the address \
-                             is loopback, and port {port} on localhost is not open"
-                        ),
-                        port,
-                    );
-                    return LocalTarget::Refused(error());
-                }
-            }
+            return LocalTarget::Refused(error());
         }
-        self.state.report_access(format!(
-            "network: {protocol} connection to {target} allowed: a port on the loopback \
-             of the host"
-        ));
         LocalTarget::Open(addrs)
     }
 
     /// Check a target against the policy, and return the addresses that the
     /// proxy can connect to.
     ///
-    /// The function puts the names that it finds in `record`. In observe
-    /// mode, the policy permits each domain and each IP address, but it still
-    /// rejects destinations that are not public.
+    /// The function puts the names that it finds in `record`.
     async fn check_target(
         &self,
-        protocol: Protocol,
         target: &Target,
         record: &mut ConnectRecord<'_>,
     ) -> Result<Vec<SocketAddr>> {
         match target {
             Target::Ip(addr) => {
                 record.cached = self.state.lookup_resolved(&addr.ip());
-                let domain = match self.state.policy() {
-                    ProxyPolicy::Enforce => Some(self.verify_destination_for(protocol, addr)?),
-                    ProxyPolicy::Observe => {
-                        self.check_public(protocol, addr)?;
-                        record.cached.clone()
-                    }
-                };
-                match domain {
-                    Some(domain) => self.state.report_access(format!(
-                        "network: {protocol} connection to {target} (\"{domain}\") allowed"
-                    )),
-                    None => self.state.report_access(format!(
-                        "network: {protocol} connection to {target} allowed"
-                    )),
-                }
+                self.verify_destination(addr)?;
                 Ok(vec![*addr])
             }
             Target::Domain { host, port } => {
-                let name = match normalize_hostname(host) {
-                    Ok(name) => name,
-                    Err(e) => {
-                        self.state.report_violation(format!(
-                            "network: {protocol} connection to {target} blocked: {e}"
-                        ));
-                        return Err(e.into());
-                    }
-                };
+                let name = normalize_hostname(host)?;
                 if !self.state.permits_connection(&name).await {
-                    self.state.report_violation(format!(
-                        "network: {protocol} connection to \"{name}\" port {port} blocked: {}",
-                        crate::refusal_reason(&self.state)
-                    ));
                     return Err(ProxyError::DomainBlocked { domain: name });
                 }
 
@@ -804,20 +722,12 @@ impl TcpProxy {
                     .collect();
                 if permitted.is_empty() {
                     if let Some((addr, reason)) = rejected {
-                        self.state.report_violation(format!(
-                            "network: {protocol} connection to \"{name}\" port {port} blocked: \
-                             the domain resolves to the {reason} address {}. {PRIVATE_HINT}",
-                            addr.ip()
-                        ));
                         return Err(ProxyError::NonPublicDestination {
                             addr,
                             reason: reason.to_string(),
                         });
                     }
                 }
-                self.state.report_access(format!(
-                    "network: {protocol} connection to \"{name}\" port {port} allowed"
-                ));
                 Ok(permitted)
             }
         }
@@ -842,35 +752,23 @@ impl TcpProxy {
     /// * `Ok(domain)` - The domain this IP was resolved from
     /// * `Err(ProxyError::NonPublicDestination)` - The address is not public
     /// * `Err(ProxyError::DomainBlocked)` - IP not in resolution cache
-    #[cfg(test)]
     fn verify_destination(&self, dest: &SocketAddr) -> Result<String> {
-        self.verify_destination_for(Protocol::Socks5, dest)
-    }
-
-    fn verify_destination_for(&self, protocol: Protocol, dest: &SocketAddr) -> Result<String> {
-        self.check_public(protocol, dest)?;
-        self.state.lookup_resolved(&dest.ip()).ok_or_else(|| {
-            let msg = format!(
-                "network: {protocol} connection to {} port {} blocked: \
-                 the proxy DNS did not resolve this IP address",
-                dest.ip(),
-                dest.port()
-            );
-            self.state.report_violation(msg.clone());
-            ProxyError::DomainBlocked { domain: msg }
-        })
+        self.check_public(dest)?;
+        self.state
+            .lookup_resolved(&dest.ip())
+            .ok_or_else(|| ProxyError::DomainBlocked {
+                domain: format!(
+                    "{} port {}: the proxy DNS did not resolve this IP address",
+                    dest.ip(),
+                    dest.port()
+                ),
+            })
     }
 
     /// Reject a destination that is not a public address, unless the
     /// configuration permits private destinations.
-    fn check_public(&self, protocol: Protocol, dest: &SocketAddr) -> Result<()> {
+    fn check_public(&self, dest: &SocketAddr) -> Result<()> {
         if let Some(reason) = self.non_public_reason(dest.ip()) {
-            self.state.report_violation(format!(
-                "network: {protocol} connection to {} port {} blocked: the address is \
-                 {reason}. {PRIVATE_HINT}",
-                dest.ip(),
-                dest.port()
-            ));
             return Err(ProxyError::NonPublicDestination {
                 addr: *dest,
                 reason: reason.to_string(),
@@ -888,12 +786,11 @@ impl TcpProxy {
     /// asks no question. If the
     /// data contains no name (for example with ECH, or for a protocol that
     /// the proxy cannot read), the checks before the connect are the only
-    /// checks. In observe mode, the name does not block the connection.
+    /// checks.
     ///
     /// Returns the normalized host name, if the data contains a valid name.
     async fn check_requested_host(
         &self,
-        protocol: Protocol,
         target: &Target,
         kind: Inspect,
         data: &[u8],
@@ -902,10 +799,6 @@ impl TcpProxy {
             return Ok(None);
         };
         let name = normalize_hostname(&raw).ok();
-        let label = match kind {
-            Inspect::Tls => "TLS SNI",
-            Inspect::Http => "HTTP Host header",
-        };
         // The name of the request, or a name that the DNS server resolved
         // to the address of the request, has its decision already.
         let decided = match (&name, target) {
@@ -918,19 +811,10 @@ impl TcpProxy {
         // Another name (domain fronting) asks no question: the tunnel is
         // open already, and the TLS client would wait for the answer. Only
         // the allowlist or a decision that the chain knows permits it.
-        let allowed = match (&name, self.state.policy()) {
-            (_, ProxyPolicy::Observe) => true,
-            _ if decided => true,
-            (Some(n), ProxyPolicy::Enforce) => self.state.permits_now(n),
-            (None, ProxyPolicy::Enforce) => false,
-        };
+        let allowed = decided || name.as_deref().is_some_and(|n| self.state.permits_now(n));
         if allowed {
             return Ok(name);
         }
-        self.state.report_violation(format!(
-            "network: {protocol} connection to {target} blocked: \
-             the {label} {raw:?} is not in the allowlist"
-        ));
         Err(ProxyError::DomainBlocked { domain: raw })
     }
 
@@ -1404,6 +1288,8 @@ where
 /// Parse "CONNECT host:port HTTP/1.x" into a [`Target`].
 ///
 /// An IP literal (`1.2.3.4:443` or `[2001:db8::1]:443`) gives an IP target.
+/// The port is necessary. See [`pent_profile::parse_authority`] for the
+/// form of the authority.
 fn parse_http_connect_target(line: &str) -> Result<Target> {
     // Format: CONNECT <host>:<port> HTTP/1.x
     let mut parts = line.split_whitespace();
@@ -1416,26 +1302,24 @@ fn parse_http_connect_target(line: &str) -> Result<Target> {
         )));
     }
 
-    let (host, port_str) = target.rsplit_once(':').ok_or_else(|| {
+    let authority = pent_profile::parse_authority(target).map_err(|e| {
+        ProxyError::Internal(format!("HTTP CONNECT target {target:?} is not valid: {e}"))
+    })?;
+    let port = authority.port().ok_or_else(|| {
         ProxyError::Internal(format!("HTTP CONNECT target missing port: {target:?}"))
     })?;
+    Ok(target_of(authority.host(), port.get()))
+}
 
-    let port = port_str
-        .parse::<u16>()
-        .map_err(|_| ProxyError::Internal(format!("HTTP CONNECT invalid port: {port_str:?}")))?;
-
-    let unbracketed = host
-        .strip_prefix('[')
-        .and_then(|h| h.strip_suffix(']'))
-        .unwrap_or(host);
-    if let Ok(ip) = unbracketed.parse::<IpAddr>() {
-        return Ok(Target::Ip(SocketAddr::new(ip, port)));
+/// The [`Target`] for the host of an authority and a port.
+fn target_of(host: AuthorityHost<'_>, port: u16) -> Target {
+    match host {
+        AuthorityHost::Ip(ip) => Target::Ip(SocketAddr::new(ip, port)),
+        AuthorityHost::Name(host) => Target::Domain {
+            host: host.to_string(),
+            port,
+        },
     }
-
-    Ok(Target::Domain {
-        host: host.to_string(),
-        port,
-    })
 }
 
 /// The default port of an `http` URL.
@@ -1449,7 +1333,8 @@ const HTTP_DEFAULT_PORT: u16 = 80;
 ///
 /// # Errors
 /// Returns `ProxyError::Internal` when the line is not an absolute-form
-/// request for the `http` scheme, or when the port is not a number.
+/// request for the `http` scheme, or when the authority is not valid (see
+/// [`pent_profile::parse_authority`]).
 fn parse_http_forward_target(line: &str) -> Result<Target> {
     let mut parts = line.split_whitespace();
     let method = parts.next().unwrap_or("");
@@ -1472,49 +1357,13 @@ fn parse_http_forward_target(line: &str) -> Result<Target> {
     let authority = authority
         .rsplit_once('@')
         .map_or(authority, |(_, host)| host);
-    let (host, port_text) = split_authority(authority);
-    if host.is_empty() {
-        return Err(ProxyError::Internal(format!(
-            "the request names no host: {uri:?}"
-        )));
-    }
-    let port = match port_text {
-        Some(text) => text
-            .parse::<u16>()
-            .map_err(|_| ProxyError::Internal(format!("invalid port: {text:?}")))?,
-        None => HTTP_DEFAULT_PORT,
-    };
-    let unbracketed = host
-        .strip_prefix('[')
-        .and_then(|h| h.strip_suffix(']'))
-        .unwrap_or(host);
-    if let Ok(ip) = unbracketed.parse::<IpAddr>() {
-        return Ok(Target::Ip(SocketAddr::new(ip, port)));
-    }
-    Ok(Target::Domain {
-        host: host.to_string(),
-        port,
-    })
-}
-
-/// Split an authority into the host and the port.
-///
-/// An IPv6 literal holds colons, so the host of a bracketed authority
-/// ends at the bracket. Returns `None` for the port when the authority has
-/// none.
-fn split_authority(authority: &str) -> (&str, Option<&str>) {
-    if authority.starts_with('[') {
-        if let Some(end) = authority.find(']') {
-            let host = authority.get(..=end).unwrap_or(authority);
-            let rest = authority.get(end.saturating_add(1)..).unwrap_or_default();
-            return (host, rest.strip_prefix(':'));
-        }
-        return (authority, None);
-    }
-    match authority.rsplit_once(':') {
-        Some((host, port)) => (host, Some(port)),
-        None => (authority, None),
-    }
+    let parsed = pent_profile::parse_authority(authority).map_err(|e| {
+        ProxyError::Internal(format!("the request names no valid host: {uri:?}: {e}"))
+    })?;
+    let port = parsed
+        .port()
+        .map_or(HTTP_DEFAULT_PORT, std::num::NonZeroU16::get);
+    Ok(target_of(parsed.host(), port))
 }
 
 /// Rewrite the head of a plain HTTP proxy request for the destination.
@@ -1633,6 +1482,7 @@ mod socks5 {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // test infrastructure: parse on known-good literals
 mod tests {
     use super::*;
+    use std::num::NonZeroU16;
 
     async fn tcp_listener_or_skip(addr: &str) -> Option<tokio::net::TcpListener> {
         match tokio::net::TcpListener::bind(addr).await {
@@ -1886,14 +1736,9 @@ mod tests {
         }
     }
 
-    fn decided_proxy(
-        allowlist: &[&str],
-        decider: &Arc<FixedDecider>,
-        policy: ProxyPolicy,
-    ) -> TcpProxy {
+    fn decided_proxy(allowlist: &[&str], decider: &Arc<FixedDecider>) -> TcpProxy {
         let decider: Arc<dyn crate::DomainDecider> = Arc::clone(decider) as _;
         let state = crate::SharedState::new(allowlist.iter().map(|s| (*s).to_string()).collect())
-            .with_policy(policy)
             .with_decider(Some(decider));
         TcpProxy::new(TcpProxyConfig::default(), Arc::new(state)).unwrap()
     }
@@ -1912,11 +1757,9 @@ mod tests {
         // ends with a DNS error, and a refused name with `DomainBlocked`.
         let target = domain_target("new.invalid");
         let deny = FixedDecider::new(Decision::Deny);
-        let proxy = decided_proxy(&[], &deny, ProxyPolicy::Enforce);
+        let proxy = decided_proxy(&[], &deny);
         let mut record = ConnectRecord::new(&proxy.state, Protocol::Socks5, &target);
-        let result = proxy
-            .check_target(Protocol::Socks5, &target, &mut record)
-            .await;
+        let result = proxy.check_target(&target, &mut record).await;
         record.discard();
         assert!(
             matches!(result, Err(ProxyError::DomainBlocked { .. })),
@@ -1928,11 +1771,9 @@ mod tests {
         );
 
         let allow = FixedDecider::new(Decision::Allow);
-        let proxy = decided_proxy(&[], &allow, ProxyPolicy::Enforce);
+        let proxy = decided_proxy(&[], &allow);
         let mut record = ConnectRecord::new(&proxy.state, Protocol::Socks5, &target);
-        let result = proxy
-            .check_target(Protocol::Socks5, &target, &mut record)
-            .await;
+        let result = proxy.check_target(&target, &mut record).await;
         record.discard();
         assert!(
             matches!(result, Err(ProxyError::DnsResolution { .. })),
@@ -1942,26 +1783,19 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_allowlist_and_observe_mode_do_not_ask() {
+    async fn the_allowlist_does_not_ask() {
         use crate::DomainVerdict as Decision;
         let target = domain_target("listed.invalid");
-        for (allowlist, policy) in [
-            (&["listed.invalid"][..], ProxyPolicy::Enforce),
-            (&[][..], ProxyPolicy::Observe),
-        ] {
-            let decider = FixedDecider::new(Decision::Deny);
-            let proxy = decided_proxy(allowlist, &decider, policy);
-            let mut record = ConnectRecord::new(&proxy.state, Protocol::Socks5, &target);
-            let result = proxy
-                .check_target(Protocol::Socks5, &target, &mut record)
-                .await;
-            record.discard();
-            assert!(
-                matches!(result, Err(ProxyError::DnsResolution { .. })),
-                "{result:?}"
-            );
-            assert!(decider.asked().is_empty(), "{policy:?}");
-        }
+        let decider = FixedDecider::new(Decision::Deny);
+        let proxy = decided_proxy(&["listed.invalid"], &decider);
+        let mut record = ConnectRecord::new(&proxy.state, Protocol::Socks5, &target);
+        let result = proxy.check_target(&target, &mut record).await;
+        record.discard();
+        assert!(
+            matches!(result, Err(ProxyError::DnsResolution { .. })),
+            "{result:?}"
+        );
+        assert!(decider.asked().is_empty());
     }
 
     /// A TLS SNI name never waits for a question: the tunnel is open, and
@@ -1977,27 +1811,27 @@ mod tests {
         let other = client_hello(Some("b.example"));
         // A decider that would allow on a question.
         let decider = FixedDecider::new(Decision::Allow);
-        let proxy = decided_proxy(&[], &decider, ProxyPolicy::Enforce);
+        let proxy = decided_proxy(&[], &decider);
         assert!(proxy
-            .check_requested_host(Protocol::Socks5, &target, Inspect::Tls, &same)
+            .check_requested_host(&target, Inspect::Tls, &same)
             .await
             .is_ok());
         assert!(proxy
-            .check_requested_host(Protocol::Socks5, &target, Inspect::Tls, &other)
+            .check_requested_host(&target, Inspect::Tls, &other)
             .await
             .is_err());
         assert!(decider.asked().is_empty(), "a SNI name asked");
 
         // A known answer for the other name permits it.
         let knowing = FixedDecider::knowing(Decision::Allow);
-        let proxy = decided_proxy(&[], &knowing, ProxyPolicy::Enforce);
+        let proxy = decided_proxy(&[], &knowing);
         assert!(proxy
-            .check_requested_host(Protocol::Socks5, &target, Inspect::Tls, &other)
+            .check_requested_host(&target, Inspect::Tls, &other)
             .await
             .is_ok());
 
         // An address whose name DNS resolved: the same name is decided.
-        let proxy = decided_proxy(&[], &decider, ProxyPolicy::Enforce);
+        let proxy = decided_proxy(&[], &decider);
         let ip: std::net::IpAddr = "93.184.216.34".parse().unwrap();
         proxy.state.insert_resolved(crate::ResolvedAddress {
             domain: "b.example".to_string(),
@@ -2006,11 +1840,11 @@ mod tests {
         });
         let by_ip = Target::Ip(SocketAddr::new(ip, 443));
         assert!(proxy
-            .check_requested_host(Protocol::Socks5, &by_ip, Inspect::Tls, &other)
+            .check_requested_host(&by_ip, Inspect::Tls, &other)
             .await
             .is_ok());
         assert!(proxy
-            .check_requested_host(Protocol::Socks5, &by_ip, Inspect::Tls, &same)
+            .check_requested_host(&by_ip, Inspect::Tls, &same)
             .await
             .is_err());
         assert!(decider.asked().is_empty());
@@ -3195,21 +3029,6 @@ mod tests {
         Some((addr, handle))
     }
 
-    /// A state with a trace channel.
-    fn traced_state(
-        allowlist: &[&str],
-    ) -> (
-        Arc<crate::SharedState>,
-        tokio::sync::mpsc::UnboundedReceiver<crate::TraceEvent>,
-    ) {
-        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
-        let state = Arc::new(crate::SharedState::with_violation_tx(
-            allowlist.iter().map(|s| (*s).to_string()).collect(),
-            Some(tx),
-        ));
-        (state, rx)
-    }
-
     fn cache(state: &crate::SharedState, domain: &str, ip: IpAddr) {
         state.cache.insert(crate::ResolvedAddress {
             domain: domain.to_string(),
@@ -3233,24 +3052,9 @@ mod tests {
         reply[1]
     }
 
-    /// Collect the trace messages that are in the channel now.
-    fn drain(rx: &mut tokio::sync::mpsc::UnboundedReceiver<crate::TraceEvent>) -> Vec<String> {
-        let mut out = Vec::new();
-        while let Ok(event) = rx.try_recv() {
-            out.push(match event {
-                crate::TraceEvent::Access(m) => format!("access {m}"),
-                crate::TraceEvent::Violation(m) => format!("violation {m}"),
-                crate::TraceEvent::LocalhostClosed { message, port } => {
-                    format!("closed {port} {message}")
-                }
-            });
-        }
-        out
-    }
-
     #[tokio::test]
     async fn test_private_ip_rejected_even_if_cached() {
-        let (state, mut rx) = traced_state(&["test.local"]);
+        let (state, mut rx) = watched_state(&["test.local"]);
         cache(&state, "test.local", "127.0.0.1".parse().unwrap());
         let Some((proxy, handle)) = start_proxy(state, TcpProxyConfig::default()).await else {
             return;
@@ -3260,21 +3064,18 @@ mod tests {
             socks5_reply_code(proxy, &[0x05, 0x01, 0x00, 0x01, 127, 0, 0, 1, 0x00, 22]).await;
         assert_eq!(code, socks5::CONNECTION_NOT_ALLOWED);
 
-        let messages = drain(&mut rx);
-        assert!(
-            messages
-                .iter()
-                .any(|m| m.starts_with("closed 22 network: SOCKS5")
-                    && m.contains("127.0.0.1 port 22")
-                    && m.contains("loopback")),
-            "{messages:?}"
+        // The loopback address keeps the port rule: the event names the
+        // address, not the name of the cache.
+        assert_eq!(
+            next_event(&mut rx).await,
+            connect_event("127.0.0.1", 22, NetProtocol::Socks5, Outcome::Denied)
         );
         handle.abort();
     }
 
     #[tokio::test]
     async fn test_private_ipv4_mapped_ipv6_rejected() {
-        let (state, _rx) = traced_state(&["test.local"]);
+        let (state, _rx) = watched_state(&["test.local"]);
         let mapped: IpAddr = "::ffff:10.0.0.1".parse().unwrap();
         cache(&state, "test.local", mapped);
         let proxy = TcpProxy::new(TcpProxyConfig::default(), state).unwrap();
@@ -3289,7 +3090,7 @@ mod tests {
     async fn test_domain_resolving_to_loopback_rejected() {
         // "localhost" resolves to a loopback address without network access.
         // This is the DNS rebinding case: an allowed name points at the host.
-        let (state, mut rx) = traced_state(&["localhost"]);
+        let (state, mut rx) = watched_state(&["localhost"]);
         let Some((proxy, handle)) = start_proxy(state, TcpProxyConfig::default()).await else {
             return;
         };
@@ -3300,19 +3101,16 @@ mod tests {
         let code = socks5_reply_code(proxy, &request).await;
         assert_eq!(code, socks5::CONNECTION_NOT_ALLOWED);
 
-        let messages = drain(&mut rx);
-        assert!(
-            messages
-                .iter()
-                .any(|m| m.contains("\"localhost\" port 80 blocked") && m.contains("loopback")),
-            "{messages:?}"
+        assert_eq!(
+            next_event(&mut rx).await,
+            connect_event("localhost", 80, NetProtocol::Socks5, Outcome::Denied)
         );
         handle.abort();
     }
 
     #[tokio::test]
     async fn test_socks5_bind_and_udp_associate_rejected() {
-        let (state, _rx) = traced_state(&["example.com"]);
+        let (state, _rx) = watched_state(&["example.com"]);
         let Some((proxy, handle)) = start_proxy(state, TcpProxyConfig::default()).await else {
             return;
         };
@@ -3344,7 +3142,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_socks5_no_acceptable_method() {
-        let (state, _rx) = traced_state(&[]);
+        let (state, _rx) = watched_state(&[]);
         let Some((proxy, handle)) = start_proxy(state, TcpProxyConfig::default()).await else {
             return;
         };
@@ -3404,7 +3202,7 @@ mod tests {
             socket.write_all(&buf).await.unwrap();
         });
 
-        let (state, _rx) = traced_state(&["test.local"]);
+        let (state, _rx) = watched_state(&["test.local"]);
         cache(&state, "test.local", dest.ip());
         let config = TcpProxyConfig {
             private_destinations: PrivateDestinations::Allow,
@@ -3444,7 +3242,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_handshake_timeout_closes_silent_client() {
-        let (state, _rx) = traced_state(&[]);
+        let (state, _rx) = watched_state(&[]);
         let config = TcpProxyConfig {
             handshake_timeout: Duration::from_millis(200),
             ..Default::default()
@@ -3482,7 +3280,7 @@ mod tests {
             buf
         });
 
-        let (state, mut rx) = traced_state(&["localhost"]);
+        let (state, mut rx) = watched_state(&["localhost"]);
         let config = TcpProxyConfig {
             private_destinations: PrivateDestinations::Allow,
             ..Default::default()
@@ -3508,21 +3306,21 @@ mod tests {
             .unwrap();
         assert_eq!(&received, b"HELLO");
 
-        let messages = drain(&mut rx);
-        assert!(
-            messages.iter().any(|m| m
-                == &format!(
-                    "access network: CONNECT connection to \"localhost\" port {} allowed",
-                    dest.port()
-                )),
-            "{messages:?}"
+        assert_eq!(
+            next_event(&mut rx).await,
+            connect_event(
+                "localhost",
+                dest.port(),
+                NetProtocol::HttpConnect,
+                Outcome::Allowed
+            )
         );
         handle.abort();
     }
 
     #[tokio::test]
     async fn test_http_connect_blocked_domain_reports_port_and_protocol() {
-        let (state, mut rx) = traced_state(&["allowed.com"]);
+        let (state, mut rx) = watched_state(&["allowed.com"]);
         let Some((proxy, handle)) = start_proxy(state, TcpProxyConfig::default()).await else {
             return;
         };
@@ -3534,12 +3332,9 @@ mod tests {
         let mut response = Vec::new();
         client.read_to_end(&mut response).await.unwrap();
         assert!(response.starts_with(b"HTTP/1.1 403"));
-        let messages = drain(&mut rx);
-        assert!(
-            messages.iter().any(|m| m.starts_with(
-                "violation network: CONNECT connection to \"evil.com\" port 8443 blocked"
-            )),
-            "{messages:?}"
+        assert_eq!(
+            next_event(&mut rx).await,
+            connect_event("evil.com", 8443, NetProtocol::HttpConnect, Outcome::Denied)
         );
         handle.abort();
     }
@@ -3553,7 +3348,7 @@ mod tests {
         let Some(closed) = get_free_port().await else {
             return;
         };
-        let (state, mut rx) = traced_state(&["localhost"]);
+        let (state, mut rx) = watched_state(&["localhost"]);
         let config = TcpProxyConfig {
             private_destinations: PrivateDestinations::Allow,
             ..Default::default()
@@ -3578,10 +3373,15 @@ mod tests {
             String::from_utf8_lossy(&response)
         );
         // The policy allowed the name; only the destination refused.
-        let messages = drain(&mut rx);
-        assert!(
-            messages.iter().any(|m| m.starts_with("access ")),
-            "the policy must allow the name: {messages:?}"
+        assert_eq!(
+            next_event(&mut rx).await,
+            connect_event(
+                "localhost",
+                closed.port(),
+                NetProtocol::HttpConnect,
+                Outcome::Allowed
+            ),
+            "the policy must allow the name"
         );
         handle.abort();
     }
@@ -3600,6 +3400,23 @@ mod tests {
                 port: 443
             }
         );
+        // The rules of `pent_profile::parse_authority`: a port is
+        // necessary, from 1 to 65535, and an IPv6 address is in brackets.
+        for line in [
+            "CONNECT example.com HTTP/1.1",
+            "CONNECT example.com: HTTP/1.1",
+            "CONNECT example.com:0 HTTP/1.1",
+            "CONNECT example.com:+443 HTTP/1.1",
+            "CONNECT ::1:443 HTTP/1.1",
+            "CONNECT [1.2.3.4]:443 HTTP/1.1",
+            "CONNECT [example.com]:443 HTTP/1.1",
+            "CONNECT :443 HTTP/1.1",
+        ] {
+            assert!(
+                parse_http_connect_target(line).is_err(),
+                "the proxy must refuse {line:?}"
+            );
+        }
     }
 
     /// DIFF-8. A client with `HTTP_PROXY` sends an `http://` URL as a
@@ -3652,6 +3469,10 @@ mod tests {
             "GET https://example.com/ HTTP/1.1",
             "GET http:// HTTP/1.1",
             "GET http://example.com:x/ HTTP/1.1",
+            "GET http://example.com:0/ HTTP/1.1",
+            "GET http://[::1/ HTTP/1.1",
+            "GET http://[example.com]/ HTTP/1.1",
+            "GET http://user@/ HTTP/1.1",
             "",
         ] {
             assert!(
@@ -3692,7 +3513,7 @@ mod tests {
     #[tokio::test]
     async fn test_non_ascii_socks5_domain_rejected() {
         // The Kelvin sign lowercases to "k" with Unicode rules.
-        let (state, mut rx) = traced_state(&["kelvin.com"]);
+        let (state, mut rx) = watched_state(&["kelvin.com"]);
         let Some((proxy, handle)) = start_proxy(state, TcpProxyConfig::default()).await else {
             return;
         };
@@ -3704,10 +3525,14 @@ mod tests {
             socks5_reply_code(proxy, &request).await,
             socks5::CONNECTION_NOT_ALLOWED
         );
-        let messages = drain(&mut rx);
-        assert!(
-            messages.iter().any(|m| m.contains("non-ASCII")),
-            "{messages:?}"
+        assert_eq!(
+            next_event(&mut rx).await,
+            connect_event(
+                &"\u{212a}elvin.com".to_ascii_lowercase(),
+                443,
+                NetProtocol::Socks5,
+                Outcome::Denied
+            )
         );
         handle.abort();
     }
@@ -3715,52 +3540,44 @@ mod tests {
     #[tokio::test]
     async fn test_check_requested_host_sni() {
         use crate::inspect::tests::client_hello;
-        let (state, mut rx) = traced_state(&["allowed.com", "cdn.allowed.com"]);
+        let (state, _rx) = watched_state(&["allowed.com", "cdn.allowed.com"]);
         let proxy = TcpProxy::new(TcpProxyConfig::default(), state).unwrap();
         let target = Target::Ip("93.184.216.34:443".parse().unwrap());
 
         let ok = client_hello(Some("cdn.allowed.com"));
         assert!(proxy
-            .check_requested_host(Protocol::Socks5, &target, Inspect::Tls, &ok)
+            .check_requested_host(&target, Inspect::Tls, &ok)
             .await
             .is_ok());
 
         // No SNI (for example ECH): only the IP-cache check applies.
         let none = client_hello(None);
         assert!(proxy
-            .check_requested_host(Protocol::Socks5, &target, Inspect::Tls, &none)
+            .check_requested_host(&target, Inspect::Tls, &none)
             .await
             .is_ok());
 
         // Domain fronting: an allowed IP with a SNI that is not allowed.
         let fronted = client_hello(Some("evil.example"));
         assert!(proxy
-            .check_requested_host(Protocol::Socks5, &target, Inspect::Tls, &fronted)
+            .check_requested_host(&target, Inspect::Tls, &fronted)
             .await
             .is_err());
-        let messages = drain(&mut rx);
-        assert!(
-            messages.iter().any(
-                |m| m.contains("TLS SNI \"evil.example\" is not in the allowlist")
-                    && m.contains("93.184.216.34 port 443")
-            ),
-            "{messages:?}"
-        );
     }
 
     #[tokio::test]
     async fn test_check_requested_host_http() {
-        let (state, _rx) = traced_state(&["allowed.com"]);
+        let (state, _rx) = watched_state(&["allowed.com"]);
         let proxy = TcpProxy::new(TcpProxyConfig::default(), state).unwrap();
         let target = Target::Ip("93.184.216.34:80".parse().unwrap());
         let ok = b"GET / HTTP/1.1\r\nHost: Allowed.com\r\n\r\n";
         let bad = b"GET / HTTP/1.1\r\nHost: evil.com\r\n\r\n";
         assert!(proxy
-            .check_requested_host(Protocol::HttpConnect, &target, Inspect::Http, ok)
+            .check_requested_host(&target, Inspect::Http, ok)
             .await
             .is_ok());
         assert!(proxy
-            .check_requested_host(Protocol::HttpConnect, &target, Inspect::Http, bad)
+            .check_requested_host(&target, Inspect::Http, bad)
             .await
             .is_err());
     }
@@ -3790,7 +3607,7 @@ mod tests {
             }
         });
 
-        let (state, _rx) = traced_state(&["test.local"]);
+        let (state, _rx) = watched_state(&["test.local"]);
         cache(&state, "test.local", dest.ip());
         let config = TcpProxyConfig {
             idle_timeout: Duration::from_millis(400),
@@ -3861,7 +3678,7 @@ mod tests {
         let _server = tokio::spawn(async move {
             let _accepted = listener.accept().await;
         });
-        let (state, mut rx) = traced_state(&["test.local"]);
+        let (state, mut rx) = watched_state(&["test.local"]);
         cache(&state, "test.local", dest.ip());
         let config = TcpProxyConfig {
             private_destinations: PrivateDestinations::Allow,
@@ -3872,14 +3689,14 @@ mod tests {
         };
         let mut client = TcpStream::connect(proxy).await.unwrap();
         socks5_connect(&mut client, dest).await;
-        let messages = drain(&mut rx);
-        assert!(
-            messages.iter().any(|m| m
-                == &format!(
-                "access network: SOCKS5 connection to 127.0.0.1 port {} (\"test.local\") allowed",
-                dest.port()
-            )),
-            "{messages:?}"
+        assert_eq!(
+            next_event(&mut rx).await,
+            connect_event(
+                "test.local",
+                dest.port(),
+                NetProtocol::Socks5,
+                Outcome::Allowed
+            )
         );
         handle.abort();
     }
@@ -3888,17 +3705,15 @@ mod tests {
     // Watch Event Tests
     // ========================================================================
 
-    /// A state with a watch event channel and the policy `policy`.
+    /// A state with a watch event channel.
     fn watched_state(
         allowlist: &[&str],
-        policy: ProxyPolicy,
     ) -> (
         Arc<crate::SharedState>,
         tokio::sync::mpsc::UnboundedReceiver<WatchEvent>,
     ) {
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
         let state = crate::SharedState::new(allowlist.iter().map(|s| (*s).to_string()).collect())
-            .with_policy(policy)
             .with_event_tx(Some(tx));
         (Arc::new(state), rx)
     }
@@ -3988,15 +3803,17 @@ mod tests {
         }
     }
 
+    /// A listed domain over SOCKS5 gets the connection, and the event names
+    /// the domain in lowercase.
     #[tokio::test]
-    async fn test_observe_allows_unlisted_domain_over_socks5() {
+    async fn test_enforce_allows_a_listed_domain_over_socks5() {
         if !localhost_resolves().await {
             return;
         }
         let Some((dest, _server)) = local_destination().await else {
             return;
         };
-        let (state, mut rx) = watched_state(&[], ProxyPolicy::Observe);
+        let (state, mut rx) = watched_state(&["localhost"]);
         let Some((proxy, handle)) = start_proxy(state, private_allowed()).await else {
             return;
         };
@@ -4014,15 +3831,16 @@ mod tests {
         handle.abort();
     }
 
+    /// A listed domain over HTTP CONNECT gets the connection and an event.
     #[tokio::test]
-    async fn test_observe_allows_unlisted_domain_over_http_connect() {
+    async fn test_enforce_allows_a_listed_domain_over_http_connect() {
         if !localhost_resolves().await {
             return;
         }
         let Some((dest, _server)) = local_destination().await else {
             return;
         };
-        let (state, mut rx) = watched_state(&["other.example"], ProxyPolicy::Observe);
+        let (state, mut rx) = watched_state(&["other.example", "localhost"]);
         let Some((proxy, handle)) = start_proxy(state, private_allowed()).await else {
             return;
         };
@@ -4040,33 +3858,12 @@ mod tests {
         handle.abort();
     }
 
-    /// Observe mode keeps the rule for private destinations. The proxy
-    /// refuses the address before it connects, so no server must listen.
-    #[tokio::test]
-    async fn test_observe_still_denies_private_destination() {
-        let (state, mut rx) = watched_state(&[], ProxyPolicy::Observe);
-        let Some((proxy, handle)) = start_proxy(state, TcpProxyConfig::default()).await else {
-            return;
-        };
-        let dest: SocketAddr = "10.0.0.1:9".parse().unwrap();
-        assert_eq!(
-            socks5_reply_code(proxy, &socks5_ipv4_request(dest)).await,
-            socks5::CONNECTION_NOT_ALLOWED
-        );
-        assert_eq!(
-            next_event(&mut rx).await,
-            connect_event("10.0.0.1", 9, NetProtocol::Socks5, Outcome::Denied)
-        );
-        handle.abort();
-    }
-
-    /// In enforce mode, the mode of `pent run`, a refused private
-    /// destination is an event with `Denied` too, so `pent denials` shows
-    /// it (DIFF-8). The proxy refuses the address before it connects, so no
-    /// server must listen.
+    /// A refused private destination is an event with `Denied`, so
+    /// `pent denials` shows it (DIFF-8). The proxy refuses the address
+    /// before it connects, so no server must listen.
     #[tokio::test]
     async fn test_enforce_reports_a_refused_private_destination() {
-        let (state, mut rx) = watched_state(&[], ProxyPolicy::Enforce);
+        let (state, mut rx) = watched_state(&[]);
         let Some((proxy, handle)) = start_proxy(state, TcpProxyConfig::default()).await else {
             return;
         };
@@ -4082,48 +3879,10 @@ mod tests {
         handle.abort();
     }
 
-    /// Observe mode lets the program reach each port on the loopback of the
-    /// host, by address and by the name `localhost`, with the default
-    /// settings.
-    #[tokio::test]
-    async fn test_observe_allows_the_loopback_of_the_host() {
-        let Some((dest, _server)) = local_destination().await else {
-            return;
-        };
-        let (state, mut rx) = watched_state(&[], ProxyPolicy::Observe);
-        let Some((proxy, handle)) = start_proxy(state, TcpProxyConfig::default()).await else {
-            return;
-        };
-        assert_eq!(
-            socks5_reply_code(proxy, &socks5_ipv4_request(dest)).await,
-            socks5::SUCCEEDED
-        );
-        assert_eq!(
-            next_event(&mut rx).await,
-            connect_event(
-                "127.0.0.1",
-                dest.port(),
-                NetProtocol::Socks5,
-                Outcome::Allowed
-            )
-        );
-        let request = socks5_domain_request("LocalHost", dest.port());
-        assert_eq!(socks5_reply_code(proxy, &request).await, socks5::SUCCEEDED);
-        assert_eq!(
-            next_event(&mut rx).await,
-            connect_event(
-                "localhost",
-                dest.port(),
-                NetProtocol::Socks5,
-                Outcome::Allowed
-            )
-        );
-        handle.abort();
-    }
-
-    /// Enforce mode lets the program reach a port on the loopback only when
-    /// the port is in the list. The domain allowlist does not need the name
-    /// `localhost`.
+    /// The program reaches a port on the loopback of the host only when the
+    /// port is in the list, by address and by the name `localhost` in any
+    /// case, with the default settings. The domain allowlist does not need
+    /// the name `localhost`.
     #[tokio::test]
     async fn test_enforce_allows_only_the_listed_loopback_ports() {
         let Some((dest, _server)) = local_destination().await else {
@@ -4132,9 +3891,9 @@ mod tests {
         let Some(port) = NonZeroU16::new(dest.port()) else {
             return;
         };
-        let (state, mut rx) = watched_state(&[], ProxyPolicy::Enforce);
+        let (state, mut rx) = watched_state(&[]);
         let config = TcpProxyConfig {
-            localhost_ports: vec![port],
+            localhost_ports: LocalhostPorts::new([port]),
             ..Default::default()
         };
         let Some((proxy, handle)) = start_proxy(state, config).await else {
@@ -4164,8 +3923,20 @@ mod tests {
                 Outcome::Allowed
             )
         );
+        let request = socks5_domain_request("LocalHost", dest.port());
+        assert_eq!(socks5_reply_code(proxy, &request).await, socks5::SUCCEEDED);
+        assert_eq!(
+            next_event(&mut rx).await,
+            connect_event(
+                "localhost",
+                dest.port(),
+                NetProtocol::Socks5,
+                Outcome::Allowed
+            )
+        );
 
-        // Another port on the loopback stays closed.
+        // Another port on the loopback stays closed, and the event carries
+        // the port.
         let other = SocketAddr::new(dest.ip(), dest.port().wrapping_add(1).max(1));
         assert_eq!(
             socks5_reply_code(proxy, &socks5_ipv4_request(other)).await,
@@ -4189,9 +3960,9 @@ mod tests {
     #[test]
     fn test_only_a_loopback_name_or_address_gets_the_port_rule() {
         let port = NonZeroU16::MIN.saturating_add(5431);
-        let (state, _rx) = watched_state(&["rebound.example"], ProxyPolicy::Enforce);
+        let (state, _rx) = watched_state(&["rebound.example"]);
         let config = TcpProxyConfig {
-            localhost_ports: vec![port],
+            localhost_ports: LocalhostPorts::new([port]),
             ..Default::default()
         };
         let proxy = TcpProxy::new(config, state).unwrap();
@@ -4201,22 +3972,13 @@ mod tests {
         };
         let ip = |text: &str| Target::Ip(text.parse().unwrap());
         let open = |proxy: &TcpProxy, target: &Target| {
-            matches!(
-                proxy.local_grant(Protocol::Socks5, target),
-                LocalTarget::Open(_)
-            )
+            matches!(proxy.local_grant(target), LocalTarget::Open(_))
         };
         let other = |proxy: &TcpProxy, target: &Target| {
-            matches!(
-                proxy.local_grant(Protocol::Socks5, target),
-                LocalTarget::Other
-            )
+            matches!(proxy.local_grant(target), LocalTarget::Other)
         };
         let refused = |proxy: &TcpProxy, target: &Target| {
-            matches!(
-                proxy.local_grant(Protocol::Socks5, target),
-                LocalTarget::Refused(_)
-            )
+            matches!(proxy.local_grant(target), LocalTarget::Refused(_))
         };
         for target in [
             domain("localhost", 5432),
@@ -4245,20 +4007,25 @@ mod tests {
 
         // With `private_destinations = "allow"`, the settings still decide
         // a port that the list does not have, as before the port rules.
-        let (state, _rx) = watched_state(&["localhost"], ProxyPolicy::Enforce);
+        let (state, _rx) = watched_state(&["localhost"]);
         let allow = TcpProxy::new(private_allowed(), state).unwrap();
         assert!(other(&allow, &domain("localhost", 5433)));
     }
 
-    /// The proxy never connects to its own listener, also when the policy
-    /// opens each port. In observe mode it refuses the control ports of the
-    /// watch guard and opens the other ports.
+    /// The proxy never connects to its own listener, also when the list
+    /// names its port. A control port of the guard list that the list
+    /// names is open, as each other listed port; an unlisted one is not.
     #[test]
-    fn test_observe_opens_each_port_but_its_own_and_the_control_ports() {
-        let (state, _rx) = watched_state(&[], ProxyPolicy::Observe);
+    fn test_the_list_opens_each_listed_port_but_the_own_ports() {
+        let (state, _rx) = watched_state(&[]);
+        let listed = [4321, 5353, 5432, 2375]
+            .into_iter()
+            .filter_map(NonZeroU16::new)
+            .collect();
         let config = TcpProxyConfig {
             bind_addr: "127.0.0.1:4321".parse().unwrap(),
             own_ports: vec![5353],
+            localhost_ports: listed,
             ..Default::default()
         };
         let proxy = TcpProxy::new(config, state).unwrap();
@@ -4266,35 +4033,33 @@ mod tests {
         // The listener of the proxy and the DNS server of pent.
         for port in [4321, 5353] {
             assert!(
-                matches!(
-                    proxy.local_grant(Protocol::Socks5, &at(port)),
-                    LocalTarget::Own(_)
-                ),
+                matches!(proxy.local_grant(&at(port)), LocalTarget::Own(_)),
                 "{port}"
             );
         }
-        for port in [2375, 2376, 9222, 9229] {
+        for port in [2375, 5432] {
             assert!(
-                matches!(
-                    proxy.local_grant(Protocol::Socks5, &at(port)),
-                    LocalTarget::Refused(_)
-                ),
+                matches!(proxy.local_grant(&at(port)), LocalTarget::Open(_)),
                 "{port}"
             );
         }
-        assert!(matches!(
-            proxy.local_grant(Protocol::Socks5, &at(5432)),
-            LocalTarget::Open(_)
-        ));
+        for port in [2376, 9222, 5433] {
+            assert!(
+                matches!(proxy.local_grant(&at(port)), LocalTarget::Refused(_)),
+                "{port}"
+            );
+        }
     }
 
-    /// A request for a listener of pent gives no watch event: no rule can
-    /// open such a port, so the summary must not propose it.
+    /// A request for a listener of pent gives no watch event, also when
+    /// the list names its port: no rule can open such a port, so no
+    /// question must propose it.
     #[tokio::test]
     async fn test_a_request_for_a_listener_of_pent_gives_no_event() {
-        let (state, mut rx) = watched_state(&[], ProxyPolicy::Observe);
+        let (state, mut rx) = watched_state(&[]);
         let config = TcpProxyConfig {
             own_ports: vec![9],
+            localhost_ports: NonZeroU16::new(9).into_iter().collect(),
             ..Default::default()
         };
         let Some((proxy, handle)) = start_proxy(state, config).await else {
@@ -4310,26 +4075,6 @@ mod tests {
         handle.abort();
     }
 
-    /// The refusal of a closed port carries the port in a typed event, so
-    /// that `pent run` can give the right fix.
-    #[test]
-    fn test_a_closed_port_carries_the_port() {
-        let (state, mut rx) = traced_state(&[]);
-        let proxy = TcpProxy::new(TcpProxyConfig::default(), state).unwrap();
-        let target = Target::Ip(SocketAddr::from(([127, 0, 0, 1], 5432)));
-        assert!(matches!(
-            proxy.local_grant(Protocol::Socks5, &target),
-            LocalTarget::Refused(_)
-        ));
-        let messages = drain(&mut rx);
-        assert!(
-            messages
-                .iter()
-                .any(|m| m.starts_with("closed 5432 ") && m.contains("not open")),
-            "{messages:?}"
-        );
-    }
-
     #[tokio::test]
     async fn test_enforce_emits_denied_and_allowed() {
         if !localhost_resolves().await {
@@ -4338,7 +4083,7 @@ mod tests {
         let Some((dest, _server)) = local_destination().await else {
             return;
         };
-        let (state, mut rx) = watched_state(&["localhost"], ProxyPolicy::Enforce);
+        let (state, mut rx) = watched_state(&["localhost"]);
         let Some((proxy, handle)) = start_proxy(state, private_allowed()).await else {
             return;
         };
@@ -4374,8 +4119,12 @@ mod tests {
         let Some((dest, _server)) = local_destination().await else {
             return;
         };
-        let (state, mut rx) = watched_state(&[], ProxyPolicy::Observe);
-        let Some((proxy, handle)) = start_proxy(Arc::clone(&state), private_allowed()).await else {
+        let (state, mut rx) = watched_state(&[]);
+        let config = TcpProxyConfig {
+            localhost_ports: NonZeroU16::new(dest.port()).into_iter().collect(),
+            ..Default::default()
+        };
+        let Some((proxy, handle)) = start_proxy(Arc::clone(&state), config).await else {
             return;
         };
 
@@ -4421,7 +4170,7 @@ mod tests {
         // server must listen. A loopback address would get the port rule of
         // the loopback, and its event names the address.
         let dest: SocketAddr = "10.0.0.1:9".parse().unwrap();
-        let (state, mut rx) = watched_state(&[], ProxyPolicy::Enforce);
+        let (state, mut rx) = watched_state(&[]);
         cache(&state, "test.local", dest.ip());
         let Some((proxy, handle)) = start_proxy(state, TcpProxyConfig::default()).await else {
             return;
@@ -4447,7 +4196,7 @@ mod tests {
     /// does. A loopback address may keep the name.
     #[test]
     fn a_peeked_localhost_name_never_names_a_public_address() {
-        let (state, _rx) = watched_state(&["allowed.com"], ProxyPolicy::Observe);
+        let (state, _rx) = watched_state(&["allowed.com"]);
         let public = Target::Ip("203.0.113.5:443".parse().unwrap());
         let mut record = ConnectRecord::new(&state, Protocol::Socks5, &public);
         record.peeked = Some("x.localhost".to_string());
@@ -4474,11 +4223,11 @@ mod tests {
         let target = Target::Ip("93.184.216.34:443".parse().unwrap());
         let hello = client_hello(Some("Evil.Example"));
 
-        // Observe: the SNI does not block, and it names the connection.
-        let (state, mut rx) = watched_state(&["allowed.com"], ProxyPolicy::Observe);
+        // A listed SNI does not block, and it names the connection.
+        let (state, mut rx) = watched_state(&["allowed.com", "evil.example"]);
         let proxy = TcpProxy::new(TcpProxyConfig::default(), Arc::clone(&state)).unwrap();
         let peeked = proxy
-            .check_requested_host(Protocol::Socks5, &target, Inspect::Tls, &hello)
+            .check_requested_host(&target, Inspect::Tls, &hello)
             .await
             .unwrap();
         assert_eq!(peeked.as_deref(), Some("evil.example"));
@@ -4493,18 +4242,18 @@ mod tests {
         );
         assert!(rx.try_recv().is_err(), "exactly one event");
 
-        // Enforce: the same SNI blocks the connection.
-        let (state, _rx) = watched_state(&["allowed.com"], ProxyPolicy::Enforce);
+        // The same SNI off the list blocks the connection.
+        let (state, _rx) = watched_state(&["allowed.com"]);
         let proxy = TcpProxy::new(TcpProxyConfig::default(), state).unwrap();
         assert!(proxy
-            .check_requested_host(Protocol::Socks5, &target, Inspect::Tls, &hello)
+            .check_requested_host(&target, Inspect::Tls, &hello)
             .await
             .is_err());
     }
 
     #[test]
     fn test_connect_record_sends_one_event() {
-        let (state, mut rx) = watched_state(&[], ProxyPolicy::Enforce);
+        let (state, mut rx) = watched_state(&[]);
         let target = Target::Domain {
             host: "Blocked.Example.".to_string(),
             port: 8443,
@@ -4537,7 +4286,7 @@ mod tests {
             crate::test_support::skip("this machine resolves a name under \".invalid\"");
             return;
         }
-        let (state, mut rx) = watched_state(&[], ProxyPolicy::Observe);
+        let (state, mut rx) = watched_state(&[HOST]);
         let Some((proxy, _task)) = start_proxy(state, TcpProxyConfig::default()).await else {
             return;
         };
@@ -4844,8 +4593,8 @@ mod handshake_properties {
                 method.eq_ignore_ascii_case("CONNECT"),
                 "the parser accepted the method {method:?}"
             );
-            // A port of 0 reaches no service, but the parser must not turn
-            // it into another port.
+            // The parser refuses a port of 0, and it must not turn a port
+            // into another port.
             let word = line.split_whitespace().nth(1).unwrap_or("");
             let port_text = word.rsplit_once(':').map(|(_, p)| p).unwrap_or("");
             assert_eq!(

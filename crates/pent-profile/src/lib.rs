@@ -13,11 +13,14 @@
 //! - [`place`]: the descriptions of known places, paths and domains.
 //! - [`event`]: the event type that each layer of the sandbox emits (the
 //!   FUSE server, the supervisor, the proxy).
-//! - [`localhost`]: the names and addresses of the loopback.
+//! - [`localhost`]: the names and addresses of the loopback, and the ports
+//!   on it that a run opens.
+//! - [`authority`]: the parse of `host:port` and of the IPv6 brackets.
 //! - [`psl`]: a compact subset of the public suffix list.
 //! - [`text`]: the escape of text that a program chose.
 
 pub mod agent;
+pub mod authority;
 pub mod class;
 pub mod context;
 pub mod event;
@@ -31,6 +34,7 @@ pub mod rule_file;
 pub mod text;
 
 pub use agent::{AgentDenial, AgentFailure, AgentReply, AgentRequest, AGENT_PROTOCOL_VERSION};
+pub use authority::{parse_authority, Authority, AuthorityError, AuthorityHost};
 pub use class::{
     exact_target, Class, Classifier, GuardSpot, Sensitive, ESCAPE_SOCKETS, HOME_AGENT_SOCKETS,
     PENT_HOME_DIRS, RESOLVER_SOCKETS,
@@ -43,7 +47,7 @@ pub use event::{FsOp, GuardClass, NetProtocol, Outcome, ProcessInfo, WatchEvent}
 pub use guard::{
     classify, guard_rules, guard_rules_with, name_matches, GuardAccess, GuardRule, GuardTarget,
 };
-pub use localhost::{control_port, is_localhost_name, is_loopback, CONTROL_PORTS};
+pub use localhost::{control_port, is_localhost_name, is_loopback, LocalhostPorts, CONTROL_PORTS};
 pub use place::{describe_place, tool_root};
 pub use protocol::{
     Advice, AgentReason, Answer, Ask, BadCode, BadReason, Deadline, DeadlineTooLong, DecidedBy,

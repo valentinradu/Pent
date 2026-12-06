@@ -1084,6 +1084,11 @@ the user, 2026-11-29).
     used; `LocalhostPorts` has one variant now and can become a newtype;
     `classify`, `GuardRule` and `GuardTarget` of `pent-profile` are public
     but only the classes use them (with step 9.2).
+  - 9.4a done (2026-12-06): the observe mode and the trace channel of
+    `pent-proxy` are gone; one type for the open ports
+    (`pent_profile::LocalhostPorts`, D16); one parser of `host:port`
+    (`pent_profile::parse_authority`, D12), stricter on port 0, a signed
+    port, IPv6 without brackets and brackets around a name.
 
 - [x] **9.5 The memory of the FUSE threads** (request of the user,
   2026-12-05). The lib test process of `pent-sandbox` grew past 2.5 GiB,

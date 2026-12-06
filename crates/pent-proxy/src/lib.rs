@@ -82,9 +82,7 @@ pub use dns::{DnsServer, DnsServerConfig};
 pub use filter::{normalize_hostname, DomainFilter, DomainMatch, DomainNameError};
 pub use netaddr::PrivateDestinations;
 pub use proxy::{TcpProxy, TcpProxyConfig};
-pub use server::{
-    ConfigError, ExternalListeners, ProxyConfig, ProxyHandle, ProxyPolicy, ProxyServer,
-};
+pub use server::{ConfigError, ExternalListeners, ProxyConfig, ProxyHandle, ProxyServer};
 
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -92,18 +90,6 @@ use std::sync::Arc;
 
 /// Result type for proxy operations.
 pub type Result<T> = std::result::Result<T, ProxyError>;
-
-/// The reason of the refusal of a domain, for a trace message. Without a
-/// decider, the allowlist alone decides. With one, a rule, an answer, a
-/// deadline or a missing pentd refused it, and `pent denials` names the
-/// cause.
-pub(crate) fn refusal_reason(state: &SharedState) -> &'static str {
-    if state.has_decider() {
-        "the domain is denied (see the cause: pent denials)"
-    } else {
-        "the domain is not in the allowlist"
-    }
-}
 
 /// The decision of a [`DomainDecider`] about a domain.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -145,32 +131,6 @@ pub trait DomainDecider: Send + Sync + std::fmt::Debug {
         name: &'a pent_profile::DomainName,
         deadline: std::time::Duration,
     ) -> DecisionFuture<'a>;
-}
-
-/// A structured event emitted by the proxy during trace mode.
-///
-/// Replaces the previous stringly-typed `"access:..."` prefix convention,
-/// giving receivers a proper discriminant without string parsing.
-///
-/// The messages start with `network:`. A DNS message has the form
-/// `network: DNS query for "<name>" (<type>) ...`. A TCP message names the
-/// protocol (`SOCKS5` or `CONNECT`), the destination, and the destination
-/// port.
-#[derive(Debug, Clone)]
-pub enum TraceEvent {
-    /// A connection or DNS query was blocked by the allowlist.
-    Violation(String),
-    /// A connection or DNS query was permitted.
-    Access(String),
-    /// A connection to a port on localhost was blocked, because the profile
-    /// does not open the port. The caller can name the fix
-    /// (`--localhost <port>`) from `port`, not from the text.
-    LocalhostClosed {
-        /// The message, in the form of [`TraceEvent::Violation`].
-        message: String,
-        /// The port that the profile does not open.
-        port: u16,
-    },
 }
 
 // ── Lock helpers ─────────────────────────────────────────────────────────────
@@ -500,17 +460,11 @@ pub struct SharedState {
     /// Cache of resolved addresses.
     pub(crate) cache: ResolutionCache,
 
-    /// Optional channel for reporting trace events (violations and granted access).
-    violation_tx: Option<tokio::sync::mpsc::UnboundedSender<TraceEvent>>,
-
-    /// The policy of the proxy (enforce the allowlist, or observe only).
-    policy: ProxyPolicy,
-
     /// Optional channel for structured watch events.
     event_tx: Option<tokio::sync::mpsc::UnboundedSender<pent_profile::WatchEvent>>,
 
-    /// The decider of a domain that the allowlist does not hold, in enforce
-    /// mode. Without it, the allowlist alone decides.
+    /// The decider of a domain that the allowlist does not hold. Without
+    /// it, the allowlist alone decides.
     decider: Option<Arc<dyn DomainDecider>>,
 
     /// The slots of the questions that wait, for DNS and the proxy
@@ -520,8 +474,8 @@ pub struct SharedState {
     /// The number of slots of `questions`.
     question_limit: usize,
 
-    /// The number of trace events and watch events that the proxy could not
-    /// send, because the receiver was closed.
+    /// The number of watch events that the proxy could not send, because
+    /// the receiver was closed.
     dropped_events: AtomicU64,
 
     /// Total number of proxy connections ever accepted (DNS queries + TCP
@@ -536,50 +490,28 @@ impl SharedState {
     /// Create new shared state with the given domain allowlist.
     ///
     /// Patterns that are not valid are skipped with a warning. Use
-    /// [`SharedState::try_with_violation_tx`] to get an error instead.
+    /// [`SharedState::try_new`] to get an error instead.
     ///
     /// # Arguments
     /// * `allowlist` - List of allowed domains (supports wildcards like `*.github.com`)
     #[must_use]
-    pub fn new(allowlist: Vec<String>) -> Self {
-        Self::with_violation_tx(allowlist, None)
-    }
-
-    /// Create new shared state, optionally wiring up a violation channel.
-    ///
-    /// Patterns that are not valid are skipped with a warning.
-    #[must_use]
     #[allow(clippy::needless_pass_by_value)] // Vec<String> owned for ergonomics
-    pub fn with_violation_tx(
-        allowlist: Vec<String>,
-        violation_tx: Option<tokio::sync::mpsc::UnboundedSender<TraceEvent>>,
-    ) -> Self {
-        Self::from_filter(DomainFilter::new(&allowlist), violation_tx)
+    pub fn new(allowlist: Vec<String>) -> Self {
+        Self::from_filter(DomainFilter::new(&allowlist))
     }
 
     /// Create new shared state, and reject allowlist patterns that are not valid.
     ///
     /// # Errors
     /// Returns [`ProxyError::InvalidDomain`] if a pattern is not valid.
-    pub fn try_with_violation_tx(
-        allowlist: &[String],
-        violation_tx: Option<tokio::sync::mpsc::UnboundedSender<TraceEvent>>,
-    ) -> Result<Self> {
-        Ok(Self::from_filter(
-            DomainFilter::try_new(allowlist)?,
-            violation_tx,
-        ))
+    pub fn try_new(allowlist: &[String]) -> Result<Self> {
+        Ok(Self::from_filter(DomainFilter::try_new(allowlist)?))
     }
 
-    fn from_filter(
-        filter: DomainFilter,
-        violation_tx: Option<tokio::sync::mpsc::UnboundedSender<TraceEvent>>,
-    ) -> Self {
+    fn from_filter(filter: DomainFilter) -> Self {
         Self {
             filter: std::sync::RwLock::new(filter),
             cache: ResolutionCache::new(),
-            violation_tx,
-            policy: ProxyPolicy::Enforce,
             event_tx: None,
             decider: None,
             questions: Arc::new(tokio::sync::Semaphore::new(MAX_WAITING_QUESTIONS)),
@@ -587,13 +519,6 @@ impl SharedState {
             dropped_events: AtomicU64::new(0),
             connections_accepted: Arc::new(AtomicU64::new(0)),
         }
-    }
-
-    /// Set the policy of the proxy.
-    #[must_use]
-    pub const fn with_policy(mut self, policy: ProxyPolicy) -> Self {
-        self.policy = policy;
-        self
     }
 
     /// Set the channel for structured watch events. The proxy sends one
@@ -663,8 +588,7 @@ impl SharedState {
             == DomainVerdict::Allow
     }
 
-    /// Decide an access to `domain`, a normalized name. In observe mode
-    /// the policy permits each domain. In enforce mode, the allowlist
+    /// Decide an access to `domain`, a normalized name. The allowlist
     /// permits it, else the decider decides within `deadline`. Without a
     /// decider, a domain off the allowlist gets `Deny`.
     pub async fn decide_domain(
@@ -672,7 +596,7 @@ impl SharedState {
         domain: &str,
         deadline: std::time::Duration,
     ) -> DomainVerdict {
-        if self.is_permitted(domain) {
+        if self.is_allowed(domain) {
             return DomainVerdict::Allow;
         }
         let Some(decider) = &self.decider else {
@@ -693,10 +617,10 @@ impl SharedState {
     }
 
     /// Return true if the policy permits `domain`, a normalized name, with
-    /// no question: observe mode, the allowlist, or a decision that the
-    /// decider knows already.
+    /// no question: the allowlist, or a decision that the decider knows
+    /// already.
     pub fn permits_now(&self, domain: &str) -> bool {
-        if self.is_permitted(domain) {
+        if self.is_allowed(domain) {
             return true;
         }
         let (Some(decider), Ok(name)) = (&self.decider, domain.parse::<pent_profile::DomainName>())
@@ -713,21 +637,6 @@ impl SharedState {
         self.decider.is_some()
     }
 
-    /// The policy of the proxy.
-    pub const fn policy(&self) -> ProxyPolicy {
-        self.policy
-    }
-
-    /// Check if the policy permits a domain. In observe mode, the policy
-    /// permits each domain. In enforce mode, the domain must be on the
-    /// allowlist.
-    pub fn is_permitted(&self, domain: &str) -> bool {
-        match self.policy {
-            ProxyPolicy::Observe => true,
-            ProxyPolicy::Enforce => self.is_allowed(domain),
-        }
-    }
-
     /// Send a watch event, and count it if the receiver is closed.
     pub fn emit(&self, event: pent_profile::WatchEvent) {
         if let Some(tx) = &self.event_tx {
@@ -737,34 +646,9 @@ impl SharedState {
         }
     }
 
-    /// Send a trace event, and count it if the receiver is closed.
-    fn send_event(&self, event: TraceEvent) {
-        if let Some(tx) = &self.violation_tx {
-            if tx.send(event).is_err() {
-                self.dropped_events.fetch_add(1, Ordering::Relaxed);
-            }
-        }
-    }
-
-    /// Report a policy violation (denied access) if a trace channel is configured.
-    pub fn report_violation(&self, message: String) {
-        self.send_event(TraceEvent::Violation(message));
-    }
-
-    /// Report the refusal of a port on localhost that the profile does not
-    /// open, if a trace channel is configured.
-    pub fn report_localhost_closed(&self, message: String, port: u16) {
-        self.send_event(TraceEvent::LocalhostClosed { message, port });
-    }
-
-    /// Report a granted-access event if a trace channel is configured.
-    pub fn report_access(&self, message: String) {
-        self.send_event(TraceEvent::Access(message));
-    }
-
-    /// The number of trace events and watch events that the proxy could not
-    /// deliver, because the receiver of the channel was closed.
-    pub fn dropped_trace_events(&self) -> u64 {
+    /// The number of watch events that the proxy could not deliver,
+    /// because the receiver of the channel was closed.
+    pub fn dropped_events(&self) -> u64 {
         self.dropped_events.load(Ordering::Relaxed)
     }
 
@@ -1401,16 +1285,25 @@ mod tests {
         assert_eq!(cache.lookup_all(&ip).len(), MAX_DOMAINS_PER_IP);
     }
 
+    /// A watch event for the tests of the counter of the dropped events.
+    pub(crate) fn dns_event(name: &str) -> pent_profile::WatchEvent {
+        pent_profile::WatchEvent::Dns {
+            name: name.to_string(),
+            qtype: "A".to_string(),
+            outcome: pent_profile::Outcome::Allowed,
+        }
+    }
+
     #[test]
-    fn test_dropped_trace_events_are_counted() {
+    fn test_dropped_events_are_counted() {
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
-        let state = SharedState::with_violation_tx(vec![], Some(tx));
-        state.report_access("first".to_string());
-        assert_eq!(state.dropped_trace_events(), 0);
+        let state = SharedState::new(vec![]).with_event_tx(Some(tx));
+        state.emit(dns_event("first.example"));
+        assert_eq!(state.dropped_events(), 0);
         drop(rx);
-        state.report_violation("second".to_string());
-        state.report_access("third".to_string());
-        assert_eq!(state.dropped_trace_events(), 2);
+        state.emit(dns_event("second.example"));
+        state.emit(dns_event("third.example"));
+        assert_eq!(state.dropped_events(), 2);
     }
 
     #[test]

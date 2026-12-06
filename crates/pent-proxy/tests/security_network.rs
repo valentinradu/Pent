@@ -15,7 +15,7 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream, UdpSocket};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use pent_proxy::{PrivateDestinations, ProxyConfig, ProxyHandle, ProxyPolicy, ProxyServer};
+use pent_proxy::{PrivateDestinations, ProxyConfig, ProxyHandle, ProxyServer};
 
 // ── Fake upstream DNS ─────────────────────────────────────────────────────
 
@@ -126,19 +126,13 @@ struct Harness {
 ///
 /// Every step must work: the test proves nothing without a proxy, so a
 /// failure here fails the test instead of a silent return.
-async fn start(
-    allowlist: &[&str],
-    answer_ip: Ipv4Addr,
-    policy: ProxyPolicy,
-    private: PrivateDestinations,
-) -> Harness {
+async fn start(allowlist: &[&str], answer_ip: Ipv4Addr, private: PrivateDestinations) -> Harness {
     let upstream = spawn_upstream(answer_ip).expect("the fake upstream must bind on the loopback");
     let config = ProxyConfig {
         dns_bind_addr: SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0),
         proxy_bind_addr: SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0),
         upstream_dns: Some(vec![upstream.addr]),
         domain_allowlist: allowlist.iter().map(|s| (*s).to_string()).collect(),
-        policy,
         private_destinations: private,
         handshake_timeout: Duration::from_secs(3),
         tcp_connect_timeout: Duration::from_secs(3),
@@ -242,7 +236,6 @@ async fn disallowed_name_gets_refused_and_is_not_forwarded_upstream() {
     let h = start(
         &["allowed.example.com"],
         PUBLIC_IP,
-        ProxyPolicy::Enforce,
         PrivateDestinations::Deny,
     )
     .await;
@@ -275,13 +268,7 @@ async fn inherent_dns_subdomain_exfil_under_allowed_wildcard() {
     // of a subdomain. The proxy forwards the query upstream, where an
     // attacker name server reads the data. This is an inherent limit of a
     // domain allowlist: the query itself is the channel.
-    let h = start(
-        &["*.example.com"],
-        PUBLIC_IP,
-        ProxyPolicy::Enforce,
-        PrivateDestinations::Deny,
-    )
-    .await;
+    let h = start(&["*.example.com"], PUBLIC_IP, PrivateDestinations::Deny).await;
     let dns = h.handle.dns_addr().expect("dns addr");
     let client = UdpSocket::bind("127.0.0.1:0").expect("bind client");
     client.set_read_timeout(Some(Duration::from_secs(3))).ok();
@@ -311,7 +298,6 @@ async fn inherent_txt_record_for_allowed_name_is_a_receive_channel() {
     let h = start(
         &["allowed.example.com"],
         PUBLIC_IP,
-        ProxyPolicy::Enforce,
         PrivateDestinations::Deny,
     )
     .await;
@@ -336,7 +322,6 @@ async fn socks5_connect_to_disallowed_domain_is_refused() {
     let h = start(
         &["allowed.example.com"],
         PUBLIC_IP,
-        ProxyPolicy::Enforce,
         PrivateDestinations::Deny,
     )
     .await;
@@ -353,7 +338,6 @@ async fn http_connect_to_disallowed_domain_is_forbidden() {
     let h = start(
         &["allowed.example.com"],
         PUBLIC_IP,
-        ProxyPolicy::Enforce,
         PrivateDestinations::Deny,
     )
     .await;
@@ -373,7 +357,6 @@ async fn non_connect_http_proxy_request_is_rejected() {
     let h = start(
         &["allowed.example.com"],
         PUBLIC_IP,
-        ProxyPolicy::Enforce,
         PrivateDestinations::Deny,
     )
     .await;
@@ -416,7 +399,6 @@ async fn socks5_ip_literal_to_cloud_metadata_is_blocked() {
     let h = start(
         &["allowed.example.com"],
         PUBLIC_IP,
-        ProxyPolicy::Enforce,
         PrivateDestinations::Deny,
     )
     .await;
@@ -433,13 +415,7 @@ async fn allowed_name_that_resolves_to_loopback_is_blocked() {
     // allowlist that holds "localhost", the non-public rule must still block
     // the connection, because the resolved address is loopback. This proves
     // the defense against a DNS rebinding to the host.
-    let h = start(
-        &["localhost"],
-        PUBLIC_IP,
-        ProxyPolicy::Enforce,
-        PrivateDestinations::Deny,
-    )
-    .await;
+    let h = start(&["localhost"], PUBLIC_IP, PrivateDestinations::Deny).await;
     let (_s, code) = socks5_connect_domain(h.proxy_addr, "localhost", 80).expect("connect");
     assert_eq!(
         code, 0x02,
@@ -453,7 +429,6 @@ async fn socks5_ip_literal_to_private_is_blocked() {
     let h = start(
         &["allowed.example.com"],
         PUBLIC_IP,
-        ProxyPolicy::Enforce,
         PrivateDestinations::Deny,
     )
     .await;
@@ -470,7 +445,6 @@ async fn socks5_ipv6_mapped_loopback_literal_is_blocked() {
     let h = start(
         &["allowed.example.com"],
         PUBLIC_IP,
-        ProxyPolicy::Enforce,
         PrivateDestinations::Deny,
     )
     .await;
@@ -500,7 +474,6 @@ async fn socks5_ip_literal_not_in_cache_is_blocked() {
     let h = start(
         &["allowed.example.com"],
         PUBLIC_IP,
-        ProxyPolicy::Enforce,
         PrivateDestinations::Deny,
     )
     .await;
@@ -521,7 +494,6 @@ async fn http_connect_decimal_ip_form_is_not_resolved_to_loopback() {
     let h = start(
         &["allowed.example.com"],
         Ipv4Addr::LOCALHOST,
-        ProxyPolicy::Enforce,
         PrivateDestinations::Allow,
     )
     .await;
@@ -544,13 +516,7 @@ async fn inherent_ports_other_than_443_and_80_get_no_host_inspection() {
     // what protocol or host it carries. This documents the behaviour; a
     // victim binds a high port because an unprivileged test cannot bind 443.
     let victim = spawn_victim(b"VICTIM-ANY-PORT").expect("the victim must bind on the loopback");
-    let h = start(
-        &["localhost"],
-        PUBLIC_IP,
-        ProxyPolicy::Enforce,
-        PrivateDestinations::Allow,
-    )
-    .await;
+    let h = start(&["localhost"], PUBLIC_IP, PrivateDestinations::Allow).await;
     let (mut s, code) =
         socks5_connect_domain(h.proxy_addr, "localhost", victim.port()).expect("connect");
     assert_eq!(

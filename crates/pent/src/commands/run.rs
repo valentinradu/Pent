@@ -11,11 +11,8 @@ use std::num::NonZeroU16;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use pent_profile::{Outcome, RuleKey, RuleSet, WatchEvent};
-use pent_proxy::ProxyPolicy;
-use pent_sandbox::{
-    build_env, check_availability, spawn_sandboxed, LocalhostPorts, NetworkMode, SandboxConfig,
-};
+use pent_profile::{LocalhostPorts, Outcome, RuleKey, RuleSet, WatchEvent};
+use pent_sandbox::{build_env, check_availability, spawn_sandboxed, NetworkMode, SandboxConfig};
 use pent_settings::{ConfigLoader, RuleStore};
 
 use crate::cli::{NetworkModeArg, RunArgs};
@@ -223,7 +220,7 @@ pub(crate) async fn run(args: RunArgs, cwd: PathBuf) -> Result<(), CliError> {
                 "{source} have no effect: --network blocked closes the ports on localhost too"
             ));
         }
-        Vec::new()
+        LocalhostPorts::default()
     } else {
         merge_ports(&grants.ports, &flag_ports)
     };
@@ -249,7 +246,6 @@ pub(crate) async fn run(args: RunArgs, cwd: PathBuf) -> Result<(), CliError> {
                 &settings.proxy,
                 domains,
                 localhost_ports.clone(),
-                ProxyPolicy::Enforce,
                 channels,
                 Some(std::sync::Arc::new(ProxyDecider(std::sync::Arc::clone(
                     &decider,
@@ -285,7 +281,7 @@ pub(crate) async fn run(args: RunArgs, cwd: PathBuf) -> Result<(), CliError> {
     if let Some(agent) = &agent {
         sandbox_cfg.unix_sockets.push(agent.path().to_path_buf());
     }
-    sandbox_cfg.localhost = LocalhostPorts::Listed(localhost_ports);
+    sandbox_cfg.localhost = localhost_ports;
     // A Unix socket or a port off the lists asks, except with
     // `--network blocked`: that flag refuses each such access with no
     // question.
@@ -564,14 +560,8 @@ fn open_flag_ports(
 }
 
 /// The ports of the rules and of `--localhost`, without duplicates.
-fn merge_ports(rules: &[NonZeroU16], flags: &[NonZeroU16]) -> Vec<NonZeroU16> {
-    let mut ports = rules.to_vec();
-    for port in flags {
-        if !ports.contains(port) {
-            ports.push(*port);
-        }
-    }
-    ports
+fn merge_ports(rules: &[NonZeroU16], flags: &[NonZeroU16]) -> LocalhostPorts {
+    rules.iter().chain(flags).copied().collect()
 }
 
 /// Return the status line for the ports on the loopback of the host, if the
@@ -581,17 +571,19 @@ fn localhost_status(network: &NetworkMode, ports: &LocalhostPorts) -> Option<Str
     if *network == NetworkMode::Unrestricted {
         return None;
     }
-    match ports {
-        LocalhostPorts::Listed(list) if list.is_empty() => None,
-        LocalhostPorts::Listed(list) => Some(format!(
-            "{} {}",
-            if list.len() == 1 { "port" } else { "ports" },
-            list.iter()
-                .map(ToString::to_string)
-                .collect::<Vec<_>>()
-                .join(", ")
-        )),
+    if ports.is_empty() {
+        return None;
     }
+    Some(format!(
+        "{} {}",
+        if ports.len() == 1 { "port" } else { "ports" },
+        ports
+            .as_slice()
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(", ")
+    ))
 }
 
 /// The domains of the rules and of `--allow`, without duplicates.
@@ -1049,26 +1041,23 @@ mod tests {
         let blocked = NetworkMode::Blocked;
         assert_eq!(localhost_status(&blocked, &LocalhostPorts::default()), None);
         assert_eq!(
-            localhost_status(&blocked, &LocalhostPorts::Listed(vec![port(5432)])),
+            localhost_status(&blocked, &LocalhostPorts::new([port(5432)])),
             Some("port 5432".to_string())
         );
         assert_eq!(
-            localhost_status(
-                &blocked,
-                &LocalhostPorts::Listed(vec![port(5432), port(6379)])
-            ),
+            localhost_status(&blocked, &LocalhostPorts::new([port(6379), port(5432)])),
             Some("ports 5432, 6379".to_string())
         );
         assert_eq!(
             localhost_status(
                 &NetworkMode::Unrestricted,
-                &LocalhostPorts::Listed(vec![port(5432)])
+                &LocalhostPorts::new([port(5432)])
             ),
             None
         );
         assert_eq!(
-            merge_ports(&[port(1), port(2)], &[port(2), port(3)]),
-            vec![port(1), port(2), port(3)]
+            merge_ports(&[port(3), port(2)], &[port(2), port(1)]),
+            LocalhostPorts::new([port(1), port(2), port(3)])
         );
         // `--localhost` does not open the port of the advisor.
         let classes = crate::daemon::classes::Classes::new(Path::new("/home/u"), &[])

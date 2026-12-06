@@ -315,7 +315,18 @@ Proxy level (`crates/pent-proxy/tests/security_network.rs`):
 - A decimal IP string (`2130706433`) does not reach loopback. The proxy treats
   it as a name, which the allowlist refuses.
   (`http_connect_decimal_ip_form_is_not_resolved_to_loopback`)
-- A port in `localhost_ports` opens only a target that names the loopback
+- One parser reads each `host:port` of a CONNECT target, a plain HTTP
+  target, a `Host` header and the URL of the advisor
+  (`pent_profile::parse_authority`, step 9.4). It refuses a port 0, a port
+  with a sign, a port above 65535, an IPv6 address without brackets, and
+  brackets around a text that is not an IPv6 address; such a request gets
+  400 and no event. (`authority::tests` in `pent-profile`,
+  `test_parse_http_connect_target_ip_literal`,
+  `a_request_that_the_proxy_cannot_forward_is_refused`,
+  `test_extract_http_host`)
+- The open ports on localhost are one type for the sandbox, the proxy and
+  `pent run` (`pent_profile::LocalhostPorts`, sorted, no duplicates). A
+  port in `localhost_ports` opens only a target that names the loopback
   itself (`localhost`, a name below it, or a loopback address). A domain
   that resolves to the loopback and the NAT64 form of a loopback address
   still get the rule for private destinations.

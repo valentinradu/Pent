@@ -24,8 +24,9 @@
 
 use crate::{
     DnsServer, DnsServerConfig, PrivateDestinations, ProxyError, Result, SharedState, TcpProxy,
-    TcpProxyConfig, TraceEvent,
+    TcpProxyConfig,
 };
+use pent_profile::LocalhostPorts;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use tokio::sync::watch;
@@ -87,41 +88,18 @@ pub struct ProxyConfig {
     pub private_destinations: PrivateDestinations,
 
     /// The TCP ports on the loopback of the host that a client can reach
-    /// through the proxy, as `localhost` or as a loopback address. In
-    /// observe mode, each port is reachable.
+    /// through the proxy, as `localhost` or as a loopback address.
     /// Default: no port
-    pub localhost_ports: Vec<std::num::NonZeroU16>,
-
-    /// Optional channel for reporting trace events (violations and granted access).
-    /// When set, both blocked and allowed connections send a typed [`TraceEvent`].
-    pub violation_tx: Option<tokio::sync::mpsc::UnboundedSender<TraceEvent>>,
-
-    /// The policy of the proxy. Default: [`ProxyPolicy::Enforce`].
-    pub policy: ProxyPolicy,
+    pub localhost_ports: LocalhostPorts,
 
     /// Optional channel for structured events (one for each DNS query and
-    /// each connection, allowed or denied). `pent watch` uses it to record
-    /// the network access, and `pent run` to record denials.
+    /// each connection, allowed or denied). `pent run` uses it to record
+    /// the denials.
     pub event_tx: Option<tokio::sync::mpsc::UnboundedSender<pent_profile::WatchEvent>>,
 
     /// The decider of a connection to a domain that the allowlist does not
-    /// hold, in enforce mode (`pent run`). Default: none.
+    /// hold (`pent run`). Default: none.
     pub decider: Option<Arc<dyn crate::DomainDecider>>,
-}
-
-/// The policy of the proxy.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum ProxyPolicy {
-    /// Allow only the domains on the allowlist.
-    #[default]
-    Enforce,
-    /// Allow each domain and emit an event for each request (watch mode).
-    /// The rule for destinations that are not public still applies, except
-    /// for `localhost` and a loopback address: watch mode lets the program
-    /// reach each port on the loopback of the host. The TLS
-    /// SNI and the HTTP `Host` header do not block a connection; the proxy
-    /// uses them only to name it.
-    Observe,
 }
 
 impl Default for ProxyConfig {
@@ -133,8 +111,6 @@ impl Default for ProxyConfig {
             proxy_bind_addr: LOCALHOST_ANY,
             upstream_dns: None,       // Use system resolvers
             domain_allowlist: vec![], // Populated from settings per-assistant
-            violation_tx: None,
-            policy: ProxyPolicy::Enforce,
             event_tx: None,
             decider: None,
             dns_ttl: std::time::Duration::from_secs(300),
@@ -143,7 +119,7 @@ impl Default for ProxyConfig {
             tcp_idle_timeout: std::time::Duration::from_secs(300),
             handshake_timeout: std::time::Duration::from_secs(10),
             private_destinations: PrivateDestinations::Deny,
-            localhost_ports: Vec::new(),
+            localhost_ports: LocalhostPorts::default(),
         }
     }
 }
@@ -282,7 +258,7 @@ impl ProxyHandle {
     ///
     /// The function sets each socket to nonblocking mode, converts it to a
     /// tokio type and starts the same accept loops as for the own listeners,
-    /// with the same policy, event channels and limits. Call it in the tokio
+    /// with the same policy, event channel and limits. Call it in the tokio
     /// runtime of the proxy. Connections that arrive before the call wait in
     /// the queue of the listener.
     ///
@@ -389,11 +365,11 @@ impl ProxyHandle {
         Arc::clone(&self.state.connections_accepted)
     }
 
-    /// The number of trace events and watch events that the proxy could not
-    /// deliver, because the receiver of the channel was closed.
+    /// The number of watch events that the proxy could not deliver,
+    /// because the receiver of the channel was closed.
     #[must_use]
-    pub fn dropped_trace_events(&self) -> u64 {
-        self.state.dropped_trace_events()
+    pub fn dropped_events(&self) -> u64 {
+        self.state.dropped_events()
     }
 
     /// Add a domain to the allowlist at runtime.
@@ -458,13 +434,9 @@ impl ProxyServer {
     /// ```
     pub fn new(config: ProxyConfig) -> Result<Self> {
         let state = Arc::new(
-            SharedState::try_with_violation_tx(
-                &config.domain_allowlist,
-                config.violation_tx.clone(),
-            )?
-            .with_policy(config.policy)
-            .with_event_tx(config.event_tx.clone())
-            .with_decider(config.decider.clone()),
+            SharedState::try_new(&config.domain_allowlist)?
+                .with_event_tx(config.event_tx.clone())
+                .with_decider(config.decider.clone()),
         );
         Ok(Self { config, state })
     }
@@ -1901,7 +1873,7 @@ mod tests {
                 .load(std::sync::atomic::Ordering::Relaxed),
             0
         );
-        assert_eq!(handle.dropped_trace_events(), 0);
+        assert_eq!(handle.dropped_events(), 0);
 
         handle.add_domain("*.added.example".to_string())?;
         let allowlist = handle.allowlist();
@@ -1982,24 +1954,25 @@ mod tests {
         Ok(())
     }
 
-    /// The handle reports the number of trace events that the proxy could
+    /// The handle reports the number of watch events that the proxy could
     /// not deliver.
     #[tokio::test]
-    async fn test_the_handle_reports_the_dropped_trace_events() -> TestResult {
+    async fn test_the_handle_reports_the_dropped_events() -> TestResult {
+        use crate::tests::dns_event;
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
         let config = ProxyConfig {
-            violation_tx: Some(tx),
+            event_tx: Some(tx),
             ..ProxyConfig::with_allowlist(vec!["allowed.example".to_string()])
         };
         let handle = ProxyServer::new(config)?.start_unbound()?;
 
-        handle.state.report_access("first".to_string());
-        assert_eq!(handle.dropped_trace_events(), 0);
+        handle.state.emit(dns_event("first.example"));
+        assert_eq!(handle.dropped_events(), 0);
 
         drop(rx);
-        handle.state.report_violation("second".to_string());
-        handle.state.report_access("third".to_string());
-        assert_eq!(handle.dropped_trace_events(), 2);
+        handle.state.emit(dns_event("second.example"));
+        handle.state.emit(dns_event("third.example"));
+        assert_eq!(handle.dropped_events(), 2);
         Ok(())
     }
 
