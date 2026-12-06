@@ -14,7 +14,7 @@
 //! worst case is a rule that is gone already.
 
 use pent_profile::{
-    format_date, safe, Forget, Forgotten, Message, Rejected, Rule, RuleKey, RuleSet,
+    format_date, safe, Forget, Forgotten, Message, Rejected, Rule, RuleKey, RulePath, RuleSet,
 };
 use pent_settings::{RuleStore, RuntimeDir};
 
@@ -186,10 +186,12 @@ fn list(store: &RuleStore) -> Result<(), CliError> {
     Ok(())
 }
 
-/// The rules of `key` for a run: its own rules, then the rules of each
-/// profile that it uses (`PLAN.md`, step 8.3), in the order of the links.
-/// Also each profile with the number of its rules, for the status. A
-/// profile with no file adds nothing.
+/// The rules of `key` for a run in the workspace `workspace`: its own
+/// rules, then the rules of each profile that it uses (`PLAN.md`, step
+/// 8.3), in the order of the links, each only when it holds in the
+/// workspace (`Rule::holds_in`, step 8.4). Also each profile with the
+/// number of its rules, for the status. A profile with no file adds
+/// nothing.
 ///
 /// # Errors
 /// Returns the error of a rule file, of a profile or of the file of the
@@ -199,11 +201,14 @@ pub(crate) fn run_rules(
     keys: &RuleStore,
     profiles: &RuleStore,
     key: &RuleKey,
+    workspace: Option<&RulePath>,
 ) -> Result<(RuleSet, Vec<(RuleKey, usize)>), CliError> {
     let mut rules = keys.load(key)?;
+    rules.rules.retain(|r| r.holds_in(workspace));
     let mut used = Vec::new();
     for profile in profiles.links()?.of(key) {
-        let set = profiles.load(profile)?;
+        let mut set = profiles.load(profile)?;
+        set.rules.retain(|r| r.holds_in(workspace));
         used.push((profile.clone(), set.rules.len()));
         rules.rules.extend(set.rules);
     }
@@ -316,6 +321,7 @@ mod tests {
             decision: Decision::Allow,
             source: Source::Human,
             created: SystemTime::UNIX_EPOCH + Duration::from_secs(1_795_348_800),
+            workspace: None,
         };
         assert_eq!(
             rule_text(12, &rule),
@@ -341,6 +347,7 @@ mod tests {
             decision,
             source: Source::Human,
             created: SystemTime::UNIX_EPOCH + Duration::from_secs(1_795_348_800),
+            workspace: None,
         }
     }
 
@@ -371,23 +378,38 @@ mod tests {
                 l.add(&key("cargo"), &key("safe"));
             })
             .unwrap();
-        let (set, used) = run_rules(&keys, &profiles, &key("cargo")).unwrap();
+        let (set, used) = run_rules(&keys, &profiles, &key("cargo"), None).unwrap();
         assert_eq!(set.key, key("cargo"));
         assert_eq!(set.rules, [own.clone(), reg.clone(), ssh.clone()]);
         assert_eq!(used, [(key("rust"), 1), (key("safe"), 1)]);
         // A key with no link gets only its own rules.
-        let (set, used) = run_rules(&keys, &profiles, &key("make")).unwrap();
+        let (set, used) = run_rules(&keys, &profiles, &key("make"), None).unwrap();
         assert!(set.rules.is_empty() && used.is_empty());
         // A change of the profile reaches the next run.
         let more = rule("/home/u/.rustup", Decision::Allow);
         profiles
             .update(&key("rust"), |s| s.rules.push(more.clone()))
             .unwrap();
-        let (set, _) = run_rules(&keys, &profiles, &key("cargo")).unwrap();
+        let (set, _) = run_rules(&keys, &profiles, &key("cargo"), None).unwrap();
         assert!(set.rules.contains(&more));
+        // A rule of a workspace holds only in that workspace, also in a
+        // profile.
+        let app = RulePath::new("/srv/app").unwrap();
+        let mut here = rule("/srv/app/target", Decision::Allow);
+        here.workspace = Some(app.clone());
+        profiles
+            .update(&key("rust"), |s| s.rules.push(here.clone()))
+            .unwrap();
+        let (set, _) = run_rules(&keys, &profiles, &key("cargo"), Some(&app)).unwrap();
+        assert!(set.rules.contains(&here));
+        let other = RulePath::new("/srv/other").unwrap();
+        let (set, _) = run_rules(&keys, &profiles, &key("cargo"), Some(&other)).unwrap();
+        assert!(!set.rules.contains(&here) && set.rules.contains(&own));
+        let (set, _) = run_rules(&keys, &profiles, &key("cargo"), None).unwrap();
+        assert!(!set.rules.contains(&here));
         // A profile that pent cannot read stops the run.
         std::fs::write(profiles.path(&key("safe")), "not toml [").unwrap();
-        assert!(run_rules(&keys, &profiles, &key("cargo")).is_err());
+        assert!(run_rules(&keys, &profiles, &key("cargo"), None).is_err());
     }
 
     #[test]

@@ -71,6 +71,11 @@ pub(crate) struct AnswerArgs {
     /// answer holds only for the runs that wait now
     #[arg(long)]
     pub remember: bool,
+
+    /// With --remember: keep the rule only for the workspace of the run
+    /// of the question (`remember here`)
+    #[arg(long, requires = "remember")]
+    pub here: bool,
 }
 
 #[derive(Args)]

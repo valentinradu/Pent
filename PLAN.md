@@ -1,6 +1,6 @@
 # Plan: the new pent
 
-**Cursor: step 8.4 (the context of a rule).** Steps with `[x]` are done. Work on the branch `next`,
+**Cursor: step 9.1 (remove the old flow).** Steps with `[x]` are done. Work on the branch `next`,
 one commit for each step, and move this cursor when a step is done.
 
 **The way of work.** One commit for each step. Then the user runs
@@ -998,7 +998,7 @@ the user, 2026-11-29).
     with `remember`), not from the events of a run. Claims RF-12 to
     RF-15. The fuzz target `rule_file` covers the parser of a profile; the
     file of the links is serde with typed names, with no target.
-- [ ] **8.4 The context of a rule.** (Audit 7.9: nothing in a rule holds a
+- [x] **8.4 The context of a rule.** (Audit 7.9: nothing in a rule holds a
   context today; the inputs exist: the workspace of the flags and the
   command line of the hold; `repo_root` of `summary.rs` finds a git root.)
   A rule holds for a key and a context,
@@ -1008,6 +1008,22 @@ the user, 2026-11-29).
     or a shell), the command line.
   - Design first (`docs/design/pent.md`), then the rule file, the
     decision chain, and a new run of the fuzz target `rule_file`.
+  - Decision of the agent, for the review of the user (2026-12-06): the
+    context is the workspace of the run: the directory of `-w`, else the
+    git root above the working directory, else the working directory. A
+    new scope `remember here` writes it into the rule; `remember` keeps
+    its meaning (each workspace). The parent program and the command line
+    are not a context: the program chooses them.
+  - Done (2026-12-06): `Rule::workspace` and `holds_in`; the field
+    `workspace` of a rule entry; `Scope::RememberHere`; the workspace in
+    `Hold::Run` and `SessionInfo`; pentd writes the workspace of the run of
+    the question, and a new rule replaces only a rule of the same target
+    and workspace; `pent run` keeps only the rules of its workspace, also
+    of its profiles; `pent monitor` (`s` has three places, and the details
+    name the workspace); `pent allow --remember --here`. Claims RF-16,
+    PR-16, QU-18, RN-33. The fuzz run of `rule_file` is not done (the
+    user runs fuzz only on request): its record and the one of
+    `protocol_line` are stale until step 10.2.
 
 ## Phase 9: remove the old flow
 

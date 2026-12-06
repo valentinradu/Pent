@@ -85,11 +85,13 @@ fn hold_pentd(
     key: &RuleKey,
     command: &[String],
     home: Option<&Path>,
+    workspace: Option<&pent_profile::RulePath>,
 ) -> Option<crate::daemon::client::Session> {
     let hold = pent_profile::Hold::Run {
         key: key.clone(),
         command: command.to_vec(),
         home: home.and_then(|h| pent_profile::RulePath::new(h.to_path_buf()).ok()),
+        workspace: workspace.cloned(),
     };
     let runtime = pent_settings::RuntimeDir::from_env();
     match crate::daemon::client::Session::connect(&runtime, hold) {
@@ -115,10 +117,13 @@ pub(crate) async fn run(args: RunArgs, cwd: PathBuf) -> Result<(), CliError> {
         .as_deref()
         .map(|dir| resolve_workspace(dir, &cwd))
         .transpose()?;
+    // The context of the rules (design, section 12).
+    let rule_workspace = workspace_of_run(workspace.as_deref(), &cwd);
     let (rules, profiles) = super::rules::run_rules(
         &RuleStore::open_default()?,
         &RuleStore::open_profiles()?,
         &key,
+        rule_workspace.as_ref(),
     )?;
     for (profile, count) in profiles {
         ui::status(
@@ -159,6 +164,7 @@ pub(crate) async fn run(args: RunArgs, cwd: PathBuf) -> Result<(), CliError> {
             &key,
             &args.command,
             other_home(dirs::home_dir().as_deref(), run_home.as_deref()),
+            rule_workspace.as_ref(),
         ),
     ));
     // `agent.sock` (design, section 9): the agent reads the refusals of the
@@ -427,6 +433,23 @@ pub(crate) async fn run(args: RunArgs, cwd: PathBuf) -> Result<(), CliError> {
 /// # Errors
 /// `CliError::Workspace` when the path does not exist or is not a
 /// directory.
+/// The workspace of the run for the rules (`docs/design/pent.md`, section
+/// 12): the directory of `-w` (`workspace`, resolved), else the root of the
+/// git repository above the working directory `cwd`, else `cwd`, with its
+/// links resolved. `None` when the path is not a valid rule path.
+fn workspace_of_run(workspace: Option<&Path>, cwd: &Path) -> Option<pent_profile::RulePath> {
+    let base = match workspace {
+        Some(dir) => dir.to_path_buf(),
+        None => {
+            let real = std::fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
+            real.ancestors()
+                .find(|dir| dir.join(".git").exists())
+                .map_or_else(|| real.clone(), Path::to_path_buf)
+        }
+    };
+    pent_profile::RulePath::new(base).ok()
+}
+
 fn resolve_workspace(dir: &Path, cwd: &Path) -> Result<PathBuf, CliError> {
     let path = cwd.join(pent_settings::expand_home(dir));
     let fail = |source| CliError::Workspace {
@@ -993,6 +1016,29 @@ mod tests {
     use super::*;
 
     // ── resolve_workspace ────────────────────────────────────────────────────
+
+    #[test]
+    fn the_workspace_of_a_run_is_the_flag_the_git_root_or_the_directory() {
+        let root = tempfile::tempdir().unwrap();
+        let base = std::fs::canonicalize(root.path()).unwrap();
+        let repo = base.join("repo");
+        let deep = repo.join("src/lib");
+        std::fs::create_dir_all(&deep).unwrap();
+        std::fs::create_dir(repo.join(".git")).unwrap();
+        let plain = base.join("plain");
+        std::fs::create_dir(&plain).unwrap();
+        let ws = |flag: Option<&Path>, cwd: &Path| {
+            workspace_of_run(flag, cwd).map(|w| w.as_path().to_path_buf())
+        };
+        assert_eq!(ws(None, &deep), Some(repo.clone()));
+        assert_eq!(ws(None, &plain), Some(plain.clone()));
+        // The flag wins over the git root.
+        assert_eq!(ws(Some(&deep), &deep), Some(deep.clone()));
+        // A link to the directory gives the directory.
+        let link = base.join("link");
+        std::os::unix::fs::symlink(&deep, &link).unwrap();
+        assert_eq!(ws(None, &link), Some(repo));
+    }
 
     #[test]
     fn the_workspace_resolves_against_the_cwd_and_must_be_a_directory(

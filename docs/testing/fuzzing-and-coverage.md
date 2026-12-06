@@ -161,6 +161,12 @@ Step 8.1 adds the field `context` to `Ask` (`context.rs`), with its limits;
 `protocol_line` did not run with it. The record of `protocol_line` stays
 stale.
 
+Step 8.4 adds the field `workspace` to a rule entry, the scope
+`remember_here`, and the workspace of `Hold::Run` and of `SessionInfo`.
+The plan asked for a new run of `rule_file` in this step; the user runs a
+fuzz target only on request, so the records of `rule_file` and
+`protocol_line` are stale until step 10.2.
+
 The third review of step 7.1b moved the reader of the reply from
 `pent-proxy` into `pent` (`advisor/http.rs`), with its target, and added
 `is_complete` (now `ReplyEnd`), which `advisor_reply` does not read yet: the record of

@@ -49,6 +49,7 @@ impl Answers {
             decision: verdict.decision,
             source: verdict.source,
             created: SystemTime::now(),
+            workspace: None,
         });
         self.questions.push(verdict.id);
     }
@@ -827,6 +828,7 @@ impl FlagLists<'_> {
             decision: Decision::Allow,
             source: Source::Human,
             created: now,
+            workspace: None,
         };
         let paths = |p: &Path| -> Vec<RulePath> {
             let p = pent_settings::expand_home(p);
@@ -1089,6 +1091,7 @@ fn file_held_back(
             decision: Decision::Allow,
             source: Source::Human,
             created: SystemTime::UNIX_EPOCH,
+            workspace: None,
         };
         if !rules.is_whole(&same_width) {
             return Some(HeldBack::Hole);
@@ -1147,6 +1150,7 @@ mod tests {
             decision,
             source: Source::Human,
             created: SystemTime::UNIX_EPOCH,
+            workspace: None,
         }
     }
 

@@ -195,10 +195,26 @@ fn detail_lines(model: &Model) -> Vec<Line<'static>> {
     }
     lines.extend(width_lines(model, question));
     let scope = match model.scope() {
-        Scope::Run => "[this run]  remember",
-        Scope::Remember => " this run  [remember]",
+        Scope::Run => "[this run]  remember   remember here",
+        Scope::Remember => " this run  [remember]  remember here",
+        Scope::RememberHere => " this run   remember  [remember here]",
     };
     lines.push(Line::raw(format!("scope  {scope}")));
+    if model.scope() == Scope::RememberHere {
+        let here = model
+            .session(ask.session)
+            .and_then(|s| s.workspace.as_ref())
+            .map_or_else(
+                || "the run has no workspace: pentd keeps no rule".to_string(),
+                |w| {
+                    format!(
+                        "the rule holds only in {}",
+                        safe(&w.as_path().to_string_lossy())
+                    )
+                },
+            );
+        lines.push(Line::raw(format!("here   {here}")));
+    }
     lines.push(Line::raw(format!(
         "resolves: allow {}, deny {} of the open questions of {}",
         model.covered(Decision::Allow),
@@ -371,6 +387,7 @@ mod tests {
     fn the_questions_show_by_key_with_the_menu_of_the_selected_one() {
         let mut model = Model::default();
         model.apply(Message::Session(SessionInfo {
+            workspace: None,
             id: SessionId(1),
             key: "claude".parse().unwrap(),
             command: vec!["claude".into(), "\u{1b}[2J".into()],
@@ -416,6 +433,44 @@ mod tests {
         assert!(text.contains("    222224  read /h/r/b"), "{text}");
         assert!(
             text.contains("group: tree: read /h/r/**; A allows, D denies 2 open questions"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn remember_here_names_the_workspace_of_the_run() {
+        let mut model = Model::default();
+        model.apply(Message::Session(SessionInfo {
+            id: SessionId(1),
+            key: "cargo".parse().unwrap(),
+            command: vec!["cargo".into()],
+            live: true,
+            workspace: Some(pent_profile::RulePath::new("/srv/app").unwrap()),
+        }));
+        model.apply(Message::Question(read(1, "cargo", "/h/r/a", "/h/r")));
+        model.key(Key::Char('s'));
+        model.key(Key::Char('s'));
+        let text = screen(&model, 100, 24);
+        assert!(
+            text.contains("scope   this run   remember  [remember here]"),
+            "{text}"
+        );
+        assert!(
+            text.contains("here   the rule holds only in /srv/app"),
+            "{text}"
+        );
+        // The third press goes back to this run.
+        model.key(Key::Char('s'));
+        assert_eq!(model.scope(), Scope::Run);
+        // A run with no workspace: pentd keeps no rule, and the screen
+        // says so.
+        let mut model = Model::default();
+        model.apply(Message::Question(read(1, "cargo", "/h/r/a", "/h/r")));
+        model.key(Key::Char('s'));
+        model.key(Key::Char('s'));
+        let text = screen(&model, 100, 24);
+        assert!(
+            text.contains("here   the run has no workspace: pentd keeps no rule"),
             "{text}"
         );
     }
@@ -545,6 +600,7 @@ mod tests {
                 source: pent_profile::Source::Human,
                 created: std::time::SystemTime::UNIX_EPOCH
                     + std::time::Duration::from_secs(1_795_348_800),
+                workspace: None,
             }]),
         }]);
         let text = screen(&model, 120, 12);

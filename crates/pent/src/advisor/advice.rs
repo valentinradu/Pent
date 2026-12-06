@@ -220,6 +220,7 @@ mod tests {
             decision: pent_profile::Decision::Allow,
             source: pent_profile::Source::Human,
             created: std::time::SystemTime::UNIX_EPOCH,
+            workspace: None,
         };
         let with_rules = Case {
             rules: std::slice::from_ref(&rule),

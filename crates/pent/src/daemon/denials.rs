@@ -21,7 +21,9 @@
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
-use pent_profile::{Denial, Event, Message, RuleKey, SessionId, SessionInfo, MAX_LINE_LEN};
+use pent_profile::{
+    Denial, Event, Message, RuleKey, RulePath, SessionId, SessionInfo, MAX_LINE_LEN,
+};
 
 /// The most refusals that pentd keeps for one session.
 pub(crate) const MAX_PER_SESSION: usize = 128;
@@ -46,6 +48,8 @@ struct Log {
     key: RuleKey,
     /// The command line of the run. It is untrusted text.
     command: Vec<String>,
+    /// The workspace of the run, for a rule of the scope `remember here`.
+    workspace: Option<RulePath>,
     /// The refusals.
     events: VecDeque<Event>,
     /// The last events of each kind.
@@ -63,20 +67,32 @@ pub(crate) struct Denials {
 }
 
 impl Denials {
-    /// Start the log of the session `session` with the key `key` and the
-    /// command line `command`.
-    pub(crate) fn start(&mut self, session: SessionId, key: RuleKey, command: Vec<String>) {
+    /// Start the log of the session `session` with the key `key`, the
+    /// command line `command` and the workspace `workspace`.
+    pub(crate) fn start(
+        &mut self,
+        session: SessionId,
+        key: RuleKey,
+        command: Vec<String>,
+        workspace: Option<RulePath>,
+    ) {
         self.logs.retain(|(id, _)| *id != session);
         self.logs.push((
             session,
             Log {
                 key,
                 command,
+                workspace,
                 events: VecDeque::new(),
                 recent: VecDeque::new(),
                 ended: None,
             },
         ));
+    }
+
+    /// The workspace of the session `session`, while pentd knows it.
+    pub(crate) fn workspace(&self, session: SessionId) -> Option<RulePath> {
+        self.log(session).and_then(|log| log.workspace.clone())
     }
 
     /// The session `session`, as pentd tells it to a watcher.
@@ -213,6 +229,7 @@ fn info(id: SessionId, log: &Log) -> SessionInfo {
         key: log.key.clone(),
         command: log.command.clone(),
         live: log.ended.is_none(),
+        workspace: log.workspace.clone(),
     }
 }
 
@@ -245,7 +262,7 @@ mod tests {
     #[test]
     fn only_a_refusal_is_kept_with_the_number_of_its_session() {
         let mut d = Denials::default();
-        d.start(SessionId(1), key("cargo"), vec![]);
+        d.start(SessionId(1), key("cargo"), vec![], None);
         d.record(SessionId(1), event(1, DecidedBy::Rule(Decision::Allow)));
         d.record(SessionId(1), event(2, DecidedBy::Rule(Decision::Deny)));
         d.record(SessionId(1), event(3, DecidedBy::Hidden));
@@ -266,7 +283,7 @@ mod tests {
     #[test]
     fn a_session_keeps_its_newest_refusals() {
         let mut d = Denials::default();
-        d.start(SessionId(1), key("cargo"), vec![]);
+        d.start(SessionId(1), key("cargo"), vec![], None);
         let total = i64::try_from(MAX_PER_SESSION).unwrap() + 5;
         for t in 0..total {
             d.record(SessionId(1), event(t, DecidedBy::Hidden));
@@ -281,8 +298,8 @@ mod tests {
     fn an_ended_session_stays_for_its_time() {
         let mut d = Denials::default();
         let start = Instant::now();
-        d.start(SessionId(1), key("cargo"), vec![]);
-        d.start(SessionId(2), key("node"), vec![]);
+        d.start(SessionId(1), key("cargo"), vec![], None);
+        d.start(SessionId(2), key("node"), vec![], None);
         d.record(SessionId(1), event(1, DecidedBy::Hidden));
         d.end(SessionId(1), start);
         d.expire(start + ENDED_TTL - Duration::from_secs(1));
@@ -298,9 +315,9 @@ mod tests {
         let mut d = Denials::default();
         let start = Instant::now();
         let total = u64::try_from(MAX_ENDED).unwrap() + 2;
-        d.start(SessionId(1000), key("live"), vec![]);
+        d.start(SessionId(1000), key("live"), vec![], None);
         for id in 0..total {
-            d.start(SessionId(id), key("cargo"), vec![]);
+            d.start(SessionId(id), key("cargo"), vec![], None);
             d.end(SessionId(id), start + Duration::from_secs(id));
         }
         assert!(d.list(Some(SessionId(0))).is_none());
@@ -313,8 +330,8 @@ mod tests {
     #[test]
     fn the_list_of_each_session_follows_the_starts_not_the_codes() {
         let mut d = Denials::default();
-        d.start(SessionId(2), key("node"), vec![]);
-        d.start(SessionId(1), key("cargo"), vec![]);
+        d.start(SessionId(2), key("node"), vec![], None);
+        d.start(SessionId(1), key("cargo"), vec![], None);
         d.record(SessionId(1), event(10, DecidedBy::Hidden));
         d.record(SessionId(2), event(20, DecidedBy::Hidden));
         d.record(SessionId(1), event(11, DecidedBy::Hidden));
@@ -328,6 +345,7 @@ mod tests {
             SessionId(1),
             key("cargo"),
             vec!["cargo".into(), "build".into()],
+            None,
         );
         d.record(SessionId(1), event(1, DecidedBy::Rule(Decision::Deny)));
         let total = i64::try_from(MAX_RECENT).unwrap() + 10;
@@ -352,8 +370,8 @@ mod tests {
     #[test]
     fn a_session_info_names_its_key_command_and_state() {
         let mut d = Denials::default();
-        d.start(SessionId(1), key("cargo"), vec!["cargo".into()]);
-        d.start(SessionId(2), key("node"), vec![]);
+        d.start(SessionId(1), key("cargo"), vec!["cargo".into()], None);
+        d.start(SessionId(2), key("node"), vec![], None);
         d.end(SessionId(1), Instant::now());
         let infos = d.sessions();
         assert_eq!(infos.len(), 2);
@@ -388,7 +406,7 @@ mod tests {
     #[test]
     fn an_event_too_long_for_a_denial_line_is_not_kept() {
         let mut d = Denials::default();
-        d.start(SessionId(1), key("cargo"), vec![]);
+        d.start(SessionId(1), key("cargo"), vec![], None);
         let mut long = event(1, DecidedBy::Hidden);
         let base = Message::Event(long.clone()).encode_line().unwrap().len();
         long.program = "a".repeat(MAX_LINE_LEN - base);

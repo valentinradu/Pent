@@ -881,6 +881,7 @@ mod tests {
                         decision: Decision::Allow,
                         source: Source::Human,
                         created: std::time::SystemTime::UNIX_EPOCH,
+                        workspace: None,
                     }],
                 };
                 assert_eq!(

@@ -563,7 +563,12 @@ impl Hub {
             return;
         }
         *role = match hold {
-            Hold::Run { key, command, home } => {
+            Hold::Run {
+                key,
+                command,
+                home,
+                workspace,
+            } => {
                 // The run read the settings at its start: so does pentd.
                 self.reload_classes();
                 // A run with another home gets its classes one time here,
@@ -582,7 +587,7 @@ impl Hub {
                     state.sessions.contains_key(&id) || state.denials.knows(id)
                 }));
                 state.sessions.insert(id, outbox.clone());
-                state.denials.start(id, key.clone(), command);
+                state.denials.start(id, key.clone(), command, workspace);
                 if let Some(info) = state.denials.info(id) {
                     broadcast(&mut state.watchers, &Batch::of(&Message::Session(info)));
                 }
@@ -821,9 +826,21 @@ impl Hub {
     /// `remember`.
     async fn apply(&self, outbox: &Outbox, plan: Plan, answerer: Answerer) {
         let answer_id = plan.id;
+        // `remember here` needs the workspace of the run of the question;
+        // without it, pentd keeps no rule, and the answer holds for this
+        // run (`rule_not_kept`).
+        let workspace = match plan.scope {
+            Scope::RememberHere => self.lock().denials.workspace(plan.session),
+            Scope::Run | Scope::Remember => None,
+        };
         let scope = match plan.scope {
-            Scope::Remember if self.write_rule(&plan).await => Scope::Remember,
-            Scope::Remember | Scope::Run => Scope::Run,
+            Scope::Remember if self.write_rule(&plan, None).await => Scope::Remember,
+            Scope::RememberHere
+                if workspace.is_some() && self.write_rule(&plan, workspace).await =>
+            {
+                Scope::RememberHere
+            }
+            Scope::Remember | Scope::RememberHere | Scope::Run => Scope::Run,
         };
         let mut state = self.lock();
         let verdicts = state.queue.resolve(&plan, scope);
@@ -898,12 +915,15 @@ impl Hub {
     /// Write the rule of `plan` in the rule file of its key, outside the
     /// threads of the runtime. A rule for the same target takes the place of
     /// the old one. Returns true when the rule is in the file.
-    async fn write_rule(&self, plan: &Plan) -> bool {
-        self.write_rules(&plan.key, vec![plan.rule()]).await
+    async fn write_rule(&self, plan: &Plan, workspace: Option<pent_profile::RulePath>) -> bool {
+        self.write_rules(&plan.key, vec![plan.rule(workspace)])
+            .await
     }
 
     /// Write `rules` into the rule file of `key`, in one update. A rule
-    /// replaces a rule of the same target. The caller holds `writes`.
+    /// replaces a rule of the same target and the same workspace, so a rule
+    /// of one workspace never removes the rule of another one or the rule
+    /// of each workspace. The caller holds `writes`.
     async fn write_rules(&self, key: &RuleKey, rules: Vec<Rule>) -> bool {
         let Some(store) = self.rules.clone() else {
             tracing::warn!("pentd cannot find the rule files; the answer is not kept");
@@ -913,7 +933,8 @@ impl Hub {
         let write = tokio::task::spawn_blocking(move || {
             store.update(&file_key, |set| {
                 for rule in rules {
-                    set.rules.retain(|r| r.target != rule.target);
+                    set.rules
+                        .retain(|r| r.target != rule.target || r.workspace != rule.workspace);
                     set.rules.push(rule);
                 }
             })
@@ -946,6 +967,7 @@ impl Hub {
             state.denials.end(id, now);
             if let Some(info) = info {
                 let ended = Message::Session(SessionInfo {
+                    workspace: None,
                     live: false,
                     ..info
                 });
@@ -1054,7 +1076,7 @@ fn answer_end(
 ) -> AnswerEnd {
     let named = verdicts.iter().any(|(_, v)| v.id == id);
     match (named, holds) {
-        (false, Scope::Remember) => AnswerEnd::GoneButKept,
+        (false, Scope::Remember | Scope::RememberHere) => AnswerEnd::GoneButKept,
         (false, Scope::Run) => AnswerEnd::Gone,
         (true, _) if asked != holds => AnswerEnd::NotKept,
         (true, _) => AnswerEnd::Verdicts,
@@ -1134,6 +1156,7 @@ mod tests {
         let (session, _rx, _c) = Outbox::new();
         let mut role = Role::Client;
         let hold = Hold::Run {
+            workspace: None,
             key: "cargo".parse().unwrap(),
             command: vec!["cargo".into()],
             home: None,
@@ -1214,6 +1237,7 @@ mod tests {
         let (session, mut rx, _c) = Outbox::new();
         let mut role = Role::Client;
         let hold = Hold::Run {
+            workspace: None,
             key: "cargo".parse().unwrap(),
             command: vec![],
             home: None,
@@ -1337,6 +1361,7 @@ mod tests {
         let (session, mut rx, _c) = Outbox::new();
         let mut role = Role::Client;
         let hold = Hold::Run {
+            workspace: None,
             key: "cargo".parse().unwrap(),
             command: vec![],
             home: None,
@@ -1462,6 +1487,7 @@ mod tests {
         let (session, mut rx, _c) = Outbox::new();
         let mut role = Role::Client;
         let hold = Hold::Run {
+            workspace: None,
             key: "cargo".parse().unwrap(),
             command: vec!["cargo".into(), "build".into()],
             home: None,
@@ -1515,6 +1541,7 @@ mod tests {
         let (session, mut rx, _c) = Outbox::new();
         let mut role = Role::Client;
         let hold = Hold::Run {
+            workspace: None,
             key: "cargo".parse().unwrap(),
             command: vec![],
             home: None,
@@ -1550,6 +1577,7 @@ mod tests {
             let (session, _rx, _c) = Outbox::new();
             let mut role = Role::Client;
             let hold = Hold::Run {
+                workspace: None,
                 key: "cargo".parse().unwrap(),
                 command: vec![],
                 home: home.map(|h| pent_profile::RulePath::new(h).unwrap()),
@@ -1575,6 +1603,7 @@ mod tests {
                 let (session, mut rx, _c) = Outbox::new();
                 let mut role = Role::Client;
                 let hold = Hold::Run {
+                    workspace: None,
                     key: "cargo".parse().unwrap(),
                     command: vec![],
                     home: home.map(|h| pent_profile::RulePath::new(h).unwrap()),
@@ -1836,6 +1865,7 @@ mod tests {
         let (session, _rx, _c) = Outbox::new();
         let mut role = Role::Client;
         let hold = Hold::Run {
+            workspace: None,
             key: "cargo".parse().unwrap(),
             command: vec![],
             home: None,

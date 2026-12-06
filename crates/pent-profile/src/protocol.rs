@@ -381,6 +381,10 @@ pub enum Hold {
         /// field can only make a class stricter.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         home: Option<RulePath>,
+        /// The workspace of the run, for a rule of the scope `remember
+        /// here`. `pent run` finds it outside the sandbox.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        workspace: Option<RulePath>,
     },
 }
 
@@ -430,6 +434,18 @@ pub enum Scope {
     Run,
     /// This run and each later run: pentd writes a rule.
     Remember,
+    /// This run and each later run in the same workspace: pentd writes a
+    /// rule with the workspace of the run (`docs/design/pent.md`, section
+    /// 12).
+    RememberHere,
+}
+
+impl Scope {
+    /// Return true if the scope keeps a rule for later runs.
+    #[must_use]
+    pub const fn keeps_rule(self) -> bool {
+        matches!(self, Self::Remember | Self::RememberHere)
+    }
 }
 
 /// The answer to a question.
@@ -554,6 +570,9 @@ pub struct SessionInfo {
     pub command: Vec<String>,
     /// True while the run lasts.
     pub live: bool,
+    /// The workspace of the run, when it has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<RulePath>,
 }
 
 /// pentd dropped events for a watcher that fell behind.
@@ -1023,6 +1042,7 @@ mod tests {
             |s: &str| -> Request { Request::Domain(s.parse().unwrap_or_else(|e| panic!("{e}"))) };
         vec![
             Message::Hold(Hold::Run {
+                workspace: None,
                 key: "cargo".parse().unwrap_or_else(|e| panic!("{e}")),
                 command: vec!["cargo".into(), "build".into(), "\n".into()],
                 home: Some(RulePath::new("/srv/alt").unwrap_or_else(|e| panic!("{e}"))),
@@ -1115,6 +1135,7 @@ mod tests {
                 count: 2,
             }),
             Message::Session(SessionInfo {
+                workspace: None,
                 id: SessionId(4),
                 key: "cargo".parse().unwrap_or_else(|e| panic!("{e}")),
                 command: vec!["cargo".into(), "\u{1b}[2J".into()],
@@ -1154,6 +1175,7 @@ mod tests {
              \"scope\":\"remember\",\"source\":\"human\"}}}\n"
         );
         let hold = Message::Hold(Hold::Run {
+            workspace: None,
             key: "cargo".parse().unwrap_or_else(|e| panic!("{e}")),
             command: vec![],
             home: None,

@@ -87,13 +87,15 @@ pub(crate) struct Plan {
 }
 
 impl Plan {
-    /// The rule of the answer.
-    pub(crate) fn rule(&self) -> Rule {
+    /// The rule of the answer, for the workspace `workspace` (`None`: each
+    /// workspace).
+    pub(crate) fn rule(&self, workspace: Option<pent_profile::RulePath>) -> Rule {
         Rule {
             target: self.target.clone(),
             decision: self.decision,
             source: self.source,
             created: SystemTime::now(),
+            workspace,
         }
     }
 
@@ -314,7 +316,7 @@ impl Queue {
         let verdicts = self.resolve(&plan, plan.scope);
         Ok(Resolution {
             key: plan.key.clone(),
-            rule: (plan.scope == Scope::Remember).then(|| plan.rule()),
+            rule: (plan.scope == Scope::Remember).then(|| plan.rule(None)),
             verdicts,
         })
     }
@@ -519,6 +521,7 @@ fn covering_set(key: &RuleKey, target: &Target, decision: Decision) -> RuleSet {
             decision,
             source: Source::Human,
             created: SystemTime::UNIX_EPOCH,
+            workspace: None,
         }],
     }
 }
@@ -594,6 +597,31 @@ mod tests {
     /// consult cannot replace the advice that read the reason of the
     /// agent, but an old advice shows while the newer consult runs, and
     /// stays when the newer one fails.
+    /// `remember here` resolves only the questions of the same run, as
+    /// `this run`: a run in another workspace must not get the answer.
+    #[test]
+    fn remember_here_resolves_only_the_same_run() {
+        let target = Target::File {
+            kind: FileKind::Read,
+            width: PathWidth::Subtree(path("/home/u")),
+        };
+        let key = key("cargo");
+        let mut other = read("/home/u/b");
+        other.key = key.clone();
+        other.session = SessionId(2);
+        let mut same = other.clone();
+        same.session = S1;
+        for (scope, resolves_other) in [
+            (Scope::Run, false),
+            (Scope::RememberHere, false),
+            (Scope::Remember, true),
+        ] {
+            let answer = Resolving::new(&key, S1, &target, Decision::Allow, scope);
+            assert!(answer.resolves(&same), "{scope:?}");
+            assert_eq!(answer.resolves(&other), resolves_other, "{scope:?}");
+        }
+    }
+
     #[test]
     fn a_question_can_lose_its_context_in_the_queue() {
         let mut q = Queue::default();

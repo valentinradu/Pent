@@ -31,10 +31,10 @@ pub(crate) async fn answer(args: &AnswerArgs, decision: Decision) -> Result<(), 
     if let Some(socket) = crate::agent::agent_socket() {
         return agent_deny(&socket, args, id, decision).await;
     }
-    let scope = if args.remember {
-        Scope::Remember
-    } else {
-        Scope::Run
+    let scope = match (args.remember, args.here) {
+        (true, true) => Scope::RememberHere,
+        (true, false) => Scope::Remember,
+        (false, _) => Scope::Run,
     };
     let request = Message::Answer(Answer {
         id,
@@ -78,6 +78,7 @@ pub(crate) fn verdict_text(verdict: &Verdict) -> String {
     let scope = match verdict.scope {
         Scope::Run => "this run",
         Scope::Remember => "remembered",
+        Scope::RememberHere => "remembered in the workspace of the run",
     };
     format!(
         "question {}: {} {} ({scope})",

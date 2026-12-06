@@ -439,6 +439,18 @@ command = ["sh", "-c", "notify-send -A open=Open pent \"$PENT_PENDING programs n
   reaches each key that uses it. The profiles are rule files in
   `~/.local/state/pent/profiles/`, and the links are in `.uses.toml` there.
   pentd never writes them. The sandbox cannot reach them (the pent class).
+- **The context of a rule: the workspace.** The same program can need
+  other access in another project. A rule can hold a workspace: then it
+  holds only for a run in that workspace. A rule with no workspace holds
+  for each run of its key. The workspace of a run is the directory of
+  `-w` when the run has one, else the root of the git repository above
+  the working directory, else the working directory, with its links
+  resolved. `pent run` finds it at the start, outside the sandbox, so the
+  program cannot choose it. The answer has three scopes: `this run`,
+  `remember` (each workspace) and `remember here` (the workspace of the
+  run). A run reads only the rules with no workspace or with its own, also
+  in its profiles. A rule with a workspace replaces only a rule of the
+  same target and the same workspace.
 - **The old profiles** of version 0.2.x are not used. Each program starts
   from the base.
 
@@ -448,7 +460,7 @@ command = ["sh", "-c", "notify-send -A open=Open pent \"$PENT_PENDING programs n
 |---|---|
 | `pent run [-w[=DIR]] [FLAGS] -- CMD` | Run a command. The flags are answers in advance for this run. |
 | `pent monitor` | Answer the questions. |
-| `pent allow ID`, `pent deny ID` | Answer one question from a script. `ID` is a code of 6 characters, for example `k3m9tx`. `--width N` names the target in the menu (the default 0 is the exact target), and `--remember` keeps the answer as a rule. |
+| `pent allow ID`, `pent deny ID` | Answer one question from a script. `ID` is a code of 6 characters, for example `k3m9tx`. `--width N` names the target in the menu (the default 0 is the exact target), `--remember` keeps the answer as a rule, and `--remember --here` keeps it only for the workspace of the run (section 12). |
 | `pent questions` | List the open questions with their menus (`--json` for a script). |
 | `pent denials [SESSION]` | Show the denials of a session, or of each session. pentd keeps them in memory, for 5 minutes after the end of the session. |
 | `pent rules list`, `pent rules show KEY`, `pent rules forget KEY [RULE]` | Read and change the rules. `show` numbers the rules, and `forget` takes that number. `forget` goes through pentd. |

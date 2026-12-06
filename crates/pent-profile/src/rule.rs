@@ -525,6 +525,23 @@ pub struct Rule {
     pub source: Source,
     /// When the rule was made.
     pub created: SystemTime,
+    /// The workspace where the rule holds (`docs/design/pent.md`, section
+    /// 12), or `None` for each workspace.
+    pub workspace: Option<RulePath>,
+}
+
+impl Rule {
+    /// Return true if the rule holds for a run in the workspace
+    /// `workspace`: a rule with no workspace holds for each run, and a rule
+    /// with a workspace only for a run in the same one. A run with no
+    /// workspace gets only the rules with none.
+    #[must_use]
+    pub fn holds_in(&self, workspace: Option<&RulePath>) -> bool {
+        match &self.workspace {
+            None => true,
+            Some(own) => workspace == Some(own),
+        }
+    }
 }
 
 /// How specific a match is. A larger value wins.
@@ -750,6 +767,7 @@ mod tests {
             decision,
             source: Source::Human,
             created: SystemTime::UNIX_EPOCH,
+            workspace: None,
         }
     }
 
@@ -776,6 +794,20 @@ mod tests {
             key: "claude".parse()?,
             rules,
         })
+    }
+
+    #[test]
+    fn a_rule_holds_in_its_workspace_or_everywhere() -> TestResult {
+        let mut rule = rule(Target::Localhost(NonZeroU16::MIN), Decision::Allow);
+        let app = path("/home/u/app")?;
+        assert!(rule.holds_in(None) && rule.holds_in(Some(&app)));
+        rule.workspace = Some(app.clone());
+        assert!(rule.holds_in(Some(&app)));
+        assert!(!rule.holds_in(Some(&path("/home/u/other")?)));
+        // A directory below the workspace is another workspace.
+        assert!(!rule.holds_in(Some(&path("/home/u/app/sub")?)));
+        assert!(!rule.holds_in(None));
+        Ok(())
     }
 
     #[test]

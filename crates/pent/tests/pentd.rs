@@ -1480,8 +1480,19 @@ mod queue {
 
         /// A session of `pent run` with the key `key`.
         pub(super) fn session(rt: &Runtime, key: &str) -> Result<Self, common::e2e::BoxError> {
+            Self::session_in(rt, key, None)
+        }
+
+        /// A session of `pent run` with the key `key` in the workspace
+        /// `workspace`.
+        pub(super) fn session_in(
+            rt: &Runtime,
+            key: &str,
+            workspace: Option<&str>,
+        ) -> Result<Self, common::e2e::BoxError> {
             let mut client = Self::connect(rt)?;
             client.send(Message::Hold(Hold::Run {
+                workspace: workspace.map(pent_profile::RulePath::new).transpose()?,
                 key: key.parse()?,
                 command: vec![key.to_string()],
                 home: None,
@@ -1600,6 +1611,79 @@ mod queue {
         Ok(())
     }
 
+    /// `remember here` writes the rule with the workspace of the run of the
+    /// question. A run with no workspace keeps no rule for it. A rule of
+    /// each workspace for the same target keeps the rule of the workspace.
+    #[test]
+    fn remember_here_writes_the_workspace_of_the_run() -> TestResult {
+        let rt = Runtime::new()?;
+        let state = tempfile::tempdir()?;
+        let _pentd = pentd(&rt, state.path(), &["daemon"])?;
+        assert!(rt.wait_for_socket());
+        let file = state.path().join("pent/rules/cargo.toml");
+        let wait_for = |needle: &str| -> Result<String, common::e2e::BoxError> {
+            let deadline = Instant::now() + WAIT;
+            loop {
+                let text = std::fs::read_to_string(&file).unwrap_or_default();
+                if text.contains(needle) {
+                    return Ok(text);
+                }
+                if Instant::now() > deadline {
+                    return Err(format!("no {needle} in the rules: {text}").into());
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        };
+
+        let mut here = Client::session_in(&rt, "cargo", Some("/srv/app"))?;
+        let id = here.ask(port_ask(5432)?)?;
+        let mut client = Client::connect(&rt)?;
+        client.send(Message::Answer(answer(id, 0, Scope::RememberHere)))?;
+        match client.recv()? {
+            Message::Verdict(v) => assert_eq!(v.scope, Scope::RememberHere),
+            other => return Err(format!("{other:?}").into()),
+        }
+        let text = wait_for("workspace = \"/srv/app\"")?;
+        assert!(text.contains("port = 5432"), "{text}");
+
+        // A run with no workspace: the answer holds for this run only.
+        let mut nowhere = Client::session(&rt, "cargo")?;
+        let id = nowhere.ask(port_ask(6379)?)?;
+        client.send(Message::Answer(answer(id, 0, Scope::RememberHere)))?;
+        match client.recv()? {
+            Message::Rejected(r) => assert_eq!(r.reason, RejectReason::RuleNotKept),
+            other => return Err(format!("{other:?}").into()),
+        }
+        match client.recv()? {
+            Message::Verdict(v) => assert_eq!(v.scope, Scope::Run),
+            other => return Err(format!("{other:?}").into()),
+        }
+
+        // The session gets the verdict of its question too.
+        assert!(matches!(nowhere.recv()?, Message::Verdict(v) if v.scope == Scope::Run));
+
+        // A rule of each workspace for port 5432 keeps the rule of
+        // /srv/app.
+        let id = nowhere.ask(port_ask(5432)?)?;
+        client.send(Message::Answer(answer(id, 0, Scope::Remember)))?;
+        match client.recv()? {
+            Message::Verdict(v) => assert_eq!(v.scope, Scope::Remember),
+            other => return Err(format!("{other:?}").into()),
+        }
+        let deadline = Instant::now() + WAIT;
+        let text = loop {
+            let text = std::fs::read_to_string(&file)?;
+            if text.matches("port = 5432").count() == 2 || Instant::now() > deadline {
+                break text;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        assert_eq!(text.matches("port = 5432").count(), 2, "{text}");
+        assert_eq!(text.matches("workspace = ").count(), 1, "{text}");
+        assert!(!text.contains("6379"), "{text}");
+        Ok(())
+    }
+
     #[test]
     fn pentd_refuses_a_bad_answer_and_a_message_of_the_wrong_role() -> TestResult {
         let rt = Runtime::new()?;
@@ -1631,6 +1715,7 @@ mod queue {
         watcher.send(Message::Watch)?;
         assert!(matches!(watcher.recv()?, Message::Question(q) if q.id == id));
         let hold = Message::Hold(Hold::Run {
+            workspace: None,
             key: "cargo".parse()?,
             command: vec![],
             home: None,
@@ -1913,6 +1998,7 @@ mod queue {
             "pentd stopped under a live connection"
         );
         client.send(Message::Hold(Hold::Run {
+            workspace: None,
             key: "cargo".parse()?,
             command: vec![],
             home: None,

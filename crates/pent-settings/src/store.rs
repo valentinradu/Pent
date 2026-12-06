@@ -2132,12 +2132,14 @@ mod tests {
                 decision: Decision::Allow,
                 source: Source::Human,
                 created: SystemTime::UNIX_EPOCH + Duration::from_secs(1_795_348_800),
+                workspace: None,
             });
             set.rules.push(Rule {
                 target: Target::Domain("*.npmjs.org".parse().unwrap()),
                 decision: Decision::Deny,
                 source: Source::Model,
                 created: SystemTime::UNIX_EPOCH + Duration::from_secs(1_795_348_801),
+                workspace: None,
             });
             set
         }
@@ -2367,6 +2369,7 @@ mod tests {
                                     decision: Decision::Allow,
                                     source: Source::Human,
                                     created: SystemTime::UNIX_EPOCH,
+                                    workspace: None,
                                 });
                             })
                             .unwrap();

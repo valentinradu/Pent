@@ -25,7 +25,9 @@
 //!
 //! The kinds are `list`, `read`, `write` and `exec` (with `width` and
 //! `path`), `domain` (with `domain`), `unix-socket` (with `path`) and
-//! `localhost` (with `port`). An unknown field, a missing field and a field
+//! `localhost` (with `port`). Each rule can have a `workspace`, an absolute
+//! path: then the rule holds only for a run in that workspace
+//! ([`Rule::holds_in`]). An unknown field, a missing field and a field
 //! of another kind are errors. The date has whole seconds: pent drops a
 //! fraction of a second when it reads the file.
 //!
@@ -258,6 +260,8 @@ struct Entry {
     decision: Decision,
     source: Source,
     created: Datetime,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    workspace: Option<PathBuf>,
 }
 
 impl Entry {
@@ -272,6 +276,7 @@ impl Entry {
             decision: rule.decision,
             source: rule.source,
             created: to_datetime(rule.created)?,
+            workspace: rule.workspace.as_ref().map(|w| w.as_path().to_path_buf()),
         };
         match &rule.target {
             Target::File { width, .. } => {
@@ -332,6 +337,7 @@ impl Entry {
             decision: self.decision,
             source: self.source,
             created: from_datetime(&self.created).ok_or(EntryError::Date(self.created))?,
+            workspace: self.workspace.map(RulePath::new).transpose()?,
         })
     }
 
@@ -602,6 +608,35 @@ source = \"human\"
 created = 2026-11-22T12:00:00Z
 ";
 
+    /// A rule with a workspace keeps it in the file and after a round
+    /// trip; a relative workspace or one with `..` is an error.
+    #[test]
+    fn a_workspace_survives_a_round_trip_and_must_be_absolute() {
+        let text = format!("{ONE_RULE}workspace = \"/home/u/src/app\"\n");
+        let set = match parse(&text) {
+            Ok(set) => set,
+            Err(e) => panic!("{e}"),
+        };
+        let workspace = set.rules.first().and_then(|r| r.workspace.clone());
+        assert_eq!(
+            workspace.as_ref().map(|w| w.as_path().to_path_buf()),
+            Some(PathBuf::from("/home/u/src/app"))
+        );
+        let again = set.to_toml().and_then(|t| parse(&t));
+        assert!(matches!(&again, Ok(a) if a.rules == set.rules), "{again:?}");
+        assert!(set
+            .to_toml()
+            .is_ok_and(|t| t.contains("workspace = \"/home/u/src/app\"")));
+        // A rule with no workspace writes no field.
+        assert!(parse(ONE_RULE)
+            .and_then(|s| s.to_toml())
+            .is_ok_and(|t| !t.contains("workspace")));
+        for bad in ["app", "/home/u/../x"] {
+            let text = format!("{ONE_RULE}workspace = \"{bad}\"\n");
+            assert!(entry_error(&text).is_some(), "{bad}");
+        }
+    }
+
     #[test]
     fn each_kind_survives_a_round_trip() -> Result<(), Box<dyn std::error::Error>> {
         let path = |p: &str| RulePath::new(p);
@@ -610,6 +645,7 @@ created = 2026-11-22T12:00:00Z
             decision,
             source,
             created: at(secs),
+            workspace: None,
         };
         let set = RuleSet {
             key: key(),
@@ -837,6 +873,7 @@ created = 2026-11-22T14:00:00+02:00
             decision: Decision::Allow,
             source: Source::Human,
             created: at(MAX_SECS + 1),
+            workspace: None,
         });
         assert_eq!(set.to_toml(), Err(RuleFileError::TimeOutOfRange));
         Ok(())
@@ -881,6 +918,7 @@ created = 2026-11-22T12:00:00Z
             decision: Decision::Allow,
             source: Source::Model,
             created: at(secs),
+            workspace: None,
         }
     }
 

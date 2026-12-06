@@ -464,7 +464,8 @@ impl Model {
             Key::Char('s') => {
                 self.scope = match self.scope {
                     Scope::Run => Scope::Remember,
-                    Scope::Remember => Scope::Run,
+                    Scope::Remember => Scope::RememberHere,
+                    Scope::RememberHere => Scope::Run,
                 };
                 self.refresh_groups();
             }
@@ -946,6 +947,7 @@ pub(crate) mod tests {
 
     fn info(id: u64, key: &str) -> Message {
         Message::Session(SessionInfo {
+            workspace: None,
             id: SessionId(id),
             key: key.parse().unwrap(),
             command: vec![key.to_string()],
