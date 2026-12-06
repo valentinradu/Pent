@@ -28,3 +28,8 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 # the normal profile.
 [profile.mutants]
 inherits = "test"
+
+# The dependencies build without debug info: it is most of a build dir's size,
+# and only this workspace's own crates need it for debugging.
+[profile.dev.package."*"]
+debug = false
