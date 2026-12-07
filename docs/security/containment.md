@@ -249,6 +249,7 @@ Each test below passes. It guards a property that holds.
 | The exit code passes while a grandchild still runs, and pent does not wait for it. | `the_exit_code_passes_while_a_grandchild_still_runs` |
 | The signal passes while a grandchild still runs. | `the_signal_passes_while_a_grandchild_still_runs` |
 | No process of the session survives the run (a background child, a session of its own, a double fork). | `no_process_of_the_session_survives_the_run` |
+| Without a PID namespace (a container), no orphan survives the run either: the stub is a child subreaper and ends each orphan when the command exits (step 9.6). | `pent-sandbox` `linux::tests::no_orphan_outlives_the_command_without_a_pid_namespace` |
 | A grandchild does not outlive a command that exits at once. | `a_grandchild_does_not_outlive_a_command_that_exits_at_once` |
 | A process of the sandbox cannot signal a process of the host, by PID, by group or by broadcast. | `a_process_of_the_sandbox_cannot_signal_a_process_of_the_host` |
 | Pent forwards `SIGTERM`, `SIGHUP`, `SIGUSR1` and `SIGUSR2` to the command. | `pent_forwards_its_signals_to_the_command` |

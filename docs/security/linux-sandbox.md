@@ -19,7 +19,7 @@ message when the sandbox or `python3` is not available.
 |----|----------|--------|-------|------|
 | LS-1 | High | The child connects to a path Unix socket outside its profile. | Fixed | `test_unix_socket_connect_outside_the_rules` |
 | LS-2 | Low | The child reads and changes host files under `/tmp`. | Fixed | `test_tmp_not_shared_with_host` |
-| LS-3 | Medium | The child reads the command line of a host process. | Fixed on a host; absent in a container, with a warning | `test_proc_cmdline_of_host_process_denied` |
+| LS-3 | Medium | The child reads the command line of a host process. | Fixed on a host; absent in a container, with a warning (the end of the orphans holds there too since step 9.6) | `test_proc_cmdline_of_host_process_denied`, `no_orphan_outlives_the_command_without_a_pid_namespace` |
 | LS-4 | Low | The child reads and changes the shared memory of the host in `/dev/shm`, when a rule gives `/dev/shm`. | Fixed (step 4.1) | `test_dev_shm_is_private` |
 | LS-5 | Low | The child reads `/etc/machine-id`, a fixed identifier of the machine (and its copy in `/var/lib/dbus`, when a rule gives it). | Fixed (step 4.1) | `test_machine_id_is_random_for_each_run` |
 | LS-7 | Medium | The child reads and writes the working directory with no flag and no rule. | Fixed (step 4.2) | `test_the_workspace_is_in_the_base_only_with_the_flag` |
@@ -331,16 +331,29 @@ access prints, and a reader of the output must not confuse the two.
 
 **What the user keeps, and what the user loses.** The file rules, the
 network rules, the private temporary directories, the masks and the control
-of each Unix socket hold without the PID namespace. Two properties of this
-finding do not:
+of each Unix socket hold without the PID namespace. Since step 9.6 the end
+of the orphans holds too: the stub, the first fork of the sandbox and the
+parent of the command, is a child subreaper (`PR_SET_CHILD_SUBREAPER`, no
+privilege). Each orphan of the command goes to the stub, and when the
+command exits, the stub sends `SIGKILL` to each child that its list names
+(`/proc/thread-self/children`), reaps it, and repeats until it has none.
+Only the stub reaps its children, so a listed PID cannot go to another
+process before its kill, and the stub never calls `kill(0)` or
+`kill(-1)`. Without FUSE areas the stub stays in the user namespace of
+pent, so the walk of the context of a question stops at it (RN-31). If
+pent itself gets `SIGKILL`, the stub dies too, and then an orphan goes to
+the init of the container; with a PID namespace the kernel ends it in that
+case. One property of this finding does not hold:
 
 - The command sees each process of the container and reads
   `/proc/<pid>/cmdline` of a neighbour.
-- No PID 1 of a namespace ends a background process of the command. Until
-  step 9.1 pent was the child subreaper of the orphans, and the teardown
-  of the overlay waited for them and ended them. Step 9.1 removed that
-  teardown, so here an orphan of the command goes to the init of the
-  container.
+
+The test `linux::tests::no_orphan_outlives_the_command_without_a_pid_namespace`
+runs without the PID namespace (a switch that only the tests of the crate
+can set), with and without FUSE areas, with a background child and with a
+double fork. It checks that the exit status passes through, that the stub
+is the parent of the command, and that no background process writes its
+file after the run.
 
 **The evidence.** `hidden_proc_paths` reads the layout of the host from the
 content of `/proc/self/mountinfo`, and the unit tests give it the layout of

@@ -1,6 +1,6 @@
 # Plan: the new pent
 
-**Cursor: step 9.6 (the orphans without a PID namespace); then step 9.2 (the crates) as the last step of phase 9, because it touches each file.** Steps with `[x]` are done. Work on the branch `next`,
+**Cursor: step 9.2 (the crates), the last step of phase 9.** Steps with `[x]` are done. Work on the branch `next`,
 one commit for each step, and move this cursor when a step is done.
 
 **The way of work.** One commit for each step. Then the user runs
@@ -1118,7 +1118,7 @@ the user, 2026-11-29).
     `cargo test --workspace` passes in a scope of 4.5 GiB (1393 tests).
     The fix also holds for `pent run`. Claim FU-9.
 
-- [ ] **9.6 The orphans without a PID namespace** (request of the user,
+- [x] **9.6 The orphans without a PID namespace** (request of the user,
   2026-12-06). In a container pent runs without a PID namespace, and an
   orphan of the sandbox goes to the init of the container, so it survives
   the run. The first fork of the sandbox (the stub) becomes a child
@@ -1127,6 +1127,13 @@ the user, 2026-11-29).
   it, and repeats until it has none. A test runs without the PID
   namespace and checks that a double-forked process does not survive the
   run.
+  - Done (2026-12-07): `fork_stub` replaces `fork_graft_helper`. Without
+    FUSE areas the stub forks before the `unshare` (it stays in the user
+    namespace of pent), with them at the old place of the graft helper.
+    It reads its children from `/proc/thread-self/children`, kills and
+    reaps them until none is left (at most 4096 rounds), and ends like the
+    command. A `#[cfg(test)]` switch runs the sandbox without the PID
+    namespace for the test. A run with `--no-sandbox` keeps its orphans.
 
 ## Phase 10: the records and the release
 

@@ -23,7 +23,8 @@ gives asks the chain of deciders, and a question goes to pentd. Since step
   server (`AccessPolicy::for_fuse`, `rights_except`), in `spawn_linux`.
 - In `crates/pent-sandbox/src/linux.rs`: the helper in the stub of the PID
   namespace (`fork_pid_namespace`, `supervise_outer`) or in one more fork
-  (`fork_graft_helper`), and the nested user namespace of the program
+  (`fork_stub`, which is also the child subreaper of the orphans since
+  step 9.6), and the nested user namespace of the program
   (`enter_nested_userns`).
 - The crate `fuser` 0.19: it reads the messages of the kernel and writes
   the replies. Pent has no FUSE parser of its own, so this step adds no
@@ -76,7 +77,7 @@ makes the skip a failure. The container runs of the pipeline give
 
 | ID | Property | Test |
 |---|---|---|
-| GR-1 | The helper is the outer supervisor of the session: the stub outside the PID namespace of the program, or one more fork without that namespace. It keeps the capabilities of the session, it never runs `exec`, and it is not dumpable, so a process of the same user cannot look into it through `ptrace` or `/proc`. | `linux_graft::tests::a_graft_during_a_run_holds_and_the_program_cannot_remove_it` |
+| GR-1 | The helper is the outer supervisor of the session: the stub outside the PID namespace of the program, or one more fork without that namespace (the stub, `fork_stub`, which is also the child subreaper of the orphans since step 9.6). It keeps the capabilities of the session, it never runs `exec`, and it is not dumpable, so a process of the same user cannot look into it through `ptrace` or `/proc`. | `linux_graft::tests::a_graft_during_a_run_holds_and_the_program_cannot_remove_it` |
 | GR-2 | The program runs in a nested user namespace. It has no capability over the mounts of the session: `umount2` of a graft and of a FUSE mount gives `EPERM`. | `linux_graft::tests::a_graft_during_a_run_holds_and_the_program_cannot_remove_it` |
 | GR-3 | The path of a graft is relative, with no empty, `.` or `..` component, and the path of the area is absolute. Pent checks both, and the helper checks them again. The helper opens the root of the area with `openat2` and `RESOLVE_NO_SYMLINKS \| RESOLVE_NO_MAGICLINKS`, and the source and the target below it with `RESOLVE_BENEATH` too, so a symbolic link never becomes a graft (`ELOOP`). | `linux_graft::tests::a_graft_path_is_relative_with_no_dot_component`, `a_graft_during_a_run_holds_and_the_program_cannot_remove_it` |
 | GR-4 | A read grant is read-only on each mount of the graft (`MOUNT_ATTR_RDONLY` with `AT_RECURSIVE`). | `linux_graft::tests::a_graft_during_a_run_holds_and_the_program_cannot_remove_it` |

@@ -34,6 +34,9 @@
 //! `/proc`. [`proc_isolation`] probes this one time before the first
 //! `unshare`. Where the answer is [`ProcIsolation::Shared`], pent runs the
 //! command without the PID namespace and names what the command can see.
+//! There the first fork of the `pre_exec` hook stays as a stub that is a
+//! child subreaper. When the command exits, the stub ends each orphan of
+//! the tree; see [`fork_stub`].
 //!
 //! # Landlock architecture
 //!
@@ -763,6 +766,25 @@ static PROBE_RUNS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsi
 pub fn proc_isolation() -> ProcIsolation {
     static ANSWER: std::sync::OnceLock<ProcIsolation> = std::sync::OnceLock::new();
     *ANSWER.get_or_init(probe_proc_isolation)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// A test of this crate sets this to run the sandbox as on a host that
+    /// gives no private `proc` mount (a container): with no PID namespace.
+    /// The flag holds for the thread of the test only.
+    pub(crate) static TEST_NO_PID_NAMESPACE: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+}
+
+/// The answer of [`proc_isolation`] for a spawn. A test can ask for the
+/// answer of a container; see `TEST_NO_PID_NAMESPACE`.
+fn isolation_for_spawn() -> ProcIsolation {
+    #[cfg(test)]
+    if TEST_NO_PID_NAMESPACE.with(std::cell::Cell::get) {
+        return ProcIsolation::Shared(ProcDenial(libc::EPERM));
+    }
+    proc_isolation()
 }
 
 /// Probe whether a new `proc` mount works on this host.
@@ -1530,26 +1552,202 @@ fn serve_grafts_for(ctl: libc::c_int, child: libc::pid_t) {
     crate::linux_graft::serve_grafts(ctl, child);
 }
 
-/// Make the graft helper of a session with no PID namespace: the caller
-/// stays as the helper and the supervisor of the command, and only the
-/// command returns. Async-signal-safe.
+/// What the sandbox does with an orphan of the command.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Orphans {
+    /// The sandbox ends each orphan when the command exits: PID 1 of the
+    /// PID namespace does it, or the stub without a PID namespace (see
+    /// [`fork_stub`]).
+    End,
+    /// A run without enforcement keeps them, as a plain shell does.
+    Keep,
+}
+
+/// The children list of this thread. The stub is the one thread of its
+/// process, so the file names each child of the process.
+const CHILDREN_FILE: &CStr = c"/proc/thread-self/children";
+
+/// The maximum number of rounds of [`end_orphans`]. A killed process
+/// cannot fork again, so each round takes one level of the tree away. Only
+/// a tree that adds levels as fast as the stub ends them reaches the limit.
+const MAX_ORPHAN_ROUNDS: usize = 4096;
+
+/// Make this process a child subreaper, and open the children list of this
+/// thread. Async-signal-safe.
+///
+/// The subreaper gets each orphan of its tree in place of the init of the
+/// container. It needs no privilege. The descriptor of the list opens
+/// before the command forks, so no mount of the command can change it.
+///
+/// Returns `None` and writes a warning when a step fails: the run goes on,
+/// but an orphan can then outlive it.
+fn become_subreaper() -> Option<libc::c_int> {
+    // SAFETY: prctl(2) with integer arguments only.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+    if unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) } != 0 {
+        write_stderr_static(
+            b"pent: the sandbox cannot become a subreaper: a background process can outlive the command\n",
+        );
+        return None;
+    }
+    // SAFETY: open(2) on a NUL-terminated literal.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+    let fd = unsafe { libc::open(CHILDREN_FILE.as_ptr(), libc::O_RDONLY | libc::O_CLOEXEC) };
+    if fd < 0 {
+        write_stderr_static(
+            b"pent: the sandbox cannot read its children: a background process can outlive the command\n",
+        );
+        return None;
+    }
+    Some(fd)
+}
+
+/// The PIDs of a children list: decimal numbers, each followed by a space.
+///
+/// A read can stop in the middle of a number, so a number without a space
+/// after it is not a PID: a part of "12345" is "123", the PID of another
+/// process. Only a PID above 0 comes out, because `kill(0)` and `kill(-1)`
+/// reach processes outside the tree. No allocation.
+fn child_pids(list: &[u8]) -> impl Iterator<Item = libc::pid_t> + '_ {
+    let complete = match list.iter().rposition(|b| *b == b' ') {
+        Some(end) => list.get(..end).unwrap_or_default(),
+        None => &[],
+    };
+    complete
+        .split(|b| *b == b' ')
+        .filter_map(|digits| {
+            if digits.is_empty() {
+                return None;
+            }
+            digits.iter().try_fold(0, |pid: libc::pid_t, b| {
+                let digit = libc::pid_t::from(b.checked_sub(b'0').filter(|d| *d <= 9)?);
+                pid.checked_mul(10)?.checked_add(digit)
+            })
+        })
+        .filter(|pid| *pid > 0)
+}
+
+/// End each process that the stub still has as a child, after the end of
+/// the command. Async-signal-safe.
+///
+/// Each orphan of the tree is a child of the stub (the stub is a
+/// subreaper), or a child of a subreaper in the tree. Each round reads
+/// the children list, sends `SIGKILL` to each child in it, and reaps each
+/// one. A child of a killed process then comes up to the stub, and the
+/// next round gets it. The loop ends when the list is empty.
+///
+/// Why each PID is a process of the tree: a child stays a child of the
+/// stub until the stub reaps it, also as a zombie, and the kernel does not
+/// give its PID to another process before that. Only the stub reaps its
+/// children (`SIGCHLD` has the default action, see [`fork_stub`]), and it
+/// reaps a listed child only after the kill. Thus each `kill` reaches a
+/// child of the stub.
+fn end_orphans(children: Option<libc::c_int>) {
+    // The command is gone. A forwarded signal must not reach its old PID.
+    SUPERVISED_PID.store(0, Ordering::Relaxed);
+    let Some(fd) = children else {
+        return;
+    };
+    let mut buf = [0u8; 4096];
+    for _ in 0..MAX_ORPHAN_ROUNDS {
+        // SAFETY: `buf` is a valid, writable buffer of `buf.len()` bytes.
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+        let n = unsafe { libc::pread(fd, buf.as_mut_ptr().cast(), buf.len(), 0) };
+        if n < 0 {
+            if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
+                continue;
+            }
+            write_stderr_static(
+                b"pent: the sandbox cannot read its children: a background process can outlive the command\n",
+            );
+            return;
+        }
+        let list = buf.get(..n.unsigned_abs()).unwrap_or_default();
+        if child_pids(list).next().is_none() {
+            return;
+        }
+        for pid in child_pids(list) {
+            // SAFETY: kill(2) with integer arguments only; `pid` is a child
+            // of this process (see above).
+            // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+            unsafe { libc::kill(pid, libc::SIGKILL) };
+        }
+        for pid in child_pids(list) {
+            loop {
+                // SAFETY: waitpid(2) on a child of this process, with no
+                // status.
+                // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+                let done = unsafe { libc::waitpid(pid, std::ptr::null_mut(), 0) };
+                if done >= 0
+                    || std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted
+                {
+                    break;
+                }
+            }
+        }
+    }
+    write_stderr_static(
+        b"pent: a process of the sandbox still forks: a background process can outlive the command\n",
+    );
+}
+
+/// Make the stub of a session with no PID namespace: the caller stays as
+/// the stub, and only the command returns. Async-signal-safe.
+///
+/// The stub is the direct child of pent. Without FUSE areas it forks
+/// before the `unshare` and stays in the user namespace of pent; with them
+/// it is the graft helper in the namespaces of the session, above the
+/// nested user namespace of the command. Thus the walk up the parents of a
+/// question never takes the stub. It is a child subreaper (see
+/// [`become_subreaper`]), it serves the grafts when the session has FUSE
+/// areas (`grafts`), it passes the signals and the status of the command,
+/// and it ends each orphan of the tree when the command exits (see
+/// [`end_orphans`]). It ends like the command.
 ///
 /// # Errors
 /// Returns the OS error of `fork(2)` or of `prctl(2)`.
-fn fork_graft_helper(ctl: libc::c_int) -> std::io::Result<()> {
+fn fork_stub(grafts: Option<libc::c_int>) -> std::io::Result<()> {
+    // With `SIG_IGN` or a handler with `SA_NOCLDWAIT` for `SIGCHLD`, the
+    // kernel reaps a child itself and can give its PID to another process;
+    // see `end_orphans`. The default action keeps each zombie.
+    // SAFETY: signal(2) with integer arguments only.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+    unsafe { libc::signal(libc::SIGCHLD, libc::SIG_DFL) };
+    let children = become_subreaper();
     // SAFETY: fork(2) has no preconditions. The child uses only
     // async-signal-safe calls.
     // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
     let command = unsafe { libc::fork() };
     if command < 0 {
-        return Err(last_err(b"pent: fork of the graft helper failed\n"));
+        return Err(last_err(b"pent: fork of the command failed\n"));
     }
     if command > 0 {
-        close_inherited_fds(&[ctl]);
-        serve_grafts_for(ctl, command);
-        exit_like(wait_and_reap(command));
+        let mut keep = [-1 as libc::c_int; 2];
+        let mut kept = 0usize;
+        for fd in [grafts, children].into_iter().flatten() {
+            if let Some(slot) = keep.get_mut(kept) {
+                *slot = fd;
+                kept = kept.saturating_add(1);
+            }
+        }
+        let keep = keep.get_mut(..kept).unwrap_or_default();
+        keep.sort_unstable();
+        close_inherited_fds(keep);
+        if let Some(ctl) = grafts {
+            serve_grafts_for(ctl, command);
+        }
+        let status = wait_and_reap(command);
+        end_orphans(children);
+        exit_like(status);
     }
-    // SAFETY: prctl(2) with integer arguments only.
+    if let Some(fd) = children {
+        // The command keeps no descriptor of the stub.
+        // SAFETY: close(2) on the descriptor that `become_subreaper` opened.
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+        unsafe { libc::close(fd) };
+    }
+    // SAFETY: prctl(2) with integer arguments only. `fork` clears the
+    // parent-death signal, so the command sets it again.
     // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
     if unsafe { libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL, 0, 0, 0) } != 0 {
         return Err(last_err(b"pent: prctl(PR_SET_PDEATHSIG) failed\n"));
@@ -2877,6 +3075,8 @@ struct ChildPlan {
     recorder: Option<crate::linux_watch::RecorderChild>,
     /// The FUSE areas and the socket of the graft helper.
     files: Option<crate::linux_graft::FileAreasChild>,
+    /// What the sandbox does with an orphan of the command.
+    orphans: Orphans,
 }
 
 impl ChildPlan {
@@ -2907,6 +3107,17 @@ impl ChildPlan {
         }
         cloexec_inherited_fds();
 
+        let grafts = self.files.as_ref().map(|f| f.ctl);
+        let pid_namespace = self.unshare_flags & libc::CLONE_NEWPID != 0;
+        if self.orphans == Orphans::End && !pid_namespace && grafts.is_none() {
+            // The stub forks before the `unshare`, so it stays in the user
+            // namespace of pent. The command has no nested user namespace
+            // here, and the walk up the parents of a question stops at the
+            // first process in another user namespace: it must not take the
+            // command line of the stub, which is the one of `pent run`.
+            // Only the command returns here; see `fork_stub`.
+            fork_stub(None)?;
+        }
         if self.unshare_flags != 0 {
             if self.unshare_flags & libc::CLONE_NEWUSER != 0 {
                 prepare_caps_for_userns()?;
@@ -2919,12 +3130,15 @@ impl ChildPlan {
             if self.unshare_flags & libc::CLONE_NEWUSER != 0 {
                 setup_userns_mappings(&self.uid_map, &self.gid_map)?;
             }
-            let grafts = self.files.as_ref().map(|f| f.ctl);
-            if self.unshare_flags & libc::CLONE_NEWPID != 0 {
+            if pid_namespace {
                 // Only the command returns here; see `fork_pid_namespace`.
                 fork_pid_namespace(grafts)?;
-            } else if let Some(ctl) = grafts {
-                fork_graft_helper(ctl)?;
+            } else if grafts.is_some() {
+                // The stub is also the graft helper, so it must be in the
+                // namespaces of the session. The command goes into a nested
+                // user namespace below it (see `enter_nested_userns`).
+                // Only the command returns here; see `fork_stub`.
+                fork_stub(grafts)?;
             }
         }
 
@@ -3188,7 +3402,7 @@ pub(crate) fn spawn_linux(
         } else {
             PidNamespace::NotWanted
         },
-        proc_isolation(),
+        isolation_for_spawn(),
     );
     let unshare_flags = if enforce {
         libc::CLONE_NEWUSER | libc::CLONE_NEWNS | net_flag | pid_flag
@@ -3407,6 +3621,7 @@ pub(crate) fn spawn_linux(
         ruleset,
         recorder: recorder.as_ref().map(|r| r.child.clone()),
         files: files_child,
+        orphans: if enforce { Orphans::End } else { Orphans::Keep },
     };
 
     let effective_env = if is_proxy {
@@ -4605,6 +4820,133 @@ mod tests {
         assert!(
             child.wait()?.success(),
             "the child must run with the real UID, not 65534"
+        );
+        Ok(())
+    }
+
+    /// A number without a space after it is a part of a PID, and 0 is
+    /// never a PID: `kill(0)` would reach the whole process group.
+    #[test]
+    fn the_children_list_gives_only_whole_pids_above_zero() {
+        let pids = |list: &[u8]| child_pids(list).collect::<Vec<_>>();
+        assert_eq!(pids(b"12 345 "), [12, 345]);
+        assert_eq!(pids(b"12 345"), [12]);
+        assert_eq!(pids(b"123"), Vec::<libc::pid_t>::new());
+        assert_eq!(pids(b""), Vec::<libc::pid_t>::new());
+        assert_eq!(pids(b"0 7 "), [7]);
+        assert_eq!(pids(b"-1 x1 8 "), [8]);
+        assert_eq!(pids(b"99999999999 9 "), [9]);
+        assert_eq!(pids(b"  4  "), [4]);
+    }
+
+    /// The file of a background process changes no more for `window`.
+    fn quiet_for(path: &Path, window: std::time::Duration) -> bool {
+        // Let the last write of a process that the stub just ended land.
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        let first = std::fs::read_to_string(path).unwrap_or_default();
+        let deadline = std::time::Instant::now() + window;
+        while std::time::Instant::now() < deadline {
+            if std::fs::read_to_string(path).unwrap_or_default() != first {
+                return false;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        true
+    }
+
+    /// Without a PID namespace (a container), no orphan of the command
+    /// outlives it: the stub is a child subreaper, and it ends each orphan
+    /// when the command exits. The test asks for the answer of a container
+    /// (`TEST_NO_PID_NAMESPACE`), with FUSE areas (the stub serves the
+    /// grafts) and without them (the stub only waits).
+    #[test]
+    #[serial]
+    fn no_orphan_outlives_the_command_without_a_pid_namespace() -> TestResult {
+        if check_available().is_err() || check_user_namespaces().is_err() {
+            eprintln!("skip: no Landlock or no user namespaces");
+            return Ok(());
+        }
+        TEST_NO_PID_NAMESPACE.with(|flag| flag.set(true));
+        let result = (|| -> TestResult {
+            for with_areas in [false, true] {
+                for (name, body) in [
+                    ("background", "sh \"$T/beat.sh\" &"),
+                    ("double-fork", "( sh \"$T/beat.sh\" & ) &"),
+                ] {
+                    orphan_run(name, with_areas, body)?;
+                }
+            }
+            Ok(())
+        })();
+        TEST_NO_PID_NAMESPACE.with(|flag| flag.set(false));
+        result
+    }
+
+    /// One run of [`no_orphan_outlives_the_command_without_a_pid_namespace`].
+    fn orphan_run(name: &str, with_areas: bool, body: &str) -> TestResult {
+        let tmp = tempfile::tempdir()?;
+        let base = std::fs::canonicalize(tmp.path())?;
+        let (ws, area) = (base.join("ws"), base.join("area"));
+        std::fs::create_dir(&ws)?;
+        std::fs::create_dir(&area)?;
+        let beat = ws.join("beat");
+        std::fs::write(
+            ws.join("beat.sh"),
+            "i=0\nwhile [ $i -lt 300 ]; do\n  echo $i > \"$T/beat\"\n  sleep 0.1\n  i=$((i+1))\ndone\n",
+        )?;
+        let mut env = crate::build_env(&[]);
+        env.insert("T".to_string(), ws.to_string_lossy().into_owned());
+        let mut config = SandboxConfig::new(ws.clone(), crate::system_default_paths(), ws.clone())
+            .with_env(env.clone())
+            .with_network(NetworkMode::LocalhostOnly);
+        config.file_areas = if with_areas {
+            crate::FuseAreas::Listed(vec![area.clone()])
+        } else {
+            crate::FuseAreas::Listed(Vec::new())
+        };
+        // The command names its parent, waits until the background process
+        // wrote its file one time and the test looked at the stub, and
+        // exits with a code of its own.
+        let script = format!(
+            "echo $PPID > \"$T/ppid\"; {body} \
+             while [ ! -f \"$T/beat\" ] || [ ! -f \"$T/go\" ]; do sleep 0.05; done; exit 3"
+        );
+        let args = vec!["-c".to_string(), script];
+        let path_dirs = crate::resolve_path_directories();
+        let spawned = spawn_linux(&config, "sh", &args, &env, &path_dirs)?;
+        let mut child = spawned.child;
+        let _files = spawned.files;
+        let what = format!("{name} (FUSE areas: {with_areas})");
+        // Without FUSE areas the stub stays in the user namespace of pent,
+        // so the walk up the parents of a question stops at it (RN-31).
+        // With FUSE areas it is the graft helper, which is not dumpable.
+        let stub_ns = std::fs::read_link(format!("/proc/{}/ns/user", child.id()));
+        std::fs::write(ws.join("go"), "")?;
+        match (with_areas, stub_ns) {
+            (false, Ok(ns)) => assert_eq!(
+                ns,
+                std::fs::read_link("/proc/self/ns/user")?,
+                "{what}: the stub left the user namespace of pent"
+            ),
+            (true, Err(e)) => assert_eq!(e.kind(), std::io::ErrorKind::PermissionDenied),
+            (_, other) => {
+                return Err(format!("{what}: the namespace of the stub: {other:?}").into())
+            }
+        }
+        let status = child.wait()?;
+        assert_eq!(status.code(), Some(3), "{what}: the status of the command");
+        // The positive controls: the run had no PID namespace, the stub
+        // was the parent of the command, and the background process ran.
+        let ppid = std::fs::read_to_string(ws.join("ppid"))?;
+        assert_eq!(
+            ppid.trim(),
+            child.id().to_string(),
+            "{what}: the stub is not the parent of the command"
+        );
+        assert!(beat.exists(), "{what}: the background process never ran");
+        assert!(
+            quiet_for(&beat, std::time::Duration::from_secs(3)),
+            "{what}: a background process still wrote its file after the run"
         );
         Ok(())
     }
