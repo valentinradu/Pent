@@ -2241,6 +2241,7 @@ mod clients {
         let forget = Message::Forget(pent_rules::Forget {
             key: "cargo".parse()?,
             target: None,
+            workspace: None,
         });
         for message in [Message::Questions, Message::Denials(None), forget] {
             assert_eq!(rejected(&mut session, message)?, RejectReason::NotPermitted);
@@ -2337,6 +2338,7 @@ created = 2026-11-22T12:00:01Z
             Message::Forget(pent_rules::Forget {
                 key: key.clone(),
                 target: Some(target),
+                workspace: None,
             })
         };
         client.send(forget(Target::Localhost(port)))?;
@@ -2347,6 +2349,69 @@ created = 2026-11-22T12:00:01Z
         let (out, _) = ok(&pent(&rt, state.path(), &["rules", "show", "cargo"])?)?;
         assert_eq!(out.lines().count(), 1, "{out}");
         assert!(out.contains("read /home/u/reg/**"), "{out}");
+        Ok(())
+    }
+
+    /// One target in three places: in each workspace, in `/srv/app` and in
+    /// `/srv/other`.
+    const ONE_TARGET_THREE_WORKSPACES: &str = r#"version = 1
+
+[[rule]]
+kind = "localhost"
+port = 5432
+decision = "allow"
+source = "human"
+created = 2026-11-22T12:00:00Z
+
+[[rule]]
+kind = "localhost"
+port = 5432
+decision = "allow"
+source = "human"
+created = 2026-11-22T12:00:01Z
+workspace = "/srv/app"
+
+[[rule]]
+kind = "localhost"
+port = 5432
+decision = "deny"
+source = "human"
+created = 2026-11-22T12:00:02Z
+workspace = "/srv/other"
+"#;
+
+    #[test]
+    fn a_forget_by_number_keeps_the_rules_of_the_other_workspaces() -> TestResult {
+        // The rule number 2 is the rule of `/srv/app`: the rule of
+        // `/srv/other` and the rule with no workspace have the same target,
+        // and they stay.
+        let rt = Runtime::new()?;
+        let state = tempfile::tempdir()?;
+        let rules = state.path().join("pent/rules");
+        std::fs::create_dir_all(&rules)?;
+        let file = rules.join("cargo.toml");
+        std::fs::write(&file, ONE_TARGET_THREE_WORKSPACES)?;
+        let _pentd = ready(&rt, state.path())?;
+        let (_, err) = ok(&pent(
+            &rt,
+            state.path(),
+            &["rules", "forget", "cargo", "2"],
+        )?)?;
+        assert!(err.contains("forgot 1 rule of cargo"), "{err}");
+        let text = std::fs::read_to_string(&file)?;
+        assert!(!text.contains("/srv/app"), "{text}");
+        assert!(text.contains("/srv/other"), "{text}");
+        assert_eq!(text.matches("[[rule]]").count(), 2, "{text}");
+        // The rule with no workspace is now number 1.
+        let (_, err) = ok(&pent(
+            &rt,
+            state.path(),
+            &["rules", "forget", "cargo", "1"],
+        )?)?;
+        assert!(err.contains("forgot 1 rule of cargo"), "{err}");
+        let text = std::fs::read_to_string(&file)?;
+        assert!(text.contains("/srv/other"), "{text}");
+        assert_eq!(text.matches("[[rule]]").count(), 1, "{text}");
         Ok(())
     }
 

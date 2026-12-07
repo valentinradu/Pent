@@ -381,12 +381,6 @@ pub(crate) async fn run(args: RunArgs, cwd: PathBuf) -> Result<(), CliError> {
     exit_like_child(exit_status)
 }
 
-/// The canonical path of the workspace of `-w=DIR`. A relative `dir`
-/// resolves against `cwd`.
-///
-/// # Errors
-/// `CliError::Workspace` when the path does not exist or is not a
-/// directory.
 /// The workspace of the run for the rules (`docs/design/pent.md`, section
 /// 12): the directory of `-w` (`workspace`, resolved), else the root of the
 /// git repository above the working directory `cwd`, else `cwd`, with its
@@ -404,6 +398,12 @@ fn workspace_of_run(workspace: Option<&Path>, cwd: &Path) -> Option<pent_rules::
     pent_rules::RulePath::new(base).ok()
 }
 
+/// The canonical path of the workspace of `-w=DIR`. A relative `dir`
+/// resolves against `cwd`.
+///
+/// # Errors
+/// `CliError::Workspace` when the path does not exist or is not a
+/// directory.
 fn resolve_workspace(dir: &Path, cwd: &Path) -> Result<PathBuf, CliError> {
     let path = pent_settings::expand_and_join(dir, cwd);
     let fail = |source| CliError::Workspace {

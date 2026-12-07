@@ -37,11 +37,12 @@ use pent_rules::{
 };
 
 use super::classes::Classes;
-use pent_settings::RuleStore;
+use crate::commands::rules::run_rules;
+use pent_settings::{ForgetRules, RuleStore};
 use tokio::sync::{mpsc, watch, Notify};
 
 use super::denials::Denials;
-use super::queue::{Plan, Queue};
+use super::queue::{Asked, Plan, Queue};
 use super::random;
 
 /// How many messages wait for one connection before pentd closes it.
@@ -216,6 +217,9 @@ pub(crate) struct Hub {
     state: Mutex<State>,
     activity: watch::Sender<Activity>,
     rules: Option<RuleStore>,
+    /// The profiles, for the rules that the advisor reads. Only the
+    /// commands of the user write them.
+    profiles: Option<RuleStore>,
     /// The classes of the user. pentd computes the class and the menu of
     /// each question itself, so a faulty session cannot make a sensitive
     /// access look normal or offer a wide target for it.
@@ -346,9 +350,14 @@ impl Hub {
 
     /// A new hub. `rules` is `None` when pent cannot find the rule files;
     /// then an answer with the scope `remember` holds only for this run.
-    /// `classes` is `None` when pent does not know the home directory; then
-    /// pentd refuses each question with `NoAnswer`.
-    pub(crate) fn new(rules: Option<RuleStore>, classes: Option<Classes>) -> Arc<Self> {
+    /// `profiles` is the store of the profiles, `None` when pent cannot
+    /// find it. `classes` is `None` when pent does not know the home
+    /// directory; then pentd refuses each question with `NoAnswer`.
+    pub(crate) fn new(
+        rules: Option<RuleStore>,
+        profiles: Option<RuleStore>,
+        classes: Option<Classes>,
+    ) -> Arc<Self> {
         Arc::new(Self {
             state: Mutex::new(State {
                 queue: Queue::default(),
@@ -360,6 +369,7 @@ impl Hub {
             }),
             activity: watch::Sender::new(Activity::default()),
             rules,
+            profiles,
             classes: std::sync::RwLock::new(classes),
             class_source: std::sync::OnceLock::new(),
             writes: tokio::sync::Mutex::new(()),
@@ -627,7 +637,7 @@ impl Hub {
             return;
         }
         let mut state = self.lock();
-        let (question, new) = match state.queue.ask(session, key, ask) {
+        let (question, asked) = match state.queue.ask(session, key, ask) {
             Ok(asked) => asked,
             Err(reason) => {
                 reject(outbox, None, reason);
@@ -635,15 +645,18 @@ impl Hub {
             }
         };
         let id = question.id;
+        let new = asked == Asked::New;
         let consult = new.then(|| question.clone());
         // pentd adds the number, the key and its menu, so a question can be
         // too long for one line where its ask was not. The context goes
         // first, also in the queue, so the question still goes. Else the
         // session gets a refusal in its place, and the order of the
-        // numbers stays true.
+        // numbers stays true. An open question that took a new context
+        // ([`Asked::Context`]) loses it again in the same way.
         let mut message = Message::Question(question);
         let encoded = message.encode_line_shedding_context();
-        if matches!(encoded, Ok((_, true))) && new {
+        let shed = !matches!(encoded, Ok((_, false)));
+        if shed && asked != Asked::Open {
             state.queue.drop_context(id);
         }
         let Ok((line, _)) = encoded else {
@@ -656,8 +669,12 @@ impl Hub {
         };
         let batch = Batch(line);
         outbox.send(batch.clone());
-        if new {
+        // A watcher gets a new question, and an open question again when it
+        // took a context: the monitor puts it in the place of the old one.
+        if new || (asked == Asked::Context && !shed) {
             broadcast(&mut state.watchers, &batch);
+        }
+        if new {
             self.new_questions.send_modify(|n| *n = n.wrapping_add(1));
         }
         let command = state
@@ -689,6 +706,7 @@ impl Hub {
         };
         let advisor = Arc::clone(advisor);
         let store = self.rules.clone();
+        let profiles = self.profiles.clone();
         let hub = Arc::clone(self);
         tokio::spawn(async move {
             let Ok(_slot) = hub.advisor_slots.acquire().await else {
@@ -700,12 +718,17 @@ impl Hub {
                 return;
             }
             let asked = question.clone();
+            // The workspace of the run: pentd knows it until the log of the
+            // run expires.
+            let workspace = hub.lock().denials.workspace(asked.ask.session);
             let answer = tokio::task::spawn_blocking(move || {
                 let ask = &asked.ask;
-                let rules = store
-                    .and_then(|s| s.load(&ask.key).ok())
-                    .map(|set| set.rules)
-                    .unwrap_or_default();
+                let rules = advisor_rules(
+                    store.as_ref(),
+                    profiles.as_ref(),
+                    &ask.key,
+                    workspace.as_ref(),
+                );
                 let case = crate::advisor::advice::Case {
                     key: &ask.key,
                     command: &command,
@@ -888,11 +911,26 @@ impl Hub {
             reject(outbox, None, RejectReason::RulesNotWritten);
             return;
         };
-        let Forget { key, target } = forget;
+        let Forget {
+            key,
+            target,
+            workspace,
+        } = forget;
         let file_key = key.clone();
         // The store removes the file when no rule is left, and it creates
-        // no file for a key with no rule.
-        let write = tokio::task::spawn_blocking(move || store.forget(&file_key, target.as_ref()));
+        // no file for a key with no rule. A rule number names one target in
+        // one workspace: the rules of the same target in another workspace
+        // stay.
+        let write = tokio::task::spawn_blocking(move || {
+            let which = match &target {
+                Some(target) => ForgetRules::Rule {
+                    target,
+                    workspace: workspace.as_ref(),
+                },
+                None => ForgetRules::All,
+            };
+            store.forget(&file_key, which)
+        });
         match write.await {
             Ok(Ok(count)) => send(
                 outbox,
@@ -965,9 +1003,11 @@ impl Hub {
             flush(&mut state);
             let info = state.denials.info(id);
             state.denials.end(id, now);
+            // The message keeps the workspace: pentd knows it until the log
+            // of the run expires, and a late answer with the scope
+            // `remember here` still keeps a rule of it.
             if let Some(info) = info {
                 let ended = Message::Session(SessionInfo {
-                    workspace: None,
                     live: false,
                     ..info
                 });
@@ -1112,6 +1152,39 @@ fn reject(outbox: &Outbox, id: Option<QuestionId>, reason: RejectReason) {
     send(outbox, &Message::Rejected(Rejected { id, reason }));
 }
 
+/// The rules that the advisor reads for a question of `key` in the
+/// workspace `workspace`: the rules of the run, as `pent run` loads them
+/// ([`run_rules`]): the own rules of the key, then the rules of its
+/// profiles, each only when it holds in the workspace. With no store of the
+/// profiles, only the own rules. A file that pent cannot read gives no
+/// rule: the advisor only annotates, and it decides nothing.
+fn advisor_rules(
+    rules: Option<&RuleStore>,
+    profiles: Option<&RuleStore>,
+    key: &RuleKey,
+    workspace: Option<&pent_rules::RulePath>,
+) -> Vec<Rule> {
+    let Some(rules) = rules else {
+        return Vec::new();
+    };
+    let set = match profiles {
+        Some(profiles) => run_rules(rules, profiles, key, workspace)
+            .map(|(set, _)| set)
+            .map_err(|e| e.to_string()),
+        None => rules.load(key).map_err(|e| e.to_string()).map(|mut set| {
+            set.rules.retain(|r| r.holds_in(workspace));
+            set
+        }),
+    };
+    match set {
+        Ok(set) => set.rules,
+        Err(e) => {
+            tracing::warn!("the advisor gets no rules of {key}: {e}");
+            Vec::new()
+        }
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::panic)] // a test fails on a value that it must not get
 mod tests {
@@ -1147,7 +1220,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_watcher_gets_the_sessions_and_the_events_in_batches_and_each_loss() {
-        let hub = Hub::new(None, None);
+        let hub = Hub::new(None, None, None);
         let (watcher, mut watched, _close) = Outbox::new();
         hub.handle(&mut Role::Client, &watcher, Message::Watch)
             .await;
@@ -1214,11 +1287,91 @@ mod tests {
         );
     }
 
+    /// The advisor reads the rules of the run: the rules of the key and of
+    /// its profiles that hold in the workspace of the session, not a rule of
+    /// another workspace.
+    #[test]
+    fn the_advisor_reads_the_rules_of_the_run() {
+        use pent_rules::{FileKind, PathWidth, RulePath};
+        let root = tempfile::tempdir().unwrap();
+        let dirs = pent_settings::PentDirs {
+            config: root.path().join("config"),
+            state: root.path().join("state"),
+        };
+        let (keys, profiles) = (RuleStore::new(&dirs), RuleStore::profiles(&dirs));
+        let rule = |path: &str, workspace: Option<&str>| Rule {
+            target: Target::File {
+                kind: FileKind::Read,
+                width: PathWidth::Subtree(RulePath::new(path).unwrap()),
+            },
+            decision: Decision::Allow,
+            source: Source::Human,
+            created: std::time::SystemTime::UNIX_EPOCH,
+            workspace: workspace.map(|w| RulePath::new(w).unwrap()),
+        };
+        let key: RuleKey = "cargo".parse().unwrap();
+        let own = rule("/home/u/src", None);
+        let here = rule("/srv/app/target", Some("/srv/app"));
+        let there = rule("/srv/other/target", Some("/srv/other"));
+        keys.update(&key, |s| {
+            s.rules.extend([own.clone(), here.clone(), there.clone()]);
+        })
+        .unwrap();
+        let rust: RuleKey = "rust".parse().unwrap();
+        let reg = rule("/home/u/.cargo/registry", None);
+        profiles
+            .update(&rust, |s| s.rules.push(reg.clone()))
+            .unwrap();
+        profiles.update_links(|l| l.add(&key, &rust)).unwrap();
+        let app = RulePath::new("/srv/app").unwrap();
+        assert_eq!(
+            advisor_rules(Some(&keys), Some(&profiles), &key, Some(&app)),
+            [own.clone(), here.clone(), reg]
+        );
+        // Without the store of the profiles, the own rules of the
+        // workspace.
+        assert_eq!(
+            advisor_rules(Some(&keys), None, &key, Some(&app)),
+            [own.clone(), here]
+        );
+        assert_eq!(advisor_rules(Some(&keys), None, &key, None), [own]);
+        assert!(advisor_rules(None, Some(&profiles), &key, None).is_empty());
+    }
+
+    /// The end of a session keeps its workspace in the message to the
+    /// watchers: pentd still knows the workspace, so the monitor does not
+    /// say that pentd keeps no rule.
+    #[tokio::test]
+    async fn the_end_of_a_session_keeps_its_workspace() {
+        let hub = Hub::new(None, None, None);
+        let (watcher, mut watched, _close) = Outbox::new();
+        hub.handle(&mut Role::Client, &watcher, Message::Watch)
+            .await;
+        let (session, _rx, _c) = Outbox::new();
+        let mut role = Role::Client;
+        let app = pent_rules::RulePath::new("/srv/app").unwrap();
+        let hold = Hold::Run {
+            workspace: Some(app.clone()),
+            key: "cargo".parse().unwrap(),
+            command: vec!["cargo".into()],
+            home: None,
+        };
+        hub.handle(&mut role, &session, Message::Hold(hold)).await;
+        hub.end(role, &session);
+        let all: Vec<Message> = drain(&mut watched).into_iter().flatten().collect();
+        assert!(
+            matches!(&all[..], [Message::Session(a), Message::Session(b)]
+                if a.live && !b.live && b.workspace.as_ref() == Some(&app)),
+            "{all:?}"
+        );
+    }
+
     /// A hub with the classes of the home `/home/u` and the rule store
     /// `rules`.
     fn hub_with(rules: Option<RuleStore>) -> Arc<Hub> {
         Hub::new(
             rules,
+            None,
             Some(Classes::new(std::path::Path::new("/home/u"), &[])),
         )
     }
@@ -1270,6 +1423,53 @@ mod tests {
     /// The messages of each batch in `rx`, in one list.
     fn messages(rx: &mut mpsc::Receiver<Batch>) -> Vec<Message> {
         drain(rx).into_iter().flatten().collect()
+    }
+
+    /// The first caller of a request that waits can send its ask with no
+    /// context while a second caller reads `/proc`. The open question takes
+    /// the context of the later ask, and each watcher gets the question
+    /// again with the same number.
+    #[tokio::test]
+    async fn an_open_question_takes_a_later_context_and_the_watchers_get_it() {
+        let hub = hub_with(None);
+        let (watcher, mut watched, _c) = Outbox::new();
+        hub.handle(&mut Role::Client, &watcher, Message::Watch)
+            .await;
+        let (mut role, session, mut rx, id) = ask_port_rx(&hub, 5432).await;
+        let first = messages(&mut watched);
+        assert!(
+            matches!(&first[..], [Message::Session(_), Message::Question(q)] if q.id == id && q.ask.context.is_empty()),
+            "{first:?}"
+        );
+        let ask = |cwd: &str| pent_rules::Ask {
+            session: SessionId(0),
+            key: "cargo".parse().unwrap(),
+            program: "psql".into(),
+            context: pent_rules::Context::new(Vec::new(), Some(cwd.into()), Vec::new()),
+            request: Request::Localhost(NonZeroU16::new(5432).unwrap()),
+            class: Class::Normal,
+            menu: vec![],
+            asked: Timestamp(0),
+            deadline: pent_rules::Deadline::new(pent_rules::FILE_DEADLINE).unwrap(),
+        };
+        hub.handle(&mut role, &session, Message::Ask(ask("/w")))
+            .await;
+        let again = messages(&mut watched);
+        assert!(
+            matches!(&again[..], [Message::Question(q)] if q.id == id && q.ask.context == ask("/w").context),
+            "{again:?}"
+        );
+        assert!(matches!(
+            &messages(&mut rx)[..],
+            [Message::Question(q)] if q.id == id
+        ));
+        // A third ask with another context changes nothing: the watchers
+        // get nothing new.
+        hub.handle(&mut role, &session, Message::Ask(ask("/other")))
+            .await;
+        assert!(messages(&mut watched).is_empty());
+        let open = hub.lock().queue.question(id).cloned().unwrap();
+        assert_eq!(open.ask.context, ask("/w").context);
     }
 
     fn reason(text: &str) -> pent_rules::AgentReason {
@@ -1861,7 +2061,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_new_watcher_gets_the_sessions_the_questions_and_the_recent_events() {
-        let hub = Hub::new(None, None);
+        let hub = Hub::new(None, None, None);
         let (session, _rx, _c) = Outbox::new();
         let mut role = Role::Client;
         let hold = Hold::Run {

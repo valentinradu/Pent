@@ -371,7 +371,7 @@ impl Model {
             Message::Verdict(verdict) => {
                 self.remove(verdict.id);
                 self.status = Some(crate::commands::answer::verdict_text(&verdict));
-                if verdict.scope == Scope::Remember && self.tab == Tab::Rules {
+                if verdict.scope.keeps_rule() && self.tab == Tab::Rules {
                     return vec![Action::LoadRules];
                 }
             }
@@ -998,6 +998,11 @@ pub(crate) mod tests {
         assert_eq!(m.tab(), Tab::Rules);
         assert_eq!(m.apply(verdict(1, Scope::Remember)), [Action::LoadRules]);
         assert!(m.apply(verdict(2, Scope::Run)).is_empty());
+        // `remember here` keeps a rule too.
+        assert_eq!(
+            m.apply(verdict(3, Scope::RememberHere)),
+            [Action::LoadRules]
+        );
         m.set_rules(vec![
             KeyRules {
                 key: "a".parse().unwrap(),

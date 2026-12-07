@@ -175,6 +175,11 @@ The plan asked for a new run of `rule_file` in this step; the user runs a
 fuzz target only on request, so the records of `rule_file` and
 `protocol_line` are stale until step 10.2.
 
+The review of phase 8 adds the field `workspace` to `Forget` and raises
+`PROTOCOL_VERSION` to 2. The record of `protocol_line` is for version 1, so
+it is stale. `protocol_line` did not run with version 2 or with the new
+field.
+
 The third review of step 7.1b moved the reader of the reply from
 `pent-proxy` into `pent` (`advisor/http.rs`), with its target, and added
 `is_complete` (now `ReplyEnd`), which `advisor_reply` does not read yet: the record of

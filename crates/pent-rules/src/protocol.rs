@@ -1,6 +1,6 @@
 //! The protocol of `pentd.sock`: JSON lines.
 //!
-//! Each line is one frame, `{"v":1,"msg":{...}}`, and ends with `\n`. The
+//! Each line is one frame, `{"v":2,"msg":{...}}`, and ends with `\n`. The
 //! decoder reads only the version first, so a frame of a newer pent gives
 //! [`ProtocolError::Version`], also when the frame has new fields. A line
 //! has at most [`MAX_LINE_LEN`] bytes.
@@ -64,7 +64,7 @@ use crate::rule::{Access, Decision, DomainName, FileKind, RuleKey, RulePath, Sou
 use crate::text::safe;
 
 /// The version of the protocol that this code speaks.
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 2;
 
 /// The longest line, in bytes, without the `\n`. A question with a long
 /// path and its menu fits many times.
@@ -552,9 +552,14 @@ pub struct Denial {
 pub struct Forget {
     /// The key of the rules.
     pub key: RuleKey,
-    /// The target of the rules to remove: each rule with this target goes.
-    /// `None` removes each rule of the key.
+    /// The target of the rules to remove: each rule with this target and
+    /// the workspace `workspace` goes. `None` removes each rule of the key.
     pub target: Option<Target>,
+    /// The workspace of the rules to remove, with `target`: a rule of the
+    /// same target in another workspace stays. `None` names the rules with
+    /// no workspace. pentd ignores it when `target` is `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<RulePath>,
 }
 
 /// A session, as pentd tells it to a watcher.
@@ -1168,10 +1173,17 @@ mod tests {
             Message::Forget(Forget {
                 key: "cargo".parse().unwrap_or_else(|e| panic!("{e}")),
                 target: Some(Target::Localhost(port)),
+                workspace: None,
+            }),
+            Message::Forget(Forget {
+                key: "cargo".parse().unwrap_or_else(|e| panic!("{e}")),
+                target: Some(Target::Localhost(port)),
+                workspace: Some(path("/srv/app")),
             }),
             Message::Forget(Forget {
                 key: "cargo".parse().unwrap_or_else(|e| panic!("{e}")),
                 target: None,
+                workspace: None,
             }),
             Message::Forgotten(Forgotten {
                 key: "cargo".parse().unwrap_or_else(|e| panic!("{e}")),
@@ -1196,7 +1208,7 @@ mod tests {
             let line = message.encode_line()?;
             assert!(line.ends_with('\n'), "{line}");
             assert_eq!(line.matches('\n').count(), 1, "{line}");
-            assert!(line.starts_with("{\"v\":1,"), "{line}");
+            assert!(line.starts_with("{\"v\":2,"), "{line}");
             assert_eq!(Message::decode_line(&line)?, message);
             assert_eq!(Message::decode_line(line.trim_end())?, message);
         }
@@ -1214,7 +1226,7 @@ mod tests {
         });
         assert_eq!(
             answer.encode_line()?,
-            "{\"v\":1,\"msg\":{\"answer\":{\"id\":\"222229\",\"decision\":\"allow\",\"width\":1,\
+            "{\"v\":2,\"msg\":{\"answer\":{\"id\":\"222229\",\"decision\":\"allow\",\"width\":1,\
              \"scope\":\"remember\",\"source\":\"human\"}}}\n"
         );
         let hold = Message::Hold(Hold::Run {
@@ -1225,7 +1237,7 @@ mod tests {
         });
         assert_eq!(
             hold.encode_line()?,
-            "{\"v\":1,\"msg\":{\"hold\":{\"run\":{\"key\":\"cargo\",\"command\":[]}}}}\n"
+            "{\"v\":2,\"msg\":{\"hold\":{\"run\":{\"key\":\"cargo\",\"command\":[]}}}}\n"
         );
         // A line of a run that knows no home decodes with no home.
         let decoded = Message::decode_line(&hold.encode_line()?)?;
@@ -1244,20 +1256,31 @@ mod tests {
         // A newer pent can send a message that this pent does not know, a
         // new field in the frame, or no `msg`.
         for newer in [
-            "{\"v\":2,\"msg\":{\"stream\":{\"x\":1}}}",
-            "{\"v\":2,\"id\":5,\"msg\":{\"hold\":\"daemon\"}}",
-            "{\"v\":2,\"body\":[1,2]}",
+            "{\"v\":3,\"msg\":{\"stream\":{\"x\":1}}}",
+            "{\"v\":3,\"id\":5,\"msg\":{\"hold\":\"daemon\"}}",
+            "{\"v\":3,\"body\":[1,2]}",
         ] {
             assert!(
-                matches!(Message::decode_line(newer), Err(ProtocolError::Version(2))),
+                matches!(Message::decode_line(newer), Err(ProtocolError::Version(3))),
                 "{newer}"
             );
         }
+        // A pent of version 1 knows other fields (phases 8 and 9 added
+        // fields to `Hold`, `Ask`, `SessionInfo` and `Forget`): its line
+        // gives the version error, not a JSON error.
+        assert!(
+            matches!(
+                Message::decode_line("{\"v\":1,\"msg\":{\"hold\":\"daemon\"}}"),
+                Err(ProtocolError::Version(1))
+            ),
+            "a line of version 1"
+        );
         for bad in [
             "{\"msg\":{\"hold\":\"daemon\"}}",
-            "{\"v\":1,\"id\":5,\"msg\":{\"hold\":\"daemon\"}}",
-            "{\"v\":1}",
-            "[1]",
+            "{\"v\":2,\"id\":5,\"msg\":{\"hold\":\"daemon\"}}",
+            "{\"v\":2}",
+            "[]",
+            "[2]",
         ] {
             assert!(
                 matches!(Message::decode_line(bad), Err(ProtocolError::Json(_))),
@@ -1268,7 +1291,7 @@ mod tests {
 
     #[test]
     fn a_line_with_a_bad_value_is_refused() {
-        let line = |msg: &str| format!("{{\"v\":1,\"msg\":{msg}}}");
+        let line = |msg: &str| format!("{{\"v\":2,\"msg\":{msg}}}");
         let event = |request: &str| {
             line(&format!(
                 r#"{{"event":{{"session":"222223","time":0,"program":"x","request":{request},"decided_by":"hidden"}}}}"#
@@ -1343,7 +1366,7 @@ mod tests {
     #[test]
     fn a_note_of_the_advisor_has_its_own_limit() -> Result<(), ProtocolError> {
         let line = |note: &str| {
-            format!(r#"{{"v":1,"msg":{{"advice":{{"id":"222223","note":"{note}"}}}}}}"#)
+            format!(r#"{{"v":2,"msg":{{"advice":{{"id":"222223","note":"{note}"}}}}}}"#)
         };
         let at_limit = "x".repeat(MAX_NOTE_LEN);
         let decoded = Message::decode_line(&line(&at_limit))?;
@@ -1372,7 +1395,7 @@ mod tests {
 
     #[test]
     fn the_text_of_an_error_escapes_control_characters() {
-        let line = "{\"v\":1,\"msg\":{\"\\u001b]0;pwned\\u0007\":{}}}";
+        let line = "{\"v\":2,\"msg\":{\"\\u001b]0;pwned\\u0007\":{}}}";
         let Err(e) = Message::decode_line(line) else {
             panic!("the line must be refused");
         };
@@ -1384,7 +1407,7 @@ mod tests {
     #[test]
     fn a_long_line_or_an_inner_newline_is_refused() -> Result<(), ProtocolError> {
         let long = format!(
-            "{{\"v\":1,\"msg\":{{\"hold\":{{\"run\":{{\"key\":\"x\",\"command\":[\"{}\"]}}}}}}}}",
+            "{{\"v\":2,\"msg\":{{\"hold\":{{\"run\":{{\"key\":\"x\",\"command\":[\"{}\"]}}}}}}}}",
             "a".repeat(MAX_LINE_LEN)
         );
         assert!(matches!(

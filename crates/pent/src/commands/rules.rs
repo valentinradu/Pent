@@ -9,9 +9,10 @@
 //!
 //! `list` and `show` read the rule files. `forget` goes through pentd, the
 //! only writer of the rules. The CLI finds the target of the rule number in
-//! the file, and pentd removes each rule with that target. Thus a change of
-//! the file between `show` and `forget` cannot remove another rule: the
-//! worst case is a rule that is gone already.
+//! the file, and pentd removes each rule with that target and the same
+//! workspace. Thus a change of the file between `show` and `forget` cannot
+//! remove another rule: the worst case is a rule that is gone already. A
+//! rule of the same target in another workspace stays.
 
 use pent_rules::{
     format_date, safe, Forget, Forgotten, Message, Rejected, Rule, RuleKey, RulePath, RuleSet,
@@ -119,8 +120,8 @@ fn profile(
 }
 
 /// Copy the rules `numbers` of `from` (each rule for no number) into the
-/// profile `name`. A rule that the profile has already (the same target
-/// and decision) is not copied again. Returns the number of new rules.
+/// profile `name`. A rule that the profile has already (the same target,
+/// decision and workspace) is not copied again. Returns the number of new rules.
 fn save_profile(
     keys: &RuleStore,
     profiles: &RuleStore,
@@ -152,10 +153,11 @@ fn save_profile(
     Ok(profiles.update(name, |set| {
         let mut added = 0_usize;
         for rule in picked {
-            let known = set
-                .rules
-                .iter()
-                .any(|r| r.target == rule.target && r.decision == rule.decision);
+            let known = set.rules.iter().any(|r| {
+                r.target == rule.target
+                    && r.decision == rule.decision
+                    && r.workspace == rule.workspace
+            });
             if !known {
                 set.rules.push(rule);
                 added = added.saturating_add(1);
@@ -247,9 +249,14 @@ fn print_rules(set: &RuleSet) {
 }
 
 /// The text of one rule: `  1  allow  read /x/**  human  2026-11-22T12:00:00Z`.
+/// A rule of a workspace names it after the target:
+/// `  1  allow  read /x/**  in /srv/app  human  2026-11-22T12:00:00Z`.
 pub(crate) fn rule_text(number: usize, rule: &Rule) -> String {
+    let workspace = rule.workspace.as_ref().map_or_else(String::new, |w| {
+        format!("  in {}", safe(&w.as_path().display().to_string()))
+    });
     format!(
-        "{number:>3}  {:<5}  {}  {}  {}",
+        "{number:>3}  {:<5}  {}{workspace}  {}  {}",
         rule.decision.name(),
         safe(&rule.target.to_string()),
         rule.source.name(),
@@ -260,26 +267,9 @@ pub(crate) fn rule_text(number: usize, rule: &Rule) -> String {
 /// Ask pentd to forget the rule number `rule` of `key`, or each rule of
 /// `key`.
 async fn forget(store: &RuleStore, key: &RuleKey, rule: Option<usize>) -> Result<(), CliError> {
-    let target = match rule {
-        None => None,
-        Some(number) => {
-            let set = store.load(key)?;
-            let found = number
-                .checked_sub(1)
-                .and_then(|i| set.rules.get(i))
-                .map(|r| r.target.clone());
-            let Some(target) = found else {
-                return Err(CliError::Other(format!(
-                    "{key} has no rule {number}; see `pent rules show {key}`"
-                )));
-            };
-            Some(target)
-        }
-    };
-    let request = Message::Forget(Forget {
-        key: key.clone(),
-        target: target.clone(),
-    });
+    let request = forget_request(store, key, rule)?;
+    let target = request.target.clone();
+    let request = Message::Forget(request);
     let mut call = Call::send(&RuntimeDir::from_env(), &request).await?;
     loop {
         match call.next().await? {
@@ -300,6 +290,37 @@ async fn forget(store: &RuleStore, key: &RuleKey, rule: Option<usize>) -> Result
             _ => {}
         }
     }
+}
+
+/// The request that forgets the rule number `rule` of `key` (from 1): its
+/// target in its workspace. With no number, the message forgets each rule of
+/// `key`.
+///
+/// # Errors
+/// Returns an error when pent cannot read the rules of `key`, or when `key`
+/// has no rule with this number.
+fn forget_request(
+    store: &RuleStore,
+    key: &RuleKey,
+    rule: Option<usize>,
+) -> Result<Forget, CliError> {
+    let (target, workspace) = match rule {
+        None => (None, None),
+        Some(number) => {
+            let set = store.load(key)?;
+            let Some(found) = number.checked_sub(1).and_then(|i| set.rules.get(i)) else {
+                return Err(CliError::Other(format!(
+                    "{key} has no rule {number}; see `pent rules show {key}`"
+                )));
+            };
+            (Some(found.target.clone()), found.workspace.clone())
+        }
+    };
+    Ok(Forget {
+        key: key.clone(),
+        target,
+        workspace,
+    })
 }
 
 #[cfg(test)]
@@ -326,6 +347,15 @@ mod tests {
         assert_eq!(
             rule_text(12, &rule),
             " 12  allow  read /home/u/\\u{1b}x/**  human  2026-11-22T12:00:00Z"
+        );
+        // A rule of a workspace names it, and a control character in it
+        // shows as an escape.
+        let mut here = rule;
+        here.workspace = Some(RulePath::new("/srv/\u{1b}app").unwrap());
+        assert_eq!(
+            rule_text(3, &here),
+            "  3  allow  read /home/u/\\u{1b}x/**  in /srv/\\u{1b}app  human  \
+             2026-11-22T12:00:00Z"
         );
     }
 
@@ -438,6 +468,50 @@ mod tests {
         assert!(save_profile(&keys, &profiles, &key("p"), &key("npm"), &[]).is_err());
         // The source key keeps its rules.
         assert_eq!(keys.load(&key("cargo")).unwrap().rules.len(), 2);
+    }
+
+    /// A rule of a workspace is not the same rule as the rule of the same
+    /// target in another workspace or in each workspace: save copies each.
+    #[test]
+    fn save_copies_the_same_target_of_another_workspace() {
+        let (_root, keys, profiles) = stores();
+        let all = rule("/home/u/a", Decision::Allow);
+        let mut here = all.clone();
+        here.workspace = Some(RulePath::new("/srv/app").unwrap());
+        keys.update(&key("cargo"), |s| {
+            s.rules.extend([all.clone(), here.clone()])
+        })
+        .unwrap();
+        assert_eq!(
+            save_profile(&keys, &profiles, &key("p"), &key("cargo"), &[]).unwrap(),
+            2
+        );
+        assert_eq!(profiles.load(&key("p")).unwrap().rules, [all, here]);
+    }
+
+    /// The request of `forget KEY N` carries the target and the workspace
+    /// of the rule N; `forget KEY` names each rule.
+    #[test]
+    fn a_forget_request_names_the_workspace_of_the_rule() {
+        let (_root, keys, _profiles) = stores();
+        let all = rule("/home/u/a", Decision::Allow);
+        let app = RulePath::new("/srv/app").unwrap();
+        let mut here = all.clone();
+        here.workspace = Some(app.clone());
+        keys.update(&key("cargo"), |s| {
+            s.rules.extend([all.clone(), here.clone()])
+        })
+        .unwrap();
+        let request = forget_request(&keys, &key("cargo"), Some(2)).unwrap();
+        assert_eq!(request.target, Some(here.target.clone()));
+        assert_eq!(request.workspace, Some(app));
+        let request = forget_request(&keys, &key("cargo"), Some(1)).unwrap();
+        assert_eq!(request.target, Some(all.target));
+        assert_eq!(request.workspace, None);
+        let request = forget_request(&keys, &key("cargo"), None).unwrap();
+        assert_eq!((request.target, request.workspace), (None, None));
+        assert!(forget_request(&keys, &key("cargo"), Some(3)).is_err());
+        assert!(forget_request(&keys, &key("cargo"), Some(0)).is_err());
     }
 
     #[test]

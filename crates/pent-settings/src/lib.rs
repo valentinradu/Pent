@@ -28,7 +28,7 @@ mod store;
 
 pub use loader::ConfigLoader;
 pub use runtime::{current_uid, RuntimeDir, RuntimeDirError, HIDDEN_ROOTS};
-pub use store::{LinksError, PentDirs, ProfileLinks, RuleStore, StoreError};
+pub use store::{ForgetRules, LinksError, PentDirs, ProfileLinks, RuleStore, StoreError};
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};

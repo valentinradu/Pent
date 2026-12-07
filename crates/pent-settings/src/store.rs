@@ -16,7 +16,7 @@ use std::ffi::OsString;
 
 use std::path::{Path, PathBuf};
 
-use pent_rules::{RuleFileError, RuleKey, RuleSet, Target};
+use pent_rules::{RuleFileError, RuleKey, RulePath, RuleSet, Target};
 use thiserror::Error;
 
 use crate::private_file::write_atomic_private;
@@ -509,16 +509,15 @@ impl RuleStore {
         Ok(keys)
     }
 
-    /// Remove each rule of `key` with the target `target`, or each rule of
-    /// `key` for `None`, under the lock of the key. Returns how many rules
-    /// went. When no rule is left, the rule file goes too, so no key stays
+    /// Remove the rules of `key` that `which` names, under the lock of the
+    /// key. Returns how many rules went. When no rule is left, the rule file goes too, so no key stays
     /// with an empty file. A key with no file stays with no file. The lock
     /// file stays: a removal of a lock file that another process holds
     /// would break the lock.
     ///
     /// # Errors
     /// Returns the errors of [`RuleStore::update`].
-    pub fn forget(&self, key: &RuleKey, target: Option<&Target>) -> Result<usize, StoreError> {
+    pub fn forget(&self, key: &RuleKey, which: ForgetRules<'_>) -> Result<usize, StoreError> {
         let _lock = self.lock(key)?;
         let path = self.path(key);
         let (mut rules, old) = self.read(key)?;
@@ -526,9 +525,11 @@ impl RuleStore {
             return Ok(0);
         };
         let before = rules.rules.len();
-        match target {
-            Some(target) => rules.rules.retain(|r| r.target != *target),
-            None => rules.rules.clear(),
+        match which {
+            ForgetRules::Rule { target, workspace } => rules
+                .rules
+                .retain(|r| r.target != *target || r.workspace.as_ref() != workspace),
+            ForgetRules::All => rules.rules.clear(),
         }
         let count = before.saturating_sub(rules.rules.len());
         if count == 0 {
@@ -584,6 +585,22 @@ impl RuleStore {
         file.lock().map_err(io)?;
         Ok(RulesLock { _file: file })
     }
+}
+
+/// The rules that [`RuleStore::forget`] removes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ForgetRules<'a> {
+    /// Each rule of the key.
+    All,
+    /// Each rule with this target and this workspace. A rule of the same
+    /// target in another workspace, or with no workspace, stays.
+    Rule {
+        /// The target of the rules.
+        target: &'a Target,
+        /// The workspace of the rules: `None` names the rules with no
+        /// workspace.
+        workspace: Option<&'a RulePath>,
+    },
 }
 
 /// Read a file of the store: the rules or the links. A missing file gives
@@ -869,23 +886,60 @@ mod tests {
             assert!(set.rules.len() >= 2);
             store.save(&set).unwrap();
             let first = set.rules[0].target.clone();
-            assert_eq!(store.forget(&key("cargo"), Some(&first)).unwrap(), 1);
+            let one = ForgetRules::Rule {
+                target: &first,
+                workspace: None,
+            };
+            assert_eq!(store.forget(&key("cargo"), one).unwrap(), 1);
             let left = store.load(&key("cargo")).unwrap();
             assert_eq!(left.rules.len(), set.rules.len() - 1);
             assert!(left.rules.iter().all(|r| r.target != first));
             // The same target again: nothing goes, and the file stays.
-            assert_eq!(store.forget(&key("cargo"), Some(&first)).unwrap(), 0);
+            assert_eq!(store.forget(&key("cargo"), one).unwrap(), 0);
             assert!(store.path(&key("cargo")).exists());
             // Each rule: the file goes too.
             assert_eq!(
-                store.forget(&key("cargo"), None).unwrap(),
+                store.forget(&key("cargo"), ForgetRules::All).unwrap(),
                 set.rules.len() - 1
             );
             assert!(!store.path(&key("cargo")).exists());
             assert!(store.keys().unwrap().is_empty());
             // A key with no file gets no file.
-            assert_eq!(store.forget(&key("node"), None).unwrap(), 0);
+            assert_eq!(store.forget(&key("node"), ForgetRules::All).unwrap(), 0);
             assert!(!store.path(&key("node")).exists());
+        }
+
+        /// A forget of one rule removes only the rules of its target in its
+        /// workspace: the rule of the same target in another workspace, and
+        /// the rule with no workspace, stay.
+        #[test]
+        fn forget_of_one_rule_keeps_the_other_workspaces() {
+            let (_root, store) = rules_fixture();
+            let mut set = sample("cargo");
+            let base = set.rules[0].clone();
+            let app = RulePath::new("/srv/app").unwrap();
+            let other = RulePath::new("/srv/other").unwrap();
+            let mut in_app = base.clone();
+            in_app.workspace = Some(app.clone());
+            let mut in_other = base.clone();
+            in_other.workspace = Some(other.clone());
+            set.rules = vec![base.clone(), in_app.clone(), in_other.clone()];
+            store.save(&set).unwrap();
+            let forget_app = ForgetRules::Rule {
+                target: &base.target,
+                workspace: Some(&app),
+            };
+            assert_eq!(store.forget(&key("cargo"), forget_app).unwrap(), 1);
+            assert_eq!(
+                store.load(&key("cargo")).unwrap().rules,
+                [base.clone(), in_other.clone()]
+            );
+            let forget_none = ForgetRules::Rule {
+                target: &base.target,
+                workspace: None,
+            };
+            assert_eq!(store.forget(&key("cargo"), forget_none).unwrap(), 1);
+            assert_eq!(store.load(&key("cargo")).unwrap().rules, [in_other]);
         }
 
         fn sample(k: &str) -> RuleSet {

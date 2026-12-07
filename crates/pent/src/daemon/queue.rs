@@ -170,6 +170,18 @@ pub(crate) struct Resolution {
     pub(crate) verdicts: Vec<(SessionId, Verdict)>,
 }
 
+/// What [`Queue::ask`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Asked {
+    /// A new question.
+    New,
+    /// The question was open already, with no change.
+    Open,
+    /// The question was open with no context, and it took the context of
+    /// the new ask.
+    Context,
+}
+
 /// The queue.
 #[derive(Debug, Default)]
 pub(crate) struct Queue {
@@ -188,8 +200,11 @@ pub(crate) struct Queue {
 impl Queue {
     /// Add the question `ask` of `session`, with the key of that session.
     /// pentd gives the session and the key, so the values in `ask` do not
-    /// count. Returns the question and `true` when it is new; the same
-    /// access of the same session gives the open question again.
+    /// count. Returns the question and what changed. The same access of the
+    /// same session gives the open question again. When the open question
+    /// has no context and `ask` has one, the question takes that context
+    /// ([`Asked::Context`]): the first caller of a request can send its ask
+    /// with no context while a second caller reads `/proc`.
     ///
     /// # Errors
     /// Returns `TooMany` when the session has [`MAX_OPEN_PER_SESSION`] open
@@ -199,15 +214,18 @@ impl Queue {
         session: SessionId,
         key: &RuleKey,
         mut ask: Ask,
-    ) -> Result<(Question, bool), RejectReason> {
+    ) -> Result<(Question, Asked), RejectReason> {
         ask.session = session;
         ask.key = key.clone();
-        if let Some(entry) = self
-            .index
-            .get(&(session, ask.request.clone()))
-            .and_then(|id| self.entry(*id))
-        {
-            return Ok((entry.question.clone(), false));
+        if let Some(id) = self.index.get(&(session, ask.request.clone())).copied() {
+            if let Some(entry) = self.entry_mut(id) {
+                let open = &mut entry.question.ask.context;
+                if open.is_empty() && !ask.context.is_empty() {
+                    *open = ask.context;
+                    return Ok((entry.question.clone(), Asked::Context));
+                }
+                return Ok((entry.question.clone(), Asked::Open));
+            }
         }
         let count = self.per_session.entry(session).or_default();
         if *count >= MAX_OPEN_PER_SESSION {
@@ -231,7 +249,7 @@ impl Queue {
                 advised: 0,
             },
         );
-        Ok((question, true))
+        Ok((question, Asked::New))
     }
 
     /// Check `answer` without a change to the queue.
@@ -635,6 +653,35 @@ mod tests {
         q.drop_context(QuestionId(a.id.0.wrapping_add(1)));
     }
 
+    /// The first ask of a request can come with no context while a second
+    /// caller reads `/proc`: the open question takes the context of the
+    /// later ask, and a later ask never replaces a context.
+    #[test]
+    fn an_open_question_with_no_context_takes_the_context_of_a_later_ask() {
+        let mut q = Queue::default();
+        let (a, asked) = q.ask(S1, &key("cargo"), read("/home/u/a")).unwrap();
+        assert_eq!(asked, Asked::New);
+        assert!(a.ask.context.is_empty());
+        let with = |cwd: &str| {
+            let mut ask = read("/home/u/a");
+            ask.context = pent_rules::Context::new(Vec::new(), Some(cwd.into()), Vec::new());
+            ask
+        };
+        let (b, asked) = q.ask(S1, &key("cargo"), with("/w")).unwrap();
+        assert_eq!(asked, Asked::Context);
+        assert_eq!(b.id, a.id);
+        assert_eq!(b.ask.context, with("/w").context);
+        assert_eq!(q.question(a.id).unwrap().ask.context, with("/w").context);
+        // A second context does not replace the first one, and an ask with
+        // no context changes nothing.
+        let (c, asked) = q.ask(S1, &key("cargo"), with("/other")).unwrap();
+        assert_eq!(asked, Asked::Open);
+        assert_eq!(c.ask.context, with("/w").context);
+        let (_, asked) = q.ask(S1, &key("cargo"), read("/home/u/a")).unwrap();
+        assert_eq!(asked, Asked::Open);
+        assert_eq!(q.len(), 1);
+    }
+
     #[test]
     fn only_the_newest_consult_keeps_its_advice() {
         let mut q = Queue::default();
@@ -697,7 +744,7 @@ mod tests {
         let mut q = Queue::default();
         let (a, new_a) = q.ask(S1, &key("cargo"), read("/home/u/a")).unwrap();
         let (b, new_b) = q.ask(S1, &key("cargo"), read("/home/u/b")).unwrap();
-        assert!(new_a && new_b);
+        assert!(new_a == Asked::New && new_b == Asked::New);
         // Two codes, and the queue keeps the order of the asks.
         assert_ne!(a.id, b.id);
         assert_eq!(q.open().map(|x| x.id).collect::<Vec<_>>(), [a.id, b.id]);
@@ -705,11 +752,11 @@ mod tests {
         assert_eq!(a.ask.key, key("cargo"));
         // The same access of the same session is the same question.
         let (again, new) = q.ask(S1, &key("cargo"), read("/home/u/a")).unwrap();
-        assert!(!new);
+        assert_eq!(new, Asked::Open);
         assert_eq!(again.id, a.id);
         // Another session gets its own question.
         let (other, new) = q.ask(S2, &key("cargo"), read("/home/u/a")).unwrap();
-        assert!(new);
+        assert_eq!(new, Asked::New);
         assert_ne!(other.id, a.id);
         assert_eq!(q.len(), 3);
     }

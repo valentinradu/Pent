@@ -1,6 +1,6 @@
 # Plan: the new pent
 
-**Cursor: the findings of the review of phase 8 (2026-12-07), then step 10.1 (the audit).** Steps with `[x]` are done. Work on the branch `next`,
+**Cursor: step 10.1 (the audit), the first step of phase 10.** Steps with `[x]` are done. Work on the branch `next`,
 one commit for each step, and move this cursor when a step is done.
 
 **The way of work.** One commit for each step. Then the user runs

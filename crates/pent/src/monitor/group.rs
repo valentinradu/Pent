@@ -22,7 +22,9 @@
 //! The target can resolve more open questions than the rule found, also
 //! the questions of other runs of the key with the scope `remember`: they
 //! go into the group too, so the screen shows each question that the
-//! answer decides. A group of rule 4 has no common target: its answer gives each
+//! answer decides. When the target resolves a question of an earlier group
+//! (a deeper directory), that earlier group joins the new group for the
+//! same reason. A group of rule 4 has no common target: its answer gives each
 //! question its exact target.
 
 use std::path::{Path, PathBuf};
@@ -53,7 +55,9 @@ pub(crate) enum Reach {
     /// One answer to `anchor`, with the place `width` of its menu, resolves
     /// each question of the group.
     Width {
-        /// The question that gets the answer: the first one of the group.
+        /// The question that gets the answer: the first question that the
+        /// rule of the group found. After a merge, it is not always the
+        /// first member.
         anchor: QuestionId,
         /// The place of `target` in the menu of `anchor`.
         width: u16,
@@ -151,6 +155,7 @@ pub(crate) fn groups(questions: &[Question], home: Option<&Path>, scope: Scope) 
         let (_, root) = &bucket.part;
         let within = |t: &Target| file_target_below(t, root);
         width_group(
+            questions,
             &mut free,
             &mut out,
             (GroupRule::ToolPlace, scope),
@@ -175,6 +180,7 @@ pub(crate) fn groups(questions: &[Question], home: Option<&Path>, scope: Scope) 
         let (_, dir) = &bucket.part;
         let within = |t: &Target| file_target_below(t, dir);
         width_group(
+            questions,
             &mut free,
             &mut out,
             (GroupRule::Tree, scope),
@@ -195,6 +201,7 @@ pub(crate) fn groups(questions: &[Question], home: Option<&Path>, scope: Scope) 
     for bucket in domains {
         let within = |t: &Target| domain_target_below(t, &bucket.part);
         width_group(
+            questions,
             &mut free,
             &mut out,
             (GroupRule::Domain, scope),
@@ -266,8 +273,12 @@ fn domain_target_below(target: &Target, base: &str) -> bool {
 /// are still free and a target of the menu of the first one resolves each
 /// and `within` accepts it: the target stays inside the part of the rule
 /// (the root, the directory, the domain). The group takes each free
-/// question that the target resolves with `scope`.
+/// question that the target resolves with `scope`. An earlier group in
+/// `out` whose questions the target resolves joins the new group. When the
+/// target resolves only a part of an earlier group, no group comes from it.
+/// `questions` holds each open question, in the order of the asks.
 fn width_group(
+    questions: &[Question],
     free: &mut Vec<&Question>,
     out: &mut Vec<Group>,
     (rule, scope): (GroupRule, Scope),
@@ -292,14 +303,35 @@ fn width_group(
         Decision::Allow,
         scope,
     );
+    let resolved = |q: &Question| q.id == anchor.id || answer.resolves(&q.ask);
+    // An earlier group whose questions the answer decides joins this group:
+    // one answer decides both, so the screen shows them as one group. An
+    // earlier group that the answer decides only in part cannot join (the
+    // group would show a question that its answer does not decide), so no
+    // group comes from this target.
+    let decided = |id: &QuestionId| questions.iter().any(|q| q.id == *id && resolved(q));
+    let mut joining = Vec::new();
+    for (i, group) in out.iter().enumerate() {
+        let count = group.members.iter().filter(|id| decided(id)).count();
+        if count == group.members.len() {
+            joining.push(i);
+        } else if count > 0 {
+            return;
+        }
+    }
     let mut taken = Vec::new();
     free.retain(|q| {
-        let resolved = q.id == anchor.id || answer.resolves(&q.ask);
-        if resolved {
+        let take = resolved(q);
+        if take {
             taken.push(q.id);
         }
-        !resolved
+        !take
     });
+    for i in joining.into_iter().rev() {
+        taken.extend(out.remove(i).members);
+    }
+    let place = |id: &QuestionId| questions.iter().position(|q| q.id == *id);
+    taken.sort_by_key(place);
     out.push(Group {
         rule,
         members: taken,
@@ -481,6 +513,31 @@ mod tests {
         assert_eq!(
             target(group),
             Some(&subtree(FileKind::Read, "/srv/app/src"))
+        );
+    }
+
+    /// The parent tree of `b` and `c` also covers the questions of `a`,
+    /// which the deeper group took: that group joins it, so the screen
+    /// shows each question that the one answer decides.
+    #[test]
+    fn a_wider_tree_takes_the_deeper_group_that_its_target_covers() {
+        let qs = vec![
+            read(1, "/h/r/a/1"),
+            read(2, "/h/r/a/2"),
+            read(3, "/h/r/b/x"),
+            read(4, "/h/r/c/y"),
+        ];
+        let groups = groups(&qs, None, Scope::Run);
+        assert_eq!(groups.len(), 1, "{groups:?}");
+        let group = groups.first().unwrap();
+        assert_eq!(group.rule, GroupRule::Tree);
+        assert_eq!(ids(group), [1, 2, 3, 4]);
+        assert_eq!(target(group), Some(&subtree(FileKind::Read, "/h/r")));
+        // The anchor is a question of the group, and its answer resolves
+        // each member.
+        assert!(
+            matches!(&group.reach, Reach::Width { anchor, .. } if group.members.contains(anchor)),
+            "{group:?}"
         );
     }
 

@@ -337,7 +337,18 @@ async fn accept_loop(
             None
         }
     };
-    let hub = Hub::new(rules, classifier(&advisor.clone().unwrap_or_default()));
+    let profiles = match pent_settings::RuleStore::open_profiles() {
+        Ok(store) => Some(store),
+        Err(e) => {
+            tracing::warn!("pentd cannot find the profiles: {e}");
+            None
+        }
+    };
+    let hub = Hub::new(
+        rules,
+        profiles,
+        classifier(&advisor.clone().unwrap_or_default()),
+    );
     // At the start of each run, the classes again from the settings; a
     // settings file that pentd cannot read keeps the classes as they are.
     hub.set_class_source(Box::new(|| {

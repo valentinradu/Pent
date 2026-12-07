@@ -220,9 +220,18 @@ mod tests {
             let line = message.encode_line().unwrap_or_else(|e| panic!("{e}"));
             assert!(AgentRequest::decode_line(&line).is_err(), "{line}");
         }
+        // The two sockets have their own versions, so `denials` of
+        // `pentd.sock` does not decode either. The same body with the
+        // version of `agent.sock` is the request of the agent.
         let line = Message::Denials(None)
             .encode_line()
             .unwrap_or_else(|e| panic!("{e}"));
+        assert!(AgentRequest::decode_line(&line).is_err(), "{line}");
+        let line = line.replacen(
+            &format!("\"v\":{}", crate::PROTOCOL_VERSION),
+            &format!("\"v\":{AGENT_PROTOCOL_VERSION}"),
+            1,
+        );
         assert_eq!(
             AgentRequest::decode_line(&line).ok(),
             Some(AgentRequest::Denials)

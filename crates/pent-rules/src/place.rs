@@ -105,8 +105,9 @@ const TOOL_ROOTS: &[&str] = &[
 /// with its own cache: `~/.cache/NAME`.
 const TOOL_CACHE_DIR: &str = ".cache";
 
-/// The root of the tool place of `path`: a root of [`TOOL_ROOTS`], or
-/// `~/.cache/NAME`, below the home directory `home`. `None` for a path
+/// The root of the tool place of `path`: a root of a known tool
+/// (`~/.cargo/registry`, `~/.cargo/git`, `~/.rustup`, `~/.npm`, `~/.m2`
+/// and others), or `~/.cache/NAME`, below the home directory `home`. `None` for a path
 /// outside a tool place.
 #[must_use]
 pub fn tool_root(path: &Path, home: &Path) -> Option<std::path::PathBuf> {
