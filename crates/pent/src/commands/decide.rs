@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime};
 
-use pent_profile::{
+use pent_rules::{
     Access, Ask, Class, Context, Deadline, DecidedBy, Decision, DomainWidth, Earlier, Event,
     FileKind, Outcome, PathWidth, QuestionId, Request, Rule, RuleKey, RulePath, RuleSet, SessionId,
     Source, Target, Timestamp, WatchEvent,
@@ -40,7 +40,7 @@ struct Answers {
 
 impl Answers {
     /// Keep the verdict `verdict`, one time for each question.
-    fn keep(&mut self, verdict: &pent_profile::Verdict) {
+    fn keep(&mut self, verdict: &pent_rules::Verdict) {
         if !self.kept.insert(verdict.id) {
             return;
         }
@@ -94,7 +94,7 @@ const MAX_PROGRAMS: usize = 64;
 #[derive(Default)]
 struct Recent {
     /// The newest decisions of each program, oldest first, at most
-    /// [`pent_profile::MAX_EARLIER`] for each one.
+    /// [`pent_rules::MAX_EARLIER`] for each one.
     by_program: std::collections::HashMap<String, std::collections::VecDeque<Earlier>>,
     /// The programs in the order of their last decision. Above
     /// [`MAX_PROGRAMS`], the program with the oldest last decision goes, so
@@ -118,7 +118,7 @@ impl Recent {
             {
                 return;
             }
-            if list.len() >= pent_profile::MAX_EARLIER {
+            if list.len() >= pent_rules::MAX_EARLIER {
                 list.pop_front();
             }
             list.push_back(Earlier {
@@ -211,7 +211,7 @@ impl Decider {
 
     /// The refusals of the run for the agent, and the number of refusals
     /// that left the list (see [`crate::agent::DenialLog`]).
-    pub(crate) fn agent_denials(&self) -> (Vec<pent_profile::AgentDenial>, u64) {
+    pub(crate) fn agent_denials(&self) -> (Vec<pent_rules::AgentDenial>, u64) {
         self.refusals
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -222,18 +222,18 @@ impl Decider {
     pub(crate) async fn agent_deny(&self, id: QuestionId) -> crate::daemon::client::AgentOutcome {
         match &self.session {
             Some(session) => session.agent_deny(id).await,
-            None => Err(pent_profile::AgentFailure::NoPentd),
+            None => Err(pent_rules::AgentFailure::NoPentd),
         }
     }
 
     /// Relay a skip of the agent to pentd (see [`Session::agent_skip`]).
     pub(crate) async fn agent_skip(
         &self,
-        skip: pent_profile::Skip,
+        skip: pent_rules::Skip,
     ) -> crate::daemon::client::AgentOutcome {
         match &self.session {
             Some(session) => session.agent_skip(skip).await,
-            None => Err(pent_profile::AgentFailure::NoPentd),
+            None => Err(pent_rules::AgentFailure::NoPentd),
         }
     }
 
@@ -394,7 +394,7 @@ impl Decider {
             || {
                 (
                     Class::Normal,
-                    vec![pent_profile::exact_target(&request.as_access())],
+                    vec![pent_rules::exact_target(&request.as_access())],
                 )
             },
             |classes| classes.decide(request),
@@ -591,7 +591,7 @@ impl std::fmt::Debug for ProxyDecider {
 }
 
 impl pent_proxy::DomainDecider for ProxyDecider {
-    fn known(&self, name: &pent_profile::DomainName) -> Option<pent_proxy::DomainVerdict> {
+    fn known(&self, name: &pent_rules::DomainName) -> Option<pent_proxy::DomainVerdict> {
         self.0
             .known(&Request::Domain(name.clone()))
             .map(|decided_by| match decided_by.decision() {
@@ -602,7 +602,7 @@ impl pent_proxy::DomainDecider for ProxyDecider {
 
     fn decide<'a>(
         &'a self,
-        name: &'a pent_profile::DomainName,
+        name: &'a pent_rules::DomainName,
         deadline: Duration,
     ) -> pent_proxy::DecisionFuture<'a> {
         Box::pin(async move {
@@ -640,15 +640,15 @@ pub(crate) struct SandboxDecider {
 /// nobody gives.
 pub(crate) const FILE_DEADLINE_VAR: &str = "PENT_FILE_DEADLINE_MS";
 
-/// The longest wait of a file question: [`pent_profile::FILE_DEADLINE`],
+/// The longest wait of a file question: [`pent_rules::FILE_DEADLINE`],
 /// or a shorter time from [`FILE_DEADLINE_VAR`].
 pub(crate) fn file_deadline() -> Duration {
     std::env::var(FILE_DEADLINE_VAR)
         .ok()
         .and_then(|v| v.parse().ok())
         .map(Duration::from_millis)
-        .map_or(pent_profile::FILE_DEADLINE, |d| {
-            d.min(pent_profile::FILE_DEADLINE)
+        .map_or(pent_rules::FILE_DEADLINE, |d| {
+            d.min(pent_rules::FILE_DEADLINE)
         })
 }
 
@@ -725,7 +725,7 @@ const fn is_exact(target: &Target) -> bool {
 fn request_of(event: &WatchEvent, key: &RuleKey) -> Option<(String, Request, Decision)> {
     let decision = |outcome: Outcome| match outcome {
         Outcome::Allowed => Decision::Allow,
-        Outcome::Blocked(_) | Outcome::Denied => Decision::Deny,
+        Outcome::Denied => Decision::Deny,
     };
     match event {
         WatchEvent::Fs {
@@ -774,8 +774,8 @@ fn request_of(event: &WatchEvent, key: &RuleKey) -> Option<(String, Request, Dec
             let address = host.parse::<std::net::IpAddr>().ok();
             // The shared checks: an IPv4-mapped loopback and a name below
             // `localhost` reach the loopback too.
-            let loopback = pent_profile::is_localhost_name(host)
-                || address.is_some_and(pent_profile::is_loopback);
+            let loopback =
+                pent_rules::is_localhost_name(host) || address.is_some_and(pent_rules::is_loopback);
             let request = if loopback {
                 Request::Localhost(NonZeroU16::new(*port)?)
             } else if address.is_some() {
@@ -831,7 +831,7 @@ impl FlagLists<'_> {
             workspace: None,
         };
         let paths = |p: &Path| -> Vec<RulePath> {
-            pent_profile::PathForms::of(pent_settings::expand_and_join(p, workspace))
+            pent_rules::PathForms::of(pent_settings::expand_and_join(p, workspace))
                 .into_paths()
                 .into_iter()
                 .filter_map(|p| RulePath::new(p).ok())
@@ -955,7 +955,7 @@ pub(crate) fn flag_warnings(flags: &RuleSet, classes: &Classes) -> Vec<String> {
         let (PathWidth::Exact(base) | PathWidth::Subtree(base)) = width;
         // One line for each path: `-w` gives four kinds on one path.
         let text = base.as_path().to_string_lossy();
-        let shown = pent_profile::safe(&text);
+        let shown = pent_rules::safe(&text);
         let line = match file_held_back(flags, *kind, width, Some(classes), Path::is_dir) {
             Some(HeldBack::Sensitive) => {
                 format!("a flag gives {shown} for this run, and a sensitive location is inside it")
@@ -1119,7 +1119,7 @@ fn push_new(list: &mut Vec<String>, path: &Path) {
 #[cfg(test)]
 #[allow(clippy::panic, clippy::unwrap_used)] // a test fails on a value that it must not get
 mod tests {
-    use pent_profile::{FsOp, Message, NetProtocol, ProcessInfo, Question, Scope, Verdict};
+    use pent_rules::{FsOp, Message, NetProtocol, ProcessInfo, Question, Scope, Verdict};
     use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
     use tokio::net::UnixStream;
     use tokio::sync::mpsc;
@@ -1485,11 +1485,11 @@ mod tests {
     #[test]
     fn a_loopback_connection_is_a_port_request() {
         let key: RuleKey = "cargo".parse().unwrap();
-        let connect = |host: &str| pent_profile::WatchEvent::Connect {
+        let connect = |host: &str| pent_rules::WatchEvent::Connect {
             host: host.to_string(),
             port: 5432,
-            protocol: pent_profile::NetProtocol::Socks5,
-            outcome: pent_profile::Outcome::Allowed,
+            protocol: pent_rules::NetProtocol::Socks5,
+            outcome: pent_rules::Outcome::Allowed,
         };
         let port = Request::Localhost(std::num::NonZeroU16::new(5432).unwrap());
         for host in [
@@ -1660,7 +1660,7 @@ mod tests {
                 Some(session),
             )),
             runtime: runtime.handle().clone(),
-            file_deadline: pent_profile::FILE_DEADLINE,
+            file_deadline: pent_rules::FILE_DEADLINE,
         };
         let worker = std::thread::spawn(move || {
             sandbox.decide(
@@ -1955,7 +1955,7 @@ mod tests {
                 .decide(
                     &Caller::named("curl"),
                     domain("c.org"),
-                    pent_profile::PROXY_DEADLINE
+                    pent_rules::PROXY_DEADLINE
                 )
                 .await,
             DecidedBy::Base(Decision::Deny)
@@ -1985,7 +1985,7 @@ mod tests {
                 let Message::Ask(ask) = message else {
                     continue;
                 };
-                let id = pent_profile::QuestionId(next);
+                let id = pent_rules::QuestionId(next);
                 next += 1;
                 let mut out = vec![Message::Question(Question { id, ask })];
                 if let Some((decision, target, scope)) = answer.clone() {
@@ -2022,7 +2022,7 @@ mod tests {
         recent.record("cargo", &read("/home/u/a"), Decision::Allow);
         assert_eq!(recent.of("cargo").len(), 1);
         let rustc = recent.of("rustc");
-        assert_eq!(rustc.len(), pent_profile::MAX_EARLIER);
+        assert_eq!(rustc.len(), pent_rules::MAX_EARLIER);
         assert_eq!(
             rustc.last().map(|e| e.request.clone()),
             Some(read("/home/u/r999"))
@@ -2130,11 +2130,11 @@ mod tests {
             .decide(
                 &Caller::named("curl"),
                 domain("api.example.com"),
-                pent_profile::PROXY_DEADLINE,
+                pent_rules::PROXY_DEADLINE,
             )
             .await;
         let answer = DecidedBy::Answer {
-            question: pent_profile::QuestionId(10),
+            question: pent_rules::QuestionId(10),
             decision: Decision::Allow,
         };
         assert_eq!(first, answer);
@@ -2143,7 +2143,7 @@ mod tests {
             .decide(
                 &Caller::named("curl"),
                 domain("cdn.example.com"),
-                pent_profile::PROXY_DEADLINE,
+                pent_rules::PROXY_DEADLINE,
             )
             .await;
         assert_eq!(second, answer);
@@ -2192,7 +2192,7 @@ mod tests {
         let session = Session::over_stream(ours);
         let chain = Decider::new(set(vec![]), set(vec![]), classes(), Some(session));
         let deadline = DecidedBy::Deadline {
-            question: pent_profile::QuestionId(10),
+            question: pent_rules::QuestionId(10),
         };
         assert_eq!(
             chain
@@ -2363,7 +2363,7 @@ mod tests {
                 op: FsOp::Create,
                 path: PathBuf::from("/srv/out"),
                 process: process.clone(),
-                outcome: Outcome::Blocked(pent_profile::GuardClass::Persistence),
+                outcome: Outcome::Denied,
             },
             // An abstract socket is not a request: no event.
             WatchEvent::UnixConnect {

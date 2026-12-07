@@ -297,7 +297,7 @@ pub(crate) fn extract_sni(record: &[u8]) -> Option<String> {
 /// The function removes the port. It returns `None` if there is no `Host`
 /// header, if the head is not valid UTF-8, or if the host is an IP literal
 /// (an IP literal gives no domain name to check). A value that is not a
-/// valid authority (see [`pent_profile::parse_authority`]) comes back as
+/// valid authority (see [`pent_rules::parse_authority`]) comes back as
 /// written: it is no valid host name, so the check of the name refuses it.
 pub(crate) fn extract_http_host(head: &[u8]) -> Option<String> {
     let end = head
@@ -318,11 +318,11 @@ pub(crate) fn extract_http_host(head: &[u8]) -> Option<String> {
             continue;
         }
         let value = value.trim();
-        return match pent_profile::parse_authority(value) {
+        return match pent_rules::parse_authority(value) {
             // An IP literal such as "[::1]:80" gives no name to check.
             Ok(authority) => match authority.host() {
-                pent_profile::AuthorityHost::Ip(_) => None,
-                pent_profile::AuthorityHost::Name(host) => Some(host.to_string()),
+                pent_rules::AuthorityHost::Ip(_) => None,
+                pent_rules::AuthorityHost::Name(host) => Some(host.to_string()),
             },
             // A value that is not a valid authority is the name to check,
             // as written. It is no valid host name, so the check refuses it.
@@ -1001,7 +1001,7 @@ mod inspect_properties {
                 checked = checked.saturating_add(1);
                 assert!(
                     found.parse::<std::net::IpAddr>().is_err()
-                        || pent_profile::parse_authority(&found).is_err(),
+                        || pent_rules::parse_authority(&found).is_err(),
                     "the reader reported the address {found:?} as a host name"
                 );
                 assert!(

@@ -372,6 +372,8 @@ Step 9.1 (2026-12-06) removed `summary.rs`, `name.rs`, `doc.rs`,
 `render.rs` and `review.rs` of `pent-profile`, `trust.rs` and the profile
 store of `store.rs` in `pent-settings`. The commands and the tables of the
 two runs below still name these files: they are the record of the runs.
+Step 9.2 renamed the crate `pent-profile` to `pent-rules`. The commands
+and the tables of the runs keep the old name.
 The atomic write and its nonce moved from `trust.rs` to `private_file.rs`,
 with their tests. The text below names `private_file.rs` where the
 survivor still applies, and it drops the survivors of the removed code.
@@ -814,8 +816,8 @@ numbers above are still the numbers of the measurement.
 |---|---:|---|
 | `crates/pent-sandbox/src/*.rs` (`lib.rs`, `config.rs`, `env.rs`, `linux*.rs`) | not counted | The tests of these files start real sandboxes: they unshare namespaces, they mount FUSE and tmpfs and they run a seccomp supervisor. One mutant can leave a mount or a process behind, and the run is slow. This is the largest hole: `linux.rs`, `linux_fuse.rs` and `linux_watch.rs` hold most of the containment (`linux_overlayfs.rs` until step 9.1). |
 | `crates/pent/src/**` | not counted | The CLI. Its tests are end-to-end: each one starts a child process under the sandbox. |
-| `crates/pent-profile/src/fixture.rs` | not counted | Test data only. A mutant of it changes no behaviour of the product. |
-| `crates/pent-profile/src/lib.rs` | not counted | The module list and the re-exports. |
+| `crates/pent-rules/src/fixture.rs` | not counted | Test data only. A mutant of it changes no behaviour of the product. |
+| `crates/pent-rules/src/lib.rs` | not counted | The module list and the re-exports. |
 
 To continue, run `cargo mutants --list -p <crate>` with no `-f` to get the
 count of each file. For `pent-sandbox`, first find a way to run one

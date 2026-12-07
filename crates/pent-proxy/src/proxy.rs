@@ -58,7 +58,7 @@
 use crate::inspect::{self, Inspect};
 use crate::netaddr::{self, PrivateDestinations};
 use crate::{DomainName, ProxyError, Result, SharedState};
-use pent_profile::{AuthorityHost, LocalhostPorts, NetProtocol, Outcome, WatchEvent};
+use pent_rules::{AuthorityHost, LocalhostPorts, NetProtocol, Outcome, WatchEvent};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -249,10 +249,10 @@ impl<'a> ConnectRecord<'a> {
         if let Some(requested) = &self.requested {
             return requested.clone();
         }
-        let remote = self.ip.filter(|ip| !pent_profile::is_loopback(*ip));
+        let remote = self.ip.filter(|ip| !pent_rules::is_loopback(*ip));
         // Each name gets the filter on its own: a localhost name that the
         // program sent must not hide the name of the cache.
-        let fits = |name: &&String| !(remote.is_some() && pent_profile::is_localhost_name(name));
+        let fits = |name: &&String| !(remote.is_some() && pent_rules::is_localhost_name(name));
         self.peeked
             .as_ref()
             .filter(fits)
@@ -643,8 +643,8 @@ impl TcpProxy {
     fn local_grant(&self, target: &Target) -> LocalTarget {
         let port = target.port();
         let addrs = match target {
-            Target::Ip(addr) if pent_profile::is_loopback(addr.ip()) => vec![*addr],
-            Target::Domain { host, .. } if pent_profile::is_localhost_name(host) => vec![
+            Target::Ip(addr) if pent_rules::is_loopback(addr.ip()) => vec![*addr],
+            Target::Domain { host, .. } if pent_rules::is_localhost_name(host) => vec![
                 SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port),
                 SocketAddr::new(IpAddr::V6(Ipv6Addr::LOCALHOST), port),
             ],
@@ -1297,7 +1297,7 @@ where
 /// Parse "CONNECT host:port HTTP/1.x" into a [`Target`].
 ///
 /// An IP literal (`1.2.3.4:443` or `[2001:db8::1]:443`) gives an IP target.
-/// The port is necessary. See [`pent_profile::parse_authority`] for the
+/// The port is necessary. See [`pent_rules::parse_authority`] for the
 /// form of the authority.
 fn parse_http_connect_target(line: &str) -> Result<Target> {
     // Format: CONNECT <host>:<port> HTTP/1.x
@@ -1311,7 +1311,7 @@ fn parse_http_connect_target(line: &str) -> Result<Target> {
         )));
     }
 
-    let authority = pent_profile::parse_authority(target).map_err(|e| {
+    let authority = pent_rules::parse_authority(target).map_err(|e| {
         ProxyError::Internal(format!("HTTP CONNECT target {target:?} is not valid: {e}"))
     })?;
     let port = authority.port().ok_or_else(|| {
@@ -1343,7 +1343,7 @@ const HTTP_DEFAULT_PORT: u16 = 80;
 /// # Errors
 /// Returns `ProxyError::Internal` when the line is not an absolute-form
 /// request for the `http` scheme, or when the authority is not valid (see
-/// [`pent_profile::parse_authority`]).
+/// [`pent_rules::parse_authority`]).
 fn parse_http_forward_target(line: &str) -> Result<Target> {
     let mut parts = line.split_whitespace();
     let method = parts.next().unwrap_or("");
@@ -1366,7 +1366,7 @@ fn parse_http_forward_target(line: &str) -> Result<Target> {
     let authority = authority
         .rsplit_once('@')
         .map_or(authority, |(_, host)| host);
-    let parsed = pent_profile::parse_authority(authority).map_err(|e| {
+    let parsed = pent_rules::parse_authority(authority).map_err(|e| {
         ProxyError::Internal(format!("the request names no valid host: {uri:?}: {e}"))
     })?;
     let port = parsed
@@ -1728,13 +1728,13 @@ mod tests {
     }
 
     impl crate::DomainDecider for FixedDecider {
-        fn known(&self, _name: &pent_profile::DomainName) -> Option<crate::DomainVerdict> {
+        fn known(&self, _name: &pent_rules::DomainName) -> Option<crate::DomainVerdict> {
             self.known
         }
 
         fn decide<'a>(
             &'a self,
-            name: &'a pent_profile::DomainName,
+            name: &'a pent_rules::DomainName,
             deadline: Duration,
         ) -> crate::DecisionFuture<'a> {
             self.asked
@@ -1776,7 +1776,7 @@ mod tests {
         );
         assert_eq!(
             deny.asked(),
-            vec![("new.invalid".to_string(), pent_profile::PROXY_DEADLINE)]
+            vec![("new.invalid".to_string(), pent_rules::PROXY_DEADLINE)]
         );
 
         let allow = FixedDecider::new(Decision::Allow);
@@ -3409,7 +3409,7 @@ mod tests {
                 port: 443
             }
         );
-        // The rules of `pent_profile::parse_authority`: a port is
+        // The rules of `pent_rules::parse_authority`: a port is
         // necessary, from 1 to 65535, and an IPv6 address is in brackets.
         for line in [
             "CONNECT example.com HTTP/1.1",

@@ -319,7 +319,7 @@ pub(crate) struct FileContext {
     /// refuse such an access with `EACCES`.
     pub(crate) decider: Option<Arc<dyn crate::AccessDecider>>,
     /// The channel of the events of the run, or `None`.
-    pub(crate) events: Option<std::sync::mpsc::Sender<pent_profile::WatchEvent>>,
+    pub(crate) events: Option<std::sync::mpsc::Sender<pent_rules::WatchEvent>>,
     /// An `O_PATH` descriptor of the `/proc` of the child: the PID of a
     /// request is in the PID namespace of the child.
     pub(crate) proc_dir: Option<Arc<OwnedFd>>,
@@ -332,13 +332,13 @@ pub(crate) struct FileContext {
 
 impl FileContext {
     /// The process of a request, for a question and its event.
-    fn process(&self, caller: Caller) -> pent_profile::ProcessInfo {
+    fn process(&self, caller: Caller) -> pent_rules::ProcessInfo {
         let name = self
             .proc_dir
             .as_ref()
             .and_then(|dir| crate::linux_procfacts::read_comm(dir.as_fd(), caller.0))
             .unwrap_or_default();
-        pent_profile::ProcessInfo {
+        pent_rules::ProcessInfo {
             pid: caller.0,
             name,
         }
@@ -346,7 +346,7 @@ impl FileContext {
 
     /// The caller of a question: the process of a request, which the
     /// decider can read in the `/proc` of the child.
-    fn question_caller(&self, process: &pent_profile::ProcessInfo) -> crate::Caller {
+    fn question_caller(&self, process: &pent_rules::ProcessInfo) -> crate::Caller {
         match &self.proc_dir {
             Some(dir) => crate::Caller::in_proc(
                 process.name.clone(),
@@ -364,9 +364,9 @@ impl FileContext {
 pub(crate) struct Caller(pub(crate) u32);
 
 /// The kind of file access that the Landlock rights `needed` stand for.
-fn file_kind_of(needed: u64) -> pent_profile::FileKind {
+fn file_kind_of(needed: u64) -> pent_rules::FileKind {
     use crate::linux_landlock::access;
-    use pent_profile::FileKind;
+    use pent_rules::FileKind;
     if needed & access::EXECUTE != 0 {
         FileKind::Exec
     } else if needed & !(access::READ_FILE | access::READ_DIR) != 0 {
@@ -1097,7 +1097,7 @@ impl Tree {
         ino: INodeNo,
         child: Option<&OsStr>,
         needed: u64,
-        op: pent_profile::FsOp,
+        op: pent_rules::FsOp,
     ) -> Result<(), Errno> {
         let Some(policy) = &self.policy else {
             return Ok(());
@@ -1119,7 +1119,7 @@ impl Tree {
         // host never takes the answer of another name.
         let known = lock(&self.stand_ins).get(&path).cloned();
         let new = match (&known, op, child) {
-            (None, pent_profile::FsOp::Create, Some(name)) => self.sibling_target(ino, name),
+            (None, pent_rules::FsOp::Create, Some(name)) => self.sibling_target(ino, name),
             _ => None,
         };
         let subject = known
@@ -1138,10 +1138,10 @@ impl Tree {
         let Some(decider) = &policy.shared.decider else {
             return Err(Errno::EACCES);
         };
-        let Ok(rule_path) = pent_profile::RulePath::new(subject.clone()) else {
+        let Ok(rule_path) = pent_rules::RulePath::new(subject.clone()) else {
             return Err(Errno::EACCES);
         };
-        let request = pent_profile::Request::File {
+        let request = pent_rules::Request::File {
             kind: file_kind_of(needed),
             path: rule_path,
         };
@@ -1153,29 +1153,29 @@ impl Tree {
         let (decision, target) = decider.decide_target(
             &policy.shared.question_caller(&process),
             request,
-            pent_profile::FILE_DEADLINE,
+            pent_rules::FILE_DEADLINE,
         );
         if let Some(events) = &policy.shared.events {
             // The run can be at its end; then nobody reads the event.
-            let _ = events.send(pent_profile::WatchEvent::Fs {
+            let _ = events.send(pent_rules::WatchEvent::Fs {
                 op,
                 path: subject,
                 process,
                 outcome: match decision {
-                    pent_profile::Decision::Allow => pent_profile::Outcome::Allowed,
-                    pent_profile::Decision::Deny => pent_profile::Outcome::Denied,
+                    pent_rules::Decision::Allow => pent_rules::Outcome::Allowed,
+                    pent_rules::Decision::Deny => pent_rules::Outcome::Denied,
                 },
             });
         }
         match decision {
-            pent_profile::Decision::Allow => {
+            pent_rules::Decision::Allow => {
                 self.keep_stand_in(&path, new);
                 if let Some(target) = target {
                     self.graft_answer(policy, &target);
                 }
                 Ok(())
             }
-            pent_profile::Decision::Deny => Err(Errno::EACCES),
+            pent_rules::Decision::Deny => Err(Errno::EACCES),
         }
     }
 
@@ -1186,10 +1186,10 @@ impl Tree {
     /// of a request: the kernel can hold the lock of a directory that the
     /// graft must look up. The plan runs in the new thread too, because it
     /// can list the width.
-    fn graft_answer(&self, policy: &AreaPolicy, target: &pent_profile::Target) {
-        let pent_profile::Target::File {
+    fn graft_answer(&self, policy: &AreaPolicy, target: &pent_rules::Target) {
+        let pent_rules::Target::File {
             kind,
-            width: pent_profile::PathWidth::Subtree(base),
+            width: pent_rules::PathWidth::Subtree(base),
         } = target
         else {
             return;
@@ -1662,7 +1662,7 @@ impl Tree {
                 ino,
                 None,
                 crate::linux_landlock::access::TRUNCATE,
-                pent_profile::FsOp::Write,
+                pent_rules::FsOp::Write,
             )?;
         }
         if let Some(mode) = mode {
@@ -1747,7 +1747,7 @@ impl Tree {
             parent,
             Some(name),
             crate::linux_landlock::access::MAKE_DIR,
-            pent_profile::FsOp::Create,
+            pent_rules::FsOp::Create,
         )?;
         let cname = component(name)?;
         let dir = self.fd(parent)?;
@@ -1775,7 +1775,7 @@ impl Tree {
             parent,
             Some(name),
             crate::linux_landlock::access::MAKE_SYM,
-            pent_profile::FsOp::Create,
+            pent_rules::FsOp::Create,
         )?;
         let cname = component(name)?;
         let ctarget = CString::new(target.as_os_str().as_bytes()).map_err(|_| Errno::EINVAL)?;
@@ -1806,13 +1806,7 @@ impl Tree {
             libc::S_IFREG | 0 => access::MAKE_REG,
             _ => return Err(Errno::EPERM),
         };
-        self.require(
-            caller,
-            parent,
-            Some(name),
-            needed,
-            pent_profile::FsOp::Create,
-        )?;
+        self.require(caller, parent, Some(name), needed, pent_rules::FsOp::Create)?;
         let cname = component(name)?;
         let dir = self.fd(parent)?;
         let perm = mode & !umask & 0o7777;
@@ -1872,13 +1866,7 @@ impl Tree {
         } else {
             crate::linux_landlock::access::REMOVE_FILE
         };
-        self.require(
-            caller,
-            parent,
-            Some(name),
-            needed,
-            pent_profile::FsOp::Delete,
-        )?;
+        self.require(caller, parent, Some(name), needed, pent_rules::FsOp::Delete)?;
         let cname = component(name)?;
         let dir = self.fd(parent)?;
         // SAFETY: `cname` is NUL-terminated.
@@ -1946,14 +1934,14 @@ impl Tree {
                 parent,
                 Some(name),
                 on_from,
-                pent_profile::FsOp::Delete,
+                pent_rules::FsOp::Delete,
             )?;
             self.require(
                 caller,
                 newparent,
                 Some(newname),
                 on_to,
-                pent_profile::FsOp::Create,
+                pent_rules::FsOp::Create,
             )?;
         }
         // The system call directly: musl 1.2.5, the libc of the static
@@ -1998,9 +1986,9 @@ impl Tree {
         // directory, so a list right is a read here (the reverse of
         // `FileKind::from(FsOp)` loses this on purpose).
         let op = match file_kind_of(needed) {
-            pent_profile::FileKind::Exec => pent_profile::FsOp::Exec,
-            pent_profile::FileKind::Write => pent_profile::FsOp::Write,
-            pent_profile::FileKind::Read | pent_profile::FileKind::List => pent_profile::FsOp::Read,
+            pent_rules::FileKind::Exec => pent_rules::FsOp::Exec,
+            pent_rules::FileKind::Write => pent_rules::FsOp::Write,
+            pent_rules::FileKind::Read | pent_rules::FileKind::List => pent_rules::FsOp::Read,
         };
         // `open_is_static` checked an open that it keeps in the set.
         if !lock(&self.static_opens).contains(&(u64::from(ino), needed)) {
@@ -2068,7 +2056,7 @@ impl Tree {
             parent,
             Some(name),
             crate::linux_landlock::access::MAKE_REG | open_rights(flags),
-            pent_profile::FsOp::Create,
+            pent_rules::FsOp::Create,
         )?;
         // A stand-in that this create made holds only for a file that the
         // create makes: a file of the host never takes the answer of another
@@ -2126,7 +2114,7 @@ impl Tree {
                         parent,
                         Some(name),
                         open_rights(flags),
-                        pent_profile::FsOp::Write,
+                        pent_rules::FsOp::Write,
                     )?;
                 }
                 // SAFETY: `name` is NUL-terminated.
@@ -2195,7 +2183,7 @@ impl Tree {
             ino,
             None,
             crate::linux_landlock::access::READ_DIR,
-            pent_profile::FsOp::List,
+            pent_rules::FsOp::List,
         )?;
         // The names of the pent class are not in a listing.
         let dir_path = if self.policy.is_some() {
@@ -3191,7 +3179,7 @@ pub(crate) mod tests {
             root,
             Some(name("notes.txt~")),
             access::READ_FILE,
-            pent_profile::FsOp::Read,
+            pent_rules::FsOp::Read,
         );
         assert!(
             matches!(read, Err(e) if e == Errno::EACCES),

@@ -114,5 +114,5 @@ pub(crate) trait Advisor: Send + Sync {
     /// server also returns `Io` (no connection, or no reply in time),
     /// `Owner` (another user owns the server), `Status` (an HTTP error),
     /// `Http` and `Reply` (a reply that pent cannot read).
-    fn annotate(&self, case: &advice::Case<'_>) -> Result<pent_profile::AdvisorNote, AdvisorError>;
+    fn annotate(&self, case: &advice::Case<'_>) -> Result<pent_rules::AdvisorNote, AdvisorError>;
 }

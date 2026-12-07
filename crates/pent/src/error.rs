@@ -10,10 +10,10 @@ pub(crate) enum CliError {
     Store(#[from] pent_settings::StoreError),
 
     #[error("{0}")]
-    Rule(#[from] pent_profile::RuleError),
+    Rule(#[from] pent_rules::RuleError),
 
     #[error("{0}")]
-    Code(#[from] pent_profile::BadCode),
+    Code(#[from] pent_rules::BadCode),
 
     #[error("{0}")]
     RwGlob(#[from] pent_settings::RwGlobError),

@@ -14,7 +14,7 @@ path = "src/main.rs"
 pent-settings = { path = "../pent-settings" }
 pent-sandbox  = { path = "../pent-sandbox" }
 pent-proxy    = { path = "../pent-proxy" }
-pent-profile  = { path = "../pent-profile" }
+pent-rules    = { path = "../pent-rules" }
 dirs          = "5"
 clap          = { workspace = true }
 console       = "0.15"

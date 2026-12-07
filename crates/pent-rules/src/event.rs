@@ -1,8 +1,9 @@
-//! The event type that all recorders emit.
+//! The event type that each layer of the sandbox emits (the FUSE server, the
+//! supervisor, the proxy).
 //!
-//! Pent writes one event as one JSON line in the raw log
-//! (`~/.local/state/pent/watch/<name>/<run>.jsonl`). The user never reads the
-//! raw log. The summary step reads it.
+//! An access has one of two outcomes: it went through, or the sandbox
+//! denied it. The guard list does not block an access: it makes the access
+//! sensitive (see [`crate::class`]).
 
 use std::path::PathBuf;
 
@@ -36,37 +37,12 @@ pub enum FsOp {
     Exec,
 }
 
-/// The class of a dangerous access that the watch guard blocks.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum GuardClass {
-    /// A read of credentials (SSH keys, cloud credentials, keyrings, browser
-    /// logins, password stores).
-    Credential,
-    /// A write that can make code run later (shell rc files,
-    /// `authorized_keys`, autostart entries, systemd user units, launch
-    /// agents, crontab).
-    Persistence,
-    /// A write to the files of pent itself (profiles, trust store, drafts).
-    PentFiles,
-    /// An exec of a privilege escalation tool (`sudo`, `su`, `pkexec`,
-    /// `doas`).
-    PrivilegeEscalation,
-    /// A connection to a control port on the loopback of the host (the
-    /// Docker API, the debug port of a browser). A program that reaches
-    /// such a port can run code on the host. See
-    /// [`crate::localhost::CONTROL_PORTS`].
-    ControlPort,
-}
-
 /// The result of an access.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case", tag = "kind", content = "class")]
+#[serde(rename_all = "snake_case", tag = "kind")]
 pub enum Outcome {
     /// The access went through.
     Allowed,
-    /// The watch guard blocked the access.
-    Blocked(GuardClass),
     /// The sandbox policy of `pent run` denied the access (or the recorder
     /// predicts that the policy denies it).
     Denied,
@@ -299,7 +275,7 @@ mod tests {
                     pid: 9,
                     name: "ssh".to_string(),
                 },
-                outcome: Outcome::Blocked(GuardClass::Credential),
+                outcome: Outcome::Denied,
             },
             WatchEvent::Connect {
                 host: "api.anthropic.com".to_string(),
@@ -380,7 +356,7 @@ mod tests {
 
     /// `outcome` answers for an event of each kind. The summary reads the
     /// outcome of every event, so one arm that gives the wrong value would
-    /// put a blocked access in the rules.
+    /// put a denied access in the rules.
     #[test]
     fn the_outcome_of_each_kind_of_event() {
         let process = ProcessInfo {
@@ -397,23 +373,23 @@ mod tests {
             WatchEvent::UnixConnect {
                 target: "/run/x".to_string(),
                 process: process.clone(),
-                outcome: Outcome::Blocked(GuardClass::Credential),
+                outcome: Outcome::Denied,
             },
             WatchEvent::Dns {
                 name: "a.example".to_string(),
                 qtype: "A".to_string(),
-                outcome: Outcome::Denied,
+                outcome: Outcome::Allowed,
             },
             WatchEvent::Connect {
                 host: "a.example".to_string(),
                 port: 443,
                 protocol: NetProtocol::Socks5,
-                outcome: Outcome::Allowed,
+                outcome: Outcome::Denied,
             },
             WatchEvent::LocalhostConnect {
                 port: 5432,
                 process,
-                outcome: Outcome::Denied,
+                outcome: Outcome::Allowed,
             },
         ];
         let outcomes: Vec<Outcome> = events.iter().map(WatchEvent::outcome).collect();
@@ -421,10 +397,10 @@ mod tests {
             outcomes,
             vec![
                 Outcome::Allowed,
-                Outcome::Blocked(GuardClass::Credential),
                 Outcome::Denied,
                 Outcome::Allowed,
                 Outcome::Denied,
+                Outcome::Allowed,
             ]
         );
     }
@@ -506,14 +482,10 @@ mod event_properties {
 
     /// Build an event of each kind.
     fn gen_event(rng: &mut Rng) -> WatchEvent {
-        let outcome = match rng.below(7) {
-            5 => Outcome::Blocked(GuardClass::ControlPort),
-            0 => Outcome::Blocked(GuardClass::Credential),
-            1 => Outcome::Blocked(GuardClass::Persistence),
-            2 => Outcome::Blocked(GuardClass::PentFiles),
-            3 => Outcome::Blocked(GuardClass::PrivilegeEscalation),
-            4 => Outcome::Denied,
-            _ => Outcome::Allowed,
+        let outcome = if rng.one_in(2) {
+            Outcome::Denied
+        } else {
+            Outcome::Allowed
         };
         let name = String::from_utf8_lossy(&gen_bytes(rng)).into_owned();
         #[allow(clippy::cast_possible_truncation, reason = "a PID fits in 32 bits")]

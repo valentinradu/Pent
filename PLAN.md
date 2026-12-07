@@ -1,6 +1,6 @@
 # Plan: the new pent
 
-**Cursor: step 9.2 (the crates), the last step of phase 9.** Steps with `[x]` are done. Work on the branch `next`,
+**Cursor: the findings of the review of phase 8 (2026-12-07), then step 10.1 (the audit).** Steps with `[x]` are done. Work on the branch `next`,
 one commit for each step, and move this cursor when a step is done.
 
 **The way of work.** One commit for each step. Then the user runs
@@ -1059,9 +1059,17 @@ the user, 2026-11-29).
     the inherited descriptor). D4, D15 and D19 are closed; D20 waits for
     9.4. `cargo test --workspace`: 1100 tests pass.
 
-- [ ] **9.2 The crates.** Give `pent-profile` a name that fits its new
+- [x] **9.2 The crates.** Give `pent-profile` a name that fits its new
   content, for example `pent-rules`. Merge `GuardClass` into the classes
   (audit 7.9, D22).
+  - Done (2026-12-07): the crate is `pent-rules` (`crates/pent-rules`,
+    `pent_rules`). `GuardClass` is gone: each guard rule carries its
+    `Class` (`Sensitive` or `Pent`), and `GuardSpot` too. Nothing emitted
+    `Outcome::Blocked` since step 9.1, so it is gone. The guard list
+    (`guard`, `classify`, `GuardRule`, `GuardTarget`, `GuardAccess`) is
+    internal to the crate, and the tests of `tests/guard_list.rs` are
+    unit tests in `src/guard_list.rs`, with the same names. The protocol
+    of `pentd.sock` does not change.
 - [x] **9.3 Delete `docs/design/watch.md`,** and the code comments that point
   to it. Remove the parts of `docs/security/` and `docs/testing/` that
   describe the removed code, and keep each claim that still holds.

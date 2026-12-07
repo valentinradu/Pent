@@ -7,7 +7,7 @@ property.
 
 ## Scope
 
-- `crates/pent-profile/src/agent.rs`: the protocol of `agent.sock`
+- `crates/pent-rules/src/agent.rs`: the protocol of `agent.sock`
   (`AgentRequest`, `AgentReply`).
 - `crates/pent/src/agent.rs`: the server of the socket in `pent run`, the
   list of refusals (`DenialLog`), and the client of `pent denials`,

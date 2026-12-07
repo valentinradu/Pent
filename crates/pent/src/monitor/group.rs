@@ -6,7 +6,7 @@
 //!
 //! 1. **A tool place:** file accesses of one kind below the root of one
 //!    tool place (`~/.cargo/registry`, `~/.npm`, `~/.cache/NAME`, see
-//!    [`pent_profile::tool_root`]).
+//!    [`pent_rules::tool_root`]).
 //! 2. **A directory tree:** file accesses of one kind whose directory is
 //!    the same, or whose directories have the same parent.
 //! 3. **A base domain:** domains below one registrable domain.
@@ -27,7 +27,7 @@
 
 use std::path::{Path, PathBuf};
 
-use pent_profile::{
+use pent_rules::{
     psl, safe, tool_root, Class, Decision, FileKind, PathWidth, Question, QuestionId, Request,
     RuleKey, Scope, SessionId, Target,
 };
@@ -338,7 +338,7 @@ fn covering<'a>(
 #[cfg(test)]
 #[allow(clippy::unwrap_used)] // a test fails on a value that it must not get
 mod tests {
-    use pent_profile::{
+    use pent_rules::{
         Ask, Classifier, Context, Deadline, RulePath, Sensitive, Timestamp, FILE_DEADLINE,
     };
 

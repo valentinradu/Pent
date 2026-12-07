@@ -32,7 +32,7 @@ pub(crate) fn is_same_user(stream: &tokio::net::UnixStream, own: u32) -> bool {
 use std::path::PathBuf;
 use std::time::Duration;
 
-use pent_profile::{Message, ProtocolError, RejectReason, MAX_LINE_LEN};
+use pent_rules::{Message, ProtocolError, RejectReason, MAX_LINE_LEN};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt as _, AsyncReadExt as _};
 
 use crate::cli::DaemonArgs;

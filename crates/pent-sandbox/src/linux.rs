@@ -84,7 +84,7 @@
 
 use crate::linux_landlock::{access, PreparedRuleset};
 use crate::{NetworkMode, SandboxConfig, SandboxError};
-use pent_profile::{ESCAPE_SOCKETS, HOME_AGENT_SOCKETS, RESOLVER_SOCKETS};
+use pent_rules::{ESCAPE_SOCKETS, HOME_AGENT_SOCKETS, RESOLVER_SOCKETS};
 use std::ffi::{CStr, CString};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicI32, Ordering};
@@ -178,7 +178,7 @@ const CGROUP_LIMIT_FILES: &[&str] = &[
 const MACHINE_ID_PATHS: &[&str] = &["/etc/machine-id", "/var/lib/dbus/machine-id"];
 
 // The sockets that the child hides are data in one place, in
-// `pent_profile::class`: `ESCAPE_SOCKETS` (unless the configuration names
+// `pent_rules::class`: `ESCAPE_SOCKETS` (unless the configuration names
 // the socket), `RESOLVER_SOCKETS` (when the network is not `Unrestricted`;
 // then the C library uses `/etc/resolv.conf`) and `HOME_AGENT_SOCKETS`
 // (unless the configuration names the socket). The sockets under
@@ -372,7 +372,7 @@ pub(crate) struct AccessPolicy {
 
 impl RuleSink for AccessPolicy {
     fn add_rule(&mut self, path: &Path, access: u64) {
-        let forms = pent_profile::PathForms::of(path);
+        let forms = pent_rules::PathForms::of(path);
         // Landlock skips a rule for a path that does not exist.
         if forms.real().is_none() && !self.keep_missing {
             return;
@@ -1093,11 +1093,11 @@ pub(crate) fn base_path_dirs(path_env: &str) -> Vec<PathBuf> {
     let roots: Vec<PathBuf> = SYSTEM_PATHS
         .iter()
         .map(PathBuf::from)
-        .flat_map(|p| pent_profile::PathForms::of(p).into_paths())
+        .flat_map(|p| pent_rules::PathForms::of(p).into_paths())
         .collect();
     let mut dirs: Vec<PathBuf> = Vec::new();
     for dir in crate::env::resolve_path_dirs_from(path_env) {
-        let forms = pent_profile::PathForms::of(dir);
+        let forms = pent_rules::PathForms::of(dir);
         let Some(real) = forms.real() else {
             continue;
         };
@@ -2448,7 +2448,7 @@ const RESOLV_DIR_MODE: libc::mode_t = 0o755;
 const RESOLV_FILE_MODE: libc::mode_t = 0o644;
 
 /// Join the target of a symbolic link to the directory of the link and
-/// remove each `.` and `..` component ([`pent_profile::lexical_normal`]).
+/// remove each `.` and `..` component ([`pent_rules::lexical_normal`]).
 ///
 /// The function reads nothing from the file system. A `..` after the root
 /// stays at the root, as the kernel also does. The chain starts at an
@@ -2458,7 +2458,7 @@ fn join_link_target(link: &Path, target: &Path) -> PathBuf {
         Some(dir) if target.is_relative() => dir.join(target),
         _ => target.to_path_buf(),
     };
-    pent_profile::lexical_normal(&joined)
+    pent_rules::lexical_normal(&joined)
 }
 
 /// Return true when a private tmpfs of [`PRIVATE_DIRS`] covers `path`.
@@ -3279,7 +3279,7 @@ pub(crate) struct Spawned {
     /// The proxy listeners that the child made for `ProxyOnly`.
     pub proxy_listeners: Option<super::linux_proxynet::ProxyListeners>,
     /// The events of the run, when a decider is set.
-    pub events: Option<std::sync::mpsc::Receiver<pent_profile::WatchEvent>>,
+    pub events: Option<std::sync::mpsc::Receiver<pent_rules::WatchEvent>>,
     /// The FUSE areas and the graft helper (with `config.file_areas`).
     // `pent run` only drops it after the spawn; the tests graft through it.
     #[cfg_attr(not(test), allow(dead_code))]

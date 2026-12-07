@@ -21,9 +21,7 @@
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
-use pent_profile::{
-    Denial, Event, Message, RuleKey, RulePath, SessionId, SessionInfo, MAX_LINE_LEN,
-};
+use pent_rules::{Denial, Event, Message, RuleKey, RulePath, SessionId, SessionInfo, MAX_LINE_LEN};
 
 /// The most refusals that pentd keeps for one session.
 pub(crate) const MAX_PER_SESSION: usize = 128;
@@ -236,7 +234,7 @@ fn info(id: SessionId, log: &Log) -> SessionInfo {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)] // a test fails on a value that it must not get
 mod tests {
-    use pent_profile::{DecidedBy, Decision, Request, Timestamp};
+    use pent_rules::{DecidedBy, Decision, Request, Timestamp};
 
     use super::*;
 

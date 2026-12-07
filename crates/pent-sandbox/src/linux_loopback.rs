@@ -64,10 +64,10 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV6};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::time::{Duration, Instant};
 
-use pent_profile::Outcome;
+use pent_rules::Outcome;
 
 use crate::linux_unixconn::{errno, set_nonblock, FdFlags};
-use pent_profile::LocalhostPorts;
+use pent_rules::LocalhostPorts;
 
 /// The longest address that the supervisor reads: `struct sockaddr_in6`.
 pub(crate) const SOCKADDR_INET_LEN: usize = std::mem::size_of::<libc::sockaddr_in6>();
@@ -247,7 +247,7 @@ pub(crate) fn decide(policy: PortPolicy, child_listens: impl FnOnce() -> bool) -
     }
 }
 
-pub(crate) use pent_profile::is_loopback;
+pub(crate) use pent_rules::is_loopback;
 
 /// Parse the bytes of an address for a socket of the family `domain`.
 ///

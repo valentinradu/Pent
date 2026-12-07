@@ -1,7 +1,7 @@
 //! The classes of the user in pentd, also for another name of the same
 //! file.
 //!
-//! The classifier of `pent-profile` compares paths as text. A path can have
+//! The classifier of `pent-rules` compares paths as text. A path can have
 //! more than one name: `/home` can be a link to `/var/home` (Silverblue),
 //! and `/var/run` is a link to `/run`. Thus pentd classifies each access in
 //! two forms, the path as the session sent it and the path with its links
@@ -13,9 +13,7 @@
 use std::num::NonZeroU16;
 use std::path::{Path, PathBuf};
 
-use pent_profile::{
-    exact_target, Class, Classifier, FileKind, GuardClass, Request, RulePath, Target,
-};
+use pent_rules::{exact_target, Class, Classifier, FileKind, Request, RulePath, Target};
 
 /// The classes of the user, in each form of the home directory.
 #[derive(Debug, Clone)]
@@ -183,7 +181,7 @@ impl Classes {
                 return None;
             }
             for spot in view.guard_spots_in(dir, kind) {
-                if spot.class == GuardClass::PentFiles || spot.path == dir {
+                if spot.class == Class::Pent || spot.path == dir {
                     return None;
                 }
                 holes.push(hole_of(spot.path, dir)?);
@@ -248,7 +246,7 @@ pub(crate) fn hides_home(path: &Path, home: &Path) -> bool {
 /// `path` with the links of its longest existing ancestor resolved, and the
 /// rest as it is. A path with no existing ancestor stays as it is.
 ///
-/// This is not [`pent_profile::PathForms`]: a protected path need not
+/// This is not [`pent_rules::PathForms`]: a protected path need not
 /// exist, and its ancestor can still be a link to the home directory.
 fn resolve(path: &Path) -> PathBuf {
     for ancestor in path.ancestors() {
@@ -282,7 +280,7 @@ fn resolved_request(request: &Request) -> Option<Request> {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)] // a test fails on a value that it must not get
 mod tests {
-    use pent_profile::{PathWidth, Sensitive};
+    use pent_rules::{PathWidth, Sensitive};
 
     use super::*;
 

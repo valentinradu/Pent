@@ -245,7 +245,7 @@ fn describe_path(path: &Path, home: Option<&Path>) -> Option<String> {
     }
     let credential = home.is_some_and(|h| {
         crate::guard::guard_rules(h).iter().any(|rule| {
-            rule.class == crate::event::GuardClass::Credential
+            rule.class == crate::guard::CREDENTIAL
                 && rule.matches(path, crate::guard::GuardAccess::Read)
         })
     });
@@ -397,7 +397,7 @@ mod tests {
         let home = Path::new(HOME);
         let mut checked = 0;
         for rule in crate::guard::guard_rules(home) {
-            if rule.class != crate::event::GuardClass::Credential {
+            if rule.class != crate::guard::CREDENTIAL {
                 continue;
             }
             let path = match &rule.target {

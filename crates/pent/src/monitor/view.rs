@@ -3,7 +3,7 @@
 //! Each text that a program chose (a path, a name, a command line) goes
 //! through [`safe`], so it cannot hold a control sequence for the terminal.
 
-use pent_profile::{safe, Class, Decision, Question, Scope};
+use pent_rules::{safe, Class, Decision, Question, Scope};
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -360,7 +360,7 @@ fn draw_rules(frame: &mut Frame<'_>, area: Rect, model: &Model) {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)] // a test fails on a value that it must not get
 mod tests {
-    use pent_profile::{Message, Sensitive, SessionId, SessionInfo};
+    use pent_rules::{Message, Sensitive, SessionId, SessionInfo};
     use ratatui::backend::TestBackend;
     use ratatui::Terminal;
 
@@ -445,7 +445,7 @@ mod tests {
             key: "cargo".parse().unwrap(),
             command: vec!["cargo".into()],
             live: true,
-            workspace: Some(pent_profile::RulePath::new("/srv/app").unwrap()),
+            workspace: Some(pent_rules::RulePath::new("/srv/app").unwrap()),
         }));
         model.apply(Message::Question(read(1, "cargo", "/h/r/a", "/h/r")));
         model.key(Key::Char('s'));
@@ -496,8 +496,8 @@ mod tests {
         let mut model = Model::default();
         model.set_home(Some("/h".into()));
         let mut q = read(5, "cargo", "/h/.cargo/registry/x", "/h/.cargo/registry");
-        q.ask.context = pent_profile::Context::new(
-            vec![pent_profile::ProcessFacts {
+        q.ask.context = pent_rules::Context::new(
+            vec![pent_rules::ProcessFacts {
                 name: "cargo".into(),
                 exe: None,
                 command: vec!["cargo".into(), "build\u{1b}[2J".into()],
@@ -523,9 +523,9 @@ mod tests {
     fn the_note_of_the_model_shows_as_untrusted_text() {
         let mut model = Model::default();
         model.apply(Message::Question(read(4, "claude", "/h/r/a", "/h/r")));
-        model.apply(Message::Advice(pent_profile::Advice {
-            id: pent_profile::QuestionId(4),
-            note: pent_profile::AdvisorNote::try_from(
+        model.apply(Message::Advice(pent_rules::Advice {
+            id: pent_rules::QuestionId(4),
+            note: pent_rules::AdvisorNote::try_from(
                 "A file of another project \u{1b}[2J".to_string(),
             )
             .unwrap(),
@@ -543,10 +543,9 @@ mod tests {
     fn a_skip_of_the_agent_shows_its_reason_as_untrusted_text() {
         let mut model = Model::default();
         model.apply(Message::Question(read(3, "claude", "/h/r/a", "/h/r")));
-        let reason =
-            pent_profile::AgentReason::try_from("needs it \u{1b}[31m".to_string()).unwrap();
-        model.apply(Message::Skip(pent_profile::Skip {
-            id: pent_profile::QuestionId(3),
+        let reason = pent_rules::AgentReason::try_from("needs it \u{1b}[31m".to_string()).unwrap();
+        model.apply(Message::Skip(pent_rules::Skip {
+            id: pent_rules::QuestionId(3),
             reason,
         }));
         let text = screen(&model, 100, 24);
@@ -557,24 +556,24 @@ mod tests {
         );
         assert!(!text.contains('\u{1b}'), "{text}");
         // A skip of a question that is not on the screen changes nothing.
-        model.apply(Message::Skip(pent_profile::Skip {
-            id: pent_profile::QuestionId(9),
-            reason: pent_profile::AgentReason::try_from("x".to_string()).unwrap(),
+        model.apply(Message::Skip(pent_rules::Skip {
+            id: pent_rules::QuestionId(9),
+            reason: pent_rules::AgentReason::try_from("x".to_string()).unwrap(),
         }));
-        assert!(model.reason(pent_profile::QuestionId(9)).is_none());
+        assert!(model.reason(pent_rules::QuestionId(9)).is_none());
     }
 
     #[test]
     fn the_events_tab_names_each_loss_and_escapes_the_program() {
         let mut model = Model::default();
-        model.apply(Message::Event(pent_profile::Event {
+        model.apply(Message::Event(pent_rules::Event {
             session: SessionId(1),
-            time: pent_profile::Timestamp(1_795_348_800_000),
+            time: pent_rules::Timestamp(1_795_348_800_000),
             program: "evil\u{7}".into(),
-            request: pent_profile::Request::Localhost(std::num::NonZeroU16::MIN),
-            decided_by: pent_profile::DecidedBy::Hidden,
+            request: pent_rules::Request::Localhost(std::num::NonZeroU16::MIN),
+            decided_by: pent_rules::DecidedBy::Hidden,
         }));
-        model.apply(Message::EventsDropped(pent_profile::EventsDropped {
+        model.apply(Message::EventsDropped(pent_rules::EventsDropped {
             count: 9,
         }));
         model.key(Key::Tab);
@@ -594,10 +593,10 @@ mod tests {
         model.key(Key::Tab);
         model.set_rules(vec![KeyRules {
             key: "cargo".parse().unwrap(),
-            rules: Ok(vec![pent_profile::Rule {
-                target: pent_profile::Target::Localhost(std::num::NonZeroU16::MIN),
-                decision: pent_profile::Decision::Deny,
-                source: pent_profile::Source::Human,
+            rules: Ok(vec![pent_rules::Rule {
+                target: pent_rules::Target::Localhost(std::num::NonZeroU16::MIN),
+                decision: pent_rules::Decision::Deny,
+                source: pent_rules::Source::Human,
                 created: std::time::SystemTime::UNIX_EPOCH
                     + std::time::Duration::from_secs(1_795_348_800),
                 workspace: None,

@@ -10,7 +10,7 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use pent_profile::{Rule, RuleKey, RuleSet};
+use pent_rules::{Rule, RuleKey, RuleSet};
 
 /// Return true if `a` and `b` hold the same rules with the same count of
 /// each rule, in any order.

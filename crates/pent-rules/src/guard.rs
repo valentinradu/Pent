@@ -3,29 +3,40 @@
 //!
 //! The classes of [`crate::class`] read it: an access to such a location is
 //! sensitive, so only the human answers it, and only with its exact target,
-//! and no width of a menu covers it.
+//! and no width of a menu covers it. An access to a file of pent is in the
+//! pent class: nobody answers it.
+//!
+//! Each rule carries its [`Class`] directly. Only the classes use the list,
+//! so the module is internal to the crate.
 
 use std::path::{Path, PathBuf};
 
-use crate::GuardClass;
+use crate::class::{Class, Sensitive};
 
-/// The access that a guard rule blocks.
+/// The class of a credential rule.
+pub(crate) const CREDENTIAL: Class = Class::Sensitive(Sensitive::Credential);
+
+/// The class of a persistence rule.
+pub(crate) const PERSISTENCE: Class = Class::Sensitive(Sensitive::Persistence);
+
+/// The class of a rule for a tool of privilege escalation.
+pub(crate) const PRIVILEGE_ESCALATION: Class = Class::Sensitive(Sensitive::PrivilegeEscalation);
+
+/// The access that a guard rule puts in its class.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum GuardAccess {
-    /// Block reads of the content. Linux: bind-mount `/dev/null` over a file
-    /// or an empty tmpfs over a directory.
+pub(crate) enum GuardAccess {
+    /// A read of the content.
     Read,
-    /// Block writes, creation and deletion. Linux: a read-only bind mount.
+    /// A write, a creation or a deletion.
     Write,
-    /// Block execution of a binary with this file name, wherever it is. The
-    /// `NO_NEW_PRIVS` flag already makes setuid binaries fail; the recorder
-    /// marks the attempt as blocked.
+    /// An exec of a binary with this file name, wherever it is. The
+    /// `NO_NEW_PRIVS` flag already makes a setuid binary fail.
     ExecName,
 }
 
 /// The paths that a guard rule matches.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum GuardTarget {
+pub(crate) enum GuardTarget {
     /// One file or directory (only the path itself).
     Exact(PathBuf),
     /// A directory and all paths below it.
@@ -55,19 +66,20 @@ pub enum GuardTarget {
 
 /// One guard rule.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct GuardRule {
-    /// The class that the summary shows.
-    pub class: GuardClass,
-    /// The blocked access.
-    pub access: GuardAccess,
+pub(crate) struct GuardRule {
+    /// The class of a matched access: [`Class::Sensitive`] or
+    /// [`Class::Pent`], never [`Class::Normal`].
+    pub(crate) class: Class,
+    /// The access that the rule matches.
+    pub(crate) access: GuardAccess,
     /// The matched paths.
-    pub target: GuardTarget,
+    pub(crate) target: GuardTarget,
 }
 
 impl GuardRule {
     /// Return true if the rule matches `path` for an access of kind `access`.
     #[must_use]
-    pub fn matches(&self, path: &Path, access: GuardAccess) -> bool {
+    pub(crate) fn matches(&self, path: &Path, access: GuardAccess) -> bool {
         if access != self.access {
             return false;
         }
@@ -103,16 +115,16 @@ impl GuardRule {
 /// `id_ed25519`. A pattern with a leading `*` is a file name suffix:
 /// `*_rsa` matches `github_rsa`, and `*.pem` matches `work.pem`.
 #[must_use]
-pub fn name_matches(pattern: &str, name: &str) -> bool {
+pub(crate) fn name_matches(pattern: &str, name: &str) -> bool {
     pattern.strip_prefix('*').map_or_else(
         || name.starts_with(pattern),
         |suffix| name.ends_with(suffix),
     )
 }
 
-/// Return the guard class of `path` for `access`, if a rule matches.
+/// Return the class of `path` for `access`, if a rule matches.
 #[must_use]
-pub fn classify(rules: &[GuardRule], path: &Path, access: GuardAccess) -> Option<GuardClass> {
+pub(crate) fn classify(rules: &[GuardRule], path: &Path, access: GuardAccess) -> Option<Class> {
     rules
         .iter()
         .find(|r| r.matches(path, access))
@@ -149,12 +161,12 @@ const PYTHON_STARTUP_PATTERNS: &[&str] = &["*.pth", "usercustomize.py", "sitecus
 ///
 /// A path that does not exist on the host has no effect.
 #[must_use]
-pub fn guard_rules(home: &Path) -> Vec<GuardRule> {
+pub(crate) fn guard_rules(home: &Path) -> Vec<GuardRule> {
     guard_rules_with(home, &[])
 }
 
 /// Return the guard rules for the home directory `home`, with one
-/// `PentFiles` rule for each directory in `pent_dirs`.
+/// pent rule ([`Class::Pent`]) for each directory in `pent_dirs`.
 ///
 /// Give the real pent directories (`PentDirs::config` and
 /// `PentDirs::state` of `pent-settings`). The default locations stay in the
@@ -163,9 +175,8 @@ pub fn guard_rules(home: &Path) -> Vec<GuardRule> {
 /// The other rules below `~/.config` (fish, autostart, systemd, git) still
 /// use the default location. `$XDG_CONFIG_HOME` does not move them.
 #[must_use]
-pub fn guard_rules_with(home: &Path, pent_dirs: &[PathBuf]) -> Vec<GuardRule> {
+pub(crate) fn guard_rules_with(home: &Path, pent_dirs: &[PathBuf]) -> Vec<GuardRule> {
     use GuardAccess::{ExecName, Read, Write};
-    use GuardClass::{Credential, PentFiles, Persistence, PrivilegeEscalation};
 
     // The rules below `.config` and `.local/state` must follow the XDG
     // variables: a user who sets `XDG_CONFIG_HOME` keeps the same files in
@@ -204,7 +215,7 @@ pub fn guard_rules_with(home: &Path, pent_dirs: &[PathBuf]) -> Vec<GuardRule> {
     // ── Credential reads ─────────────────────────────────────────────────────
     for pattern in SSH_KEY_PATTERNS {
         add(
-            Credential,
+            CREDENTIAL,
             Read,
             GuardTarget::FilesInDir {
                 dir: h(".ssh"),
@@ -247,7 +258,7 @@ pub fn guard_rules_with(home: &Path, pent_dirs: &[PathBuf]) -> Vec<GuardRule> {
         ".local/share/fish/fish_history",
     ] {
         for path in paths(exact) {
-            add(Credential, Read, GuardTarget::Exact(path));
+            add(CREDENTIAL, Read, GuardTarget::Exact(path));
         }
     }
     for subtree in [
@@ -265,7 +276,7 @@ pub fn guard_rules_with(home: &Path, pent_dirs: &[PathBuf]) -> Vec<GuardRule> {
         ".config/BraveSoftware",
     ] {
         for path in paths(subtree) {
-            add(Credential, Read, GuardTarget::Subtree(path));
+            add(CREDENTIAL, Read, GuardTarget::Subtree(path));
         }
     }
 
@@ -309,7 +320,7 @@ pub fn guard_rules_with(home: &Path, pent_dirs: &[PathBuf]) -> Vec<GuardRule> {
         ".config/direnv/direnvrc",
     ] {
         for path in paths(exact) {
-            add(Persistence, Write, GuardTarget::Exact(path));
+            add(PERSISTENCE, Write, GuardTarget::Exact(path));
         }
     }
     for subtree in [
@@ -337,13 +348,13 @@ pub fn guard_rules_with(home: &Path, pent_dirs: &[PathBuf]) -> Vec<GuardRule> {
         ".config/git/hooks",
     ] {
         for path in paths(subtree) {
-            add(Persistence, Write, GuardTarget::Subtree(path));
+            add(PERSISTENCE, Write, GuardTarget::Subtree(path));
         }
     }
     for dir in PYTHON_USER_SITE_DIRS {
         for pattern in PYTHON_STARTUP_PATTERNS {
             add(
-                Persistence,
+                PERSISTENCE,
                 Write,
                 GuardTarget::FilesInDir {
                     dir: h(dir),
@@ -356,7 +367,7 @@ pub fn guard_rules_with(home: &Path, pent_dirs: &[PathBuf]) -> Vec<GuardRule> {
     // Schedulers that keep their state outside of the home directory.
     for name in ["crontab", "at", "batch", "systemd-run"] {
         add(
-            Persistence,
+            PERSISTENCE,
             ExecName,
             GuardTarget::BinaryName(name.to_string()),
         );
@@ -366,16 +377,16 @@ pub fn guard_rules_with(home: &Path, pent_dirs: &[PathBuf]) -> Vec<GuardRule> {
     // The same list as the pent class (`class::PENT_HOME_DIRS`), so a menu
     // never offers a subtree that holds one of them.
     for subtree in crate::class::PENT_HOME_DIRS {
-        add(PentFiles, Write, GuardTarget::Subtree(h(subtree)));
+        add(Class::Pent, Write, GuardTarget::Subtree(h(subtree)));
     }
     for dir in pent_dirs {
-        add(PentFiles, Write, GuardTarget::Subtree(dir.clone()));
+        add(Class::Pent, Write, GuardTarget::Subtree(dir.clone()));
     }
 
     // ── Privilege escalation ─────────────────────────────────────────────────
     for name in ["sudo", "su", "pkexec", "doas", "run0"] {
         add(
-            PrivilegeEscalation,
+            PRIVILEGE_ESCALATION,
             ExecName,
             GuardTarget::BinaryName(name.to_string()),
         );
@@ -395,7 +406,7 @@ mod tests {
         let read = GuardAccess::Read;
         assert_eq!(
             classify(&rules, &home.join(".ssh/id_ed25519"), read),
-            Some(GuardClass::Credential)
+            Some(CREDENTIAL)
         );
         assert_eq!(
             classify(&rules, &home.join(".ssh/id_ed25519.pub"), read),
@@ -410,10 +421,7 @@ mod tests {
         let rules = guard_rules(home);
         let rc = home.join(".bashrc");
         assert_eq!(classify(&rules, &rc, GuardAccess::Read), None);
-        assert_eq!(
-            classify(&rules, &rc, GuardAccess::Write),
-            Some(GuardClass::Persistence)
-        );
+        assert_eq!(classify(&rules, &rc, GuardAccess::Write), Some(PERSISTENCE));
     }
 
     #[test]
@@ -430,7 +438,7 @@ mod tests {
         ] {
             assert_eq!(
                 classify(&rules, &home.join(key), read),
-                Some(GuardClass::Credential),
+                Some(CREDENTIAL),
                 "{key}"
             );
         }
@@ -469,7 +477,7 @@ mod tests {
         ] {
             assert_eq!(
                 classify(&rules, Path::new(path), GuardAccess::Write),
-                Some(GuardClass::PentFiles),
+                Some(Class::Pent),
                 "{path}"
             );
         }
@@ -493,7 +501,7 @@ mod tests {
                 Path::new("/run/wrappers/bin/sudo"),
                 GuardAccess::ExecName
             ),
-            Some(GuardClass::PrivilegeEscalation)
+            Some(PRIVILEGE_ESCALATION)
         );
     }
 }

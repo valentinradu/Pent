@@ -13,7 +13,7 @@
 //! the file between `show` and `forget` cannot remove another rule: the
 //! worst case is a rule that is gone already.
 
-use pent_profile::{
+use pent_rules::{
     format_date, safe, Forget, Forgotten, Message, Rejected, Rule, RuleKey, RulePath, RuleSet,
 };
 use pent_settings::{RuleStore, RuntimeDir};
@@ -307,7 +307,7 @@ async fn forget(store: &RuleStore, key: &RuleKey, rule: Option<usize>) -> Result
 mod tests {
     use std::time::{Duration, SystemTime};
 
-    use pent_profile::{Decision, FileKind, PathWidth, RulePath, Source, Target};
+    use pent_rules::{Decision, FileKind, PathWidth, RulePath, Source, Target};
 
     use super::*;
 

@@ -5,7 +5,8 @@
 //! - [`rule_file`]: the TOML form of the rules of one program.
 //! - [`class`]: the class of an access (normal, sensitive, pent) and the
 //!   width menu of a question.
-//! - [`guard`]: the sensitive paths of the guard list.
+//! - `guard` (internal): the sensitive paths of the guard list, which the
+//!   classes read.
 //! - [`protocol`]: the messages of `pentd.sock` and their JSON lines codec.
 //! - [`agent`]: the messages of `agent.sock`.
 //! - [`context`]: the facts of a question (the chain of processes, the
@@ -26,7 +27,7 @@ pub mod authority;
 pub mod class;
 pub mod context;
 pub mod event;
-pub mod guard;
+mod guard;
 pub mod localhost;
 pub mod path;
 pub mod place;
@@ -46,10 +47,7 @@ pub use context::{
     Context, ContextTooLong, Earlier, ProcessFacts, MAX_ARGS, MAX_CHAIN, MAX_CONTEXT_LEN,
     MAX_EARLIER, MAX_TEXT_LEN,
 };
-pub use event::{FsOp, GuardClass, NetProtocol, Outcome, ProcessInfo, WatchEvent};
-pub use guard::{
-    classify, guard_rules, guard_rules_with, name_matches, GuardAccess, GuardRule, GuardTarget,
-};
+pub use event::{FsOp, NetProtocol, Outcome, ProcessInfo, WatchEvent};
 pub use localhost::{control_port, is_localhost_name, is_loopback, LocalhostPorts, CONTROL_PORTS};
 pub use path::{lexical_normal, PathForms};
 pub use place::{describe_place, tool_root};
@@ -70,3 +68,5 @@ pub use text::{is_format_char, is_unsafe_char, safe};
 
 #[cfg(test)]
 mod fixture;
+#[cfg(test)]
+mod guard_list;

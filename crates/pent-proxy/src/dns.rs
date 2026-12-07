@@ -33,7 +33,7 @@
 //!
 
 use crate::{DomainName, ProxyError, Result, SharedState};
-use pent_profile::{Outcome, WatchEvent};
+use pent_rules::{Outcome, WatchEvent};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
@@ -834,7 +834,7 @@ impl DnsServer {
         };
         let verdict = self
             .state
-            .decide_domain(&name, pent_profile::DNS_DEADLINE)
+            .decide_domain(&name, pent_rules::DNS_DEADLINE)
             .await;
         // The server forwards the text of the name that it checked.
         let name = String::from(name);
@@ -1936,13 +1936,13 @@ mod tests {
     }
 
     impl crate::DomainDecider for CountingDecider {
-        fn known(&self, _name: &pent_profile::DomainName) -> Option<crate::DomainVerdict> {
+        fn known(&self, _name: &pent_rules::DomainName) -> Option<crate::DomainVerdict> {
             None
         }
 
         fn decide<'a>(
             &'a self,
-            name: &'a pent_profile::DomainName,
+            name: &'a pent_rules::DomainName,
             deadline: Duration,
         ) -> crate::DecisionFuture<'a> {
             self.calls
@@ -1961,13 +1961,13 @@ mod tests {
     }
 
     impl crate::DomainDecider for SilentDecider {
-        fn known(&self, _name: &pent_profile::DomainName) -> Option<crate::DomainVerdict> {
+        fn known(&self, _name: &pent_rules::DomainName) -> Option<crate::DomainVerdict> {
             None
         }
 
         fn decide<'a>(
             &'a self,
-            _name: &'a pent_profile::DomainName,
+            _name: &'a pent_rules::DomainName,
             deadline: Duration,
         ) -> crate::DecisionFuture<'a> {
             self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -2080,7 +2080,7 @@ mod tests {
             assert_eq!(rcode_of(&response), code, "{verdict:?}");
             assert_eq!(
                 decider.calls.lock().unwrap().clone(),
-                vec![("asked.example".to_string(), pent_profile::DNS_DEADLINE)]
+                vec![("asked.example".to_string(), pent_rules::DNS_DEADLINE)]
             );
         }
         assert_eq!(count.load(Ordering::SeqCst), 0, "a query went upstream");

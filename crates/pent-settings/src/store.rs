@@ -16,7 +16,7 @@ use std::ffi::OsString;
 
 use std::path::{Path, PathBuf};
 
-use pent_profile::{RuleFileError, RuleKey, RuleSet, Target};
+use pent_rules::{RuleFileError, RuleKey, RuleSet, Target};
 use thiserror::Error;
 
 use crate::private_file::write_atomic_private;
@@ -756,7 +756,7 @@ mod tests {
     }
     mod rules {
         use super::*;
-        use pent_profile::{Decision, PathWidth, Rule, RulePath, Source, Target};
+        use pent_rules::{Decision, PathWidth, Rule, RulePath, Source, Target};
         use std::os::unix::fs::PermissionsExt as _;
         use std::time::{Duration, SystemTime};
 
@@ -892,7 +892,7 @@ mod tests {
             let mut set = RuleSet::new(key(k));
             set.rules.push(Rule {
                 target: Target::File {
-                    kind: pent_profile::FileKind::Read,
+                    kind: pent_rules::FileKind::Read,
                     width: PathWidth::Subtree(RulePath::new("/home/u/.cargo").unwrap()),
                 },
                 decision: Decision::Allow,

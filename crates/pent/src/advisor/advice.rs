@@ -14,7 +14,7 @@
 //!   messages and the grammar of this module, and gives back the text that
 //!   [`parse`] reads.
 
-use pent_profile::{AdvisorNote, AgentReason, Class, Request, Rule, RuleKey, MAX_NOTE_LEN};
+use pent_rules::{AdvisorNote, AgentReason, Class, Request, Rule, RuleKey, MAX_NOTE_LEN};
 
 /// The most bytes of one text field in the prompt. A longer field is cut,
 /// so a long path or command line cannot fill the context of the model.
@@ -118,7 +118,7 @@ pub(crate) fn parse(text: &str) -> Option<AdvisorNote> {
     let text = text.trim();
     // The same check as `safe`: a note that the screen would show changed
     // (a control or a format character, a bidi mark) is no note.
-    if text.chars().any(pent_profile::is_unsafe_char) {
+    if text.chars().any(pent_rules::is_unsafe_char) {
         return None;
     }
     // The type refuses an empty text and a text over the limit.
@@ -129,7 +129,7 @@ pub(crate) fn parse(text: &str) -> Option<AdvisorNote> {
 #[allow(clippy::unwrap_used)] // a test fails on a value that it must not get
 mod tests {
     use super::*;
-    use pent_profile::{FileKind, RulePath};
+    use pent_rules::{FileKind, RulePath};
 
     fn read(p: &str) -> Request {
         Request::File {
@@ -211,12 +211,12 @@ mod tests {
         assert!(object["command"].as_str().unwrap().len() <= MAX_FIELD + "…".len());
         // With rules, the field is there.
         let rule = Rule {
-            target: pent_profile::Target::File {
+            target: pent_rules::Target::File {
                 kind: FileKind::Read,
-                width: pent_profile::PathWidth::Subtree(RulePath::new("/home/u/.cargo").unwrap()),
+                width: pent_rules::PathWidth::Subtree(RulePath::new("/home/u/.cargo").unwrap()),
             },
-            decision: pent_profile::Decision::Allow,
-            source: pent_profile::Source::Human,
+            decision: pent_rules::Decision::Allow,
+            source: pent_rules::Source::Human,
             created: std::time::SystemTime::UNIX_EPOCH,
             workspace: None,
         };

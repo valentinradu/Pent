@@ -19,7 +19,7 @@ License: MIT.
 ```
 pent          the CLI: run, monitor, allow, deny, skip, questions, denials,
               rules, config, check, daemon (pentd)
-pent-profile  events, the rules, the rule files, the classes, the protocol,
+pent-rules    events, the rules, the rule files, the classes, the protocol,
               the guard list, psl
 pent-settings pent.toml (PentConfig), the rule store
 pent-sandbox  namespaces, Landlock, FUSE, the seccomp supervisor
@@ -32,10 +32,10 @@ values of `devkit.sh`. Its state is in `~/.fuzz/pent` and
 `~/.mutants/pent`, not in git.
 
 ```
-pent          →  pent-sandbox, pent-proxy, pent-settings, pent-profile
-pent-sandbox  →  pent-settings, pent-profile
-pent-proxy    →  pent-settings, pent-profile
-pent-settings →  pent-profile
+pent          →  pent-sandbox, pent-proxy, pent-settings, pent-rules
+pent-sandbox  →  pent-settings, pent-rules
+pent-proxy    →  pent-settings, pent-rules
+pent-settings →  pent-rules
 ```
 
 ## Rust rules
@@ -97,7 +97,7 @@ Keep these facts true. `docs/security/linux-sandbox.md` and
   only the paths that the session needs, each path itself and never a parent
   (`bind_back_paths`), from an `O_PATH` descriptor that the child opens
   before the tmpfs hides the source. `ESCAPE_SOCKETS`, `RESOLVER_SOCKETS` and
-  `HOME_AGENT_SOCKETS` are data in one place (`pent-profile/src/class.rs`).
+  `HOME_AGENT_SOCKETS` are data in one place (`pent-rules/src/class.rs`).
 - **The PID namespace** with its own `proc`, where the kernel gives the mount
   (`proc_isolation`). Where it does not (a container), pent runs without it
   and says so: never fail a run for this, and never lose the protection in

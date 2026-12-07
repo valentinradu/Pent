@@ -14,7 +14,7 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4"
 arbitrary = { version = "1", features = ["derive"] }
-pent-profile = { path = "../crates/pent-profile" }
+pent-rules = { path = "../crates/pent-rules" }
 pent-proxy = { path = "../crates/pent-proxy" }
 # advisor_reply includes the reader of the advisor (crates/pent), which
 # needs only this crate.

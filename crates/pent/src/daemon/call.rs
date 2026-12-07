@@ -9,7 +9,7 @@
 use std::path::Path;
 use std::time::Duration;
 
-use pent_profile::Message;
+use pent_rules::Message;
 use pent_settings::RuntimeDir;
 use tokio::io::{AsyncWriteExt as _, BufReader};
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};

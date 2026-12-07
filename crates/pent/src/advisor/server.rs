@@ -37,7 +37,7 @@ const MAX_REPLY: usize = 1024 * 1024;
 const MAX_ERROR_MESSAGE: usize = 200;
 
 /// The most tokens of an annotation: one sentence of at most
-/// [`pent_profile::MAX_NOTE_LEN`] bytes.
+/// [`pent_rules::MAX_NOTE_LEN`] bytes.
 const MAX_ANSWER_TOKENS: u32 = 96;
 
 /// The repeat penalty, and the tokens that it looks back on: it keeps a
@@ -136,7 +136,7 @@ impl ServerAdvisor {
 
     /// The names of the models on the server (`GET /v1/models`), as the
     /// server sends them: untrusted text, which a screen shows only through
-    /// `pent_profile::safe`. With `llama-swap` the list holds each model
+    /// `pent_rules::safe`. With `llama-swap` the list holds each model
     /// that it can load, and the call loads none.
     ///
     /// # Errors
@@ -273,7 +273,7 @@ impl ServerAdvisor {
                 .unwrap_or_default();
             return Err(AdvisorError::Status {
                 status,
-                message: pent_profile::safe(&advice::cut(message, MAX_ERROR_MESSAGE)).into_owned(),
+                message: pent_rules::safe(&advice::cut(message, MAX_ERROR_MESSAGE)).into_owned(),
             });
         }
         json.ok_or(AdvisorError::Reply("the body is not JSON"))
@@ -281,7 +281,7 @@ impl ServerAdvisor {
 }
 
 impl super::Advisor for ServerAdvisor {
-    fn annotate(&self, case: &Case<'_>) -> Result<pent_profile::AdvisorNote, AdvisorError> {
+    fn annotate(&self, case: &Case<'_>) -> Result<pent_rules::AdvisorNote, AdvisorError> {
         let text = self.complete(
             advice::INSTRUCTIONS,
             &advice::case_json(case),
@@ -289,7 +289,7 @@ impl super::Advisor for ServerAdvisor {
             MAX_ANSWER_TOKENS,
         )?;
         advice::parse(&text)
-            .ok_or_else(|| AdvisorError::Infer(pent_profile::safe(&text).into_owned()))
+            .ok_or_else(|| AdvisorError::Infer(pent_rules::safe(&text).into_owned()))
     }
 }
 
@@ -423,7 +423,7 @@ pub(crate) fn from_settings(
 mod tests {
     use super::*;
     use crate::advisor::Advisor;
-    use pent_profile::{Class, FileKind, Request, RuleKey, RulePath};
+    use pent_rules::{Class, FileKind, Request, RuleKey, RulePath};
     use std::net::TcpListener;
 
     /// A fake server: it takes one connection, reads one request, sends
@@ -511,7 +511,7 @@ mod tests {
     fn advise(
         advisor: &ServerAdvisor,
         f: &Fixture,
-    ) -> Result<pent_profile::AdvisorNote, AdvisorError> {
+    ) -> Result<pent_rules::AdvisorNote, AdvisorError> {
         let case = Case {
             key: &f.key,
             command: &[],

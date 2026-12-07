@@ -69,7 +69,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 
-use pent_profile::{lexical_normal, Outcome, ProcessInfo, WatchEvent};
+use pent_rules::{lexical_normal, Outcome, ProcessInfo, WatchEvent};
 
 use crate::linux_unixconn::{UnixAddr, UnixDecision};
 use crate::SandboxError;
@@ -921,10 +921,10 @@ fn add_fd(listener: &OwnedFd, id: u64, fd: &OwnedFd, at: RawFd, cloexec: bool) -
 }
 
 /// The outcome of an event for the decision `decision`.
-const fn outcome_of(decision: pent_profile::Decision) -> Outcome {
+const fn outcome_of(decision: pent_rules::Decision) -> Outcome {
     match decision {
-        pent_profile::Decision::Allow => Outcome::Allowed,
-        pent_profile::Decision::Deny => Outcome::Denied,
+        pent_rules::Decision::Allow => Outcome::Allowed,
+        pent_rules::Decision::Deny => Outcome::Denied,
     }
 }
 
@@ -1537,7 +1537,7 @@ impl Supervisor {
         target: &UnixAddr,
         flags: crate::linux_unixconn::FdFlags,
     ) -> bool {
-        use pent_profile::{Decision, Request, RulePath};
+        use pent_rules::{Decision, Request, RulePath};
 
         let Some(decider) = self.decider.clone() else {
             return false;
@@ -1608,7 +1608,7 @@ impl Supervisor {
                 let decision = decider.decide(
                     &caller,
                     Request::UnixSocket(canonical),
-                    pent_profile::FILE_DEADLINE,
+                    pent_rules::FILE_DEADLINE,
                 );
                 // The task can be gone after the wait: then no connection
                 // goes to the service of the host.
@@ -1763,8 +1763,7 @@ impl Supervisor {
         let allowed = policy == PortPolicy::Closed
             && std::num::NonZeroU16::new(port).is_some_and(|p| {
                 self.decider.as_ref().is_some_and(|d| {
-                    d.known(&pent_profile::Request::Localhost(p))
-                        == Some(pent_profile::Decision::Allow)
+                    d.known(&pent_rules::Request::Localhost(p)) == Some(pent_rules::Decision::Allow)
                 })
             });
         let host_serves = self.decider.is_some()
@@ -1779,14 +1778,14 @@ impl Supervisor {
             let known = std::num::NonZeroU16::new(port).and_then(|p| {
                 self.decider
                     .as_ref()
-                    .and_then(|d| d.known(&pent_profile::Request::Localhost(p)))
+                    .and_then(|d| d.known(&pent_rules::Request::Localhost(p)))
             });
             match known {
-                Some(pent_profile::Decision::Allow) => {
+                Some(pent_rules::Decision::Allow) => {
                     decision = LoopbackDecision::Host;
                     decided = true;
                 }
-                Some(pent_profile::Decision::Deny) => {
+                Some(pent_rules::Decision::Deny) => {
                     self.answer = Answer::Fail(libc::ECONNREFUSED);
                     self.out.push(WatchEvent::LocalhostConnect {
                         port,
@@ -1888,8 +1887,8 @@ impl Supervisor {
             );
             let decision = decider.decide(
                 &caller,
-                pent_profile::Request::Localhost(port),
-                pent_profile::FILE_DEADLINE,
+                pent_rules::Request::Localhost(port),
+                pent_rules::FILE_DEADLINE,
             );
             // The task can be gone after the wait: then no connection goes
             // to the service of the host.
@@ -1897,7 +1896,7 @@ impl Supervisor {
                 return (fail_resp(id, libc::ECONNREFUSED), None);
             }
             let (resp, outcome) = match decision {
-                pent_profile::Decision::Allow => {
+                pent_rules::Decision::Allow => {
                     let connected = crate::linux_loopback::start_on_host(dest).and_then(|conn| {
                         crate::linux_loopback::finish_on_host(
                             conn,
@@ -1920,9 +1919,7 @@ impl Supervisor {
                         Err(err) => (fail_resp(id, err), Outcome::Allowed),
                     }
                 }
-                pent_profile::Decision::Deny => {
-                    (fail_resp(id, libc::ECONNREFUSED), Outcome::Denied)
-                }
+                pent_rules::Decision::Deny => (fail_resp(id, libc::ECONNREFUSED), Outcome::Denied),
             };
             let event = WatchEvent::LocalhostConnect {
                 port: port.get(),

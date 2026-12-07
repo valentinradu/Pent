@@ -12,7 +12,7 @@ serde = { workspace = true }
 thiserror = { workspace = true }
 toml = "0.8"
 dirs = "5"
-pent-profile = { path = "../pent-profile" }
+pent-rules = { path = "../pent-rules" }
 serde_json = "1"
 
 [dev-dependencies]

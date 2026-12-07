@@ -11,7 +11,7 @@ the cause `base` to an event: the fixed rules decided with no question.
 
 ## Scope
 
-- `crates/pent-profile/src/protocol.rs`: the messages `Hold`, `Ask`,
+- `crates/pent-rules/src/protocol.rs`: the messages `Hold`, `Ask`,
   `Question`, `Answer`, `Verdict`, `Watch`, `Rejected`, `Event`,
   `Questions`, `Denials`, `Denial`, `Forget`, `Forgotten`, `End`, `Session`,
   `EventsDropped`, `Gone`, `AgentDeny` and `Skip` (step 6.1, see
@@ -22,7 +22,7 @@ the cause `base` to an event: the fixed rules decided with no question.
   `no_answer`. A session and a question have a code of 6 characters. [pentd.md](pentd.md) has the rules of the queue.
 - The serde forms of the rule types in `rule.rs` and `class.rs`, which the
   messages carry.
-- `crates/pent-profile/src/context.rs` (step 8.1): the context of a
+- `crates/pent-rules/src/context.rs` (step 8.1): the context of a
   question in an `Ask`, and its limits.
 
 ## Threat model
@@ -46,7 +46,7 @@ Thus:
 ## How to run the tests
 
 ```bash
-cargo test -p pent-profile protocol
+cargo test -p pent-rules protocol
 
 # In the dev shell (nix develop), and only for a fuzz run that you want:
 devkit fuzz protocol_line 150

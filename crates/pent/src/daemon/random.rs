@@ -5,7 +5,7 @@
 //! pentd that stopped does not name a question of the next pentd, and so
 //! that a typo rarely names another open question.
 
-use pent_profile::CODE_SPACE;
+use pent_rules::CODE_SPACE;
 
 /// A random number below [`CODE_SPACE`] for which `taken` returns false.
 ///

@@ -163,7 +163,7 @@ fn protect_warnings(
     }
     let mut lines = Vec::new();
     for path in settings.protect_paths(home) {
-        let shown = pent_profile::safe(&path.to_string_lossy()).into_owned();
+        let shown = pent_rules::safe(&path.to_string_lossy()).into_owned();
         let wide = path == std::path::Path::new("/")
             || home.is_some_and(|h| crate::daemon::classes::hides_home(&path, h));
         if !path.is_absolute() {
@@ -208,17 +208,17 @@ async fn check_advisor(
 /// The line of `pent check` for the list `models` of the server, and true
 /// when the model of the settings is on it (or the settings name none).
 /// The names are compared as the server sends them, and shown only through
-/// `pent_profile::safe`.
+/// `pent_rules::safe`.
 fn advisor_line(settings: &pent_settings::AdvisorSettings, models: &[String]) -> (bool, String) {
     let server = settings.server.as_ref().map_or("", |s| s.url());
     let list = models
         .iter()
-        .map(|m| pent_profile::safe(m).into_owned())
+        .map(|m| pent_rules::safe(m).into_owned())
         .collect::<Vec<_>>()
         .join(", ");
     match &settings.model {
         Some(model) => {
-            let shown = pent_profile::safe(model.as_str());
+            let shown = pent_rules::safe(model.as_str());
             if models.iter().any(|m| m == model.as_str()) {
                 (true, format!("advisor {shown} on {server} (it advises; the human decides)"))
             } else {

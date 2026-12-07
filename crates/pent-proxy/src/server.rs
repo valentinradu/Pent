@@ -26,7 +26,7 @@ use crate::{
     DnsServer, DnsServerConfig, PrivateDestinations, ProxyError, Result, SharedState, TcpProxy,
     TcpProxyConfig,
 };
-use pent_profile::LocalhostPorts;
+use pent_rules::LocalhostPorts;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use tokio::sync::watch;
@@ -95,7 +95,7 @@ pub struct ProxyConfig {
     /// Optional channel for structured events (one for each DNS query and
     /// each connection, allowed or denied). `pent run` uses it to record
     /// the denials.
-    pub event_tx: Option<tokio::sync::mpsc::UnboundedSender<pent_profile::WatchEvent>>,
+    pub event_tx: Option<tokio::sync::mpsc::UnboundedSender<pent_rules::WatchEvent>>,
 
     /// The decider of a connection to a domain that the allowlist does not
     /// hold (`pent run`). Default: none.

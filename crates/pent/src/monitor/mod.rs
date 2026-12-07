@@ -13,7 +13,7 @@ pub(crate) mod view;
 
 use std::io::IsTerminal as _;
 
-use pent_profile::Message;
+use pent_rules::Message;
 use pent_settings::{RuleStore, RuntimeDir};
 use ratatui::crossterm::event::{self, Event as TermEvent, KeyCode, KeyEventKind, KeyModifiers};
 use tokio::io::{AsyncWriteExt as _, BufReader};

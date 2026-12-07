@@ -11,7 +11,7 @@ use std::num::NonZeroU16;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use pent_profile::{LocalhostPorts, Outcome, RuleKey, RuleSet, WatchEvent};
+use pent_rules::{LocalhostPorts, Outcome, RuleKey, RuleSet, WatchEvent};
 use pent_sandbox::{build_env, check_availability, spawn_sandboxed, NetworkMode, SandboxConfig};
 use pent_settings::{ConfigLoader, RuleStore};
 
@@ -75,12 +75,12 @@ fn hold_pentd(
     key: &RuleKey,
     command: &[String],
     home: Option<&Path>,
-    workspace: Option<&pent_profile::RulePath>,
+    workspace: Option<&pent_rules::RulePath>,
 ) -> Option<crate::daemon::client::Session> {
-    let hold = pent_profile::Hold::Run {
+    let hold = pent_rules::Hold::Run {
         key: key.clone(),
         command: command.to_vec(),
-        home: home.and_then(|h| pent_profile::RulePath::new(h.to_path_buf()).ok()),
+        home: home.and_then(|h| pent_rules::RulePath::new(h.to_path_buf()).ok()),
         workspace: workspace.cloned(),
     };
     let runtime = pent_settings::RuntimeDir::from_env();
@@ -177,10 +177,9 @@ pub(crate) async fn run(args: RunArgs, cwd: PathBuf) -> Result<(), CliError> {
     } else {
         pent_sandbox::default_fuse_areas(run_home.as_deref())
     };
-    let in_area = |target: &pent_profile::Target| match target {
-        pent_profile::Target::File { width, .. } => {
-            let (pent_profile::PathWidth::Exact(base) | pent_profile::PathWidth::Subtree(base)) =
-                width;
+    let in_area = |target: &pent_rules::Target| match target {
+        pent_rules::Target::File { width, .. } => {
+            let (pent_rules::PathWidth::Exact(base) | pent_rules::PathWidth::Subtree(base)) = width;
             areas.iter().any(|a| base.as_path().starts_with(a))
         }
         _ => false,
@@ -188,7 +187,7 @@ pub(crate) async fn run(args: RunArgs, cwd: PathBuf) -> Result<(), CliError> {
     for (target, why) in grants.held_back.iter().filter(|(t, _)| !in_area(t)) {
         ui::warn(format!(
             "this run does not apply the rule \"{}\": {}",
-            pent_profile::safe(&target.to_string()),
+            pent_rules::safe(&target.to_string()),
             why.text()
         ));
     }
@@ -392,7 +391,7 @@ pub(crate) async fn run(args: RunArgs, cwd: PathBuf) -> Result<(), CliError> {
 /// 12): the directory of `-w` (`workspace`, resolved), else the root of the
 /// git repository above the working directory `cwd`, else `cwd`, with its
 /// links resolved. `None` when the path is not a valid rule path.
-fn workspace_of_run(workspace: Option<&Path>, cwd: &Path) -> Option<pent_profile::RulePath> {
+fn workspace_of_run(workspace: Option<&Path>, cwd: &Path) -> Option<pent_rules::RulePath> {
     let base = match workspace {
         Some(dir) => dir.to_path_buf(),
         None => {
@@ -402,7 +401,7 @@ fn workspace_of_run(workspace: Option<&Path>, cwd: &Path) -> Option<pent_profile
                 .map_or_else(|| real.clone(), Path::to_path_buf)
         }
     };
-    pent_profile::RulePath::new(base).ok()
+    pent_rules::RulePath::new(base).ok()
 }
 
 fn resolve_workspace(dir: &Path, cwd: &Path) -> Result<PathBuf, CliError> {
@@ -539,7 +538,7 @@ fn open_flag_ports(
         .copied()
         .filter(|port| {
             let pent = classes.is_some_and(|c| {
-                c.decide(&pent_profile::Request::Localhost(*port)).0 == pent_profile::Class::Pent
+                c.decide(&pent_rules::Request::Localhost(*port)).0 == pent_rules::Class::Pent
             });
             if pent {
                 ui::warn(format!(
@@ -885,15 +884,12 @@ mod tests {
         )
         .ok_or("no classes")?;
         for path in ["/srv/alt/.ssh/id_ed25519", "/home/u/.ssh/id_ed25519"] {
-            let request = pent_profile::Request::File {
-                kind: pent_profile::FileKind::Read,
-                path: pent_profile::RulePath::new(path)?,
+            let request = pent_rules::Request::File {
+                kind: pent_rules::FileKind::Read,
+                path: pent_rules::RulePath::new(path)?,
             };
             assert!(
-                matches!(
-                    classes.decide(&request).0,
-                    pent_profile::Class::Sensitive(_)
-                ),
+                matches!(classes.decide(&request).0, pent_rules::Class::Sensitive(_)),
                 "{path} is not sensitive"
             );
         }
@@ -990,7 +986,7 @@ mod tests {
         let connect = |host: &str, outcome| WatchEvent::Connect {
             host: host.to_string(),
             port: 443,
-            protocol: pent_profile::NetProtocol::HttpConnect,
+            protocol: pent_rules::NetProtocol::HttpConnect,
             outcome,
         };
         let mut count = DeniedCount::default();
@@ -998,10 +994,7 @@ mod tests {
         assert_eq!(count.count(), 0);
         count.record(&connect("evil.com", Outcome::Denied));
         count.record(&connect("evil.com", Outcome::Denied));
-        count.record(&connect(
-            "bad.com",
-            Outcome::Blocked(pent_profile::GuardClass::Credential),
-        ));
+        count.record(&connect("bad.com", Outcome::Denied));
         assert_eq!(count.count(), 2);
     }
 

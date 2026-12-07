@@ -21,7 +21,7 @@
 
 use std::collections::{HashMap, VecDeque};
 
-use pent_profile::{
+use pent_rules::{
     Answer, Decision, Event, MenuIndex, Message, Question, QuestionId, RejectReason, Rule, RuleKey,
     Scope, SessionId, SessionInfo, Source,
 };
@@ -116,9 +116,9 @@ pub(crate) struct Model {
     widths: HashMap<QuestionId, u16>,
     /// The reason of the agent for each question that it skipped. It is
     /// untrusted.
-    reasons: HashMap<QuestionId, pent_profile::AgentReason>,
+    reasons: HashMap<QuestionId, pent_rules::AgentReason>,
     /// The advice of the advisor for each question that has one.
-    advices: HashMap<QuestionId, pent_profile::Advice>,
+    advices: HashMap<QuestionId, pent_rules::Advice>,
     selected: Option<QuestionId>,
     scope: Scope,
     details: bool,
@@ -311,12 +311,12 @@ impl Model {
     }
 
     /// The advice of the advisor for the question `id`.
-    pub(crate) fn advice(&self, id: QuestionId) -> Option<&pent_profile::Advice> {
+    pub(crate) fn advice(&self, id: QuestionId) -> Option<&pent_rules::Advice> {
         self.advices.get(&id)
     }
 
     /// The reason of the agent for the question `id`, after a skip.
-    pub(crate) fn reason(&self, id: QuestionId) -> Option<&pent_profile::AgentReason> {
+    pub(crate) fn reason(&self, id: QuestionId) -> Option<&pent_rules::AgentReason> {
         self.reasons.get(&id)
     }
 
@@ -622,7 +622,7 @@ impl Model {
 pub(crate) mod tests {
     use std::num::NonZeroU16;
 
-    use pent_profile::{
+    use pent_rules::{
         Ask, Class, Deadline, DecidedBy, EventsDropped, FileKind, PathWidth, RejectReason,
         Rejected, Request, RulePath, Sensitive, Target, Timestamp, Verdict, FILE_DEADLINE,
     };
@@ -642,7 +642,7 @@ pub(crate) mod tests {
                 session: SessionId(1),
                 key: key.parse().unwrap(),
                 program: "/usr/bin/cargo".into(),
-                context: pent_profile::Context::default(),
+                context: pent_rules::Context::default(),
                 request: Request::File {
                     kind: FileKind::Read,
                     path: path(file),

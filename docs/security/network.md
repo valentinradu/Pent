@@ -68,7 +68,7 @@ the victim.
 **Why pent does not stop this.** Landlock does not control `connect(2)` on a
 Unix socket that has a path. pent hides a fixed list of dangerous sockets with
 a bind mount of `/dev/null`: the container sockets (`ESCAPE_SOCKETS`) and the
-host resolver sockets (`RESOLVER_SOCKETS`) in `crates/pent-profile/src/class.rs`.
+host resolver sockets (`RESOLVER_SOCKETS`) in `crates/pent-rules/src/class.rs`.
 The Tailscale socket is a network-egress socket, like the resolver sockets,
 but it is not on the list.
 
@@ -317,15 +317,15 @@ Proxy level (`crates/pent-proxy/tests/security_network.rs`):
   (`http_connect_decimal_ip_form_is_not_resolved_to_loopback`)
 - One parser reads each `host:port` of a CONNECT target, a plain HTTP
   target, a `Host` header and the URL of the advisor
-  (`pent_profile::parse_authority`, step 9.4). It refuses a port 0, a port
+  (`pent_rules::parse_authority`, step 9.4). It refuses a port 0, a port
   with a sign, a port above 65535, an IPv6 address without brackets, and
   brackets around a text that is not an IPv6 address; such a request gets
-  400 and no event. (`authority::tests` in `pent-profile`,
+  400 and no event. (`authority::tests` in `pent-rules`,
   `test_parse_http_connect_target_ip_literal`,
   `a_request_that_the_proxy_cannot_forward_is_refused`,
   `test_extract_http_host`)
 - The open ports on localhost are one type for the sandbox, the proxy and
-  `pent run` (`pent_profile::LocalhostPorts`, sorted, no duplicates). A
+  `pent run` (`pent_rules::LocalhostPorts`, sorted, no duplicates). A
   port in `localhost_ports` opens only a target that names the loopback
   itself (`localhost`, a name below it, or a loopback address). A domain
   that resolves to the loopback and the NAT64 form of a loopback address
@@ -438,7 +438,7 @@ inherent ones above, and these:
   protocol works; a datagram protocol that waits for an answer does not.
 - A port of `network.localhost` is a grant to whatever listens on that
   port of the host. The supervisor connects to the port; it does not know
-  the service. A known control port (`pent_profile::CONTROL_PORTS`) is
+  the service. A known control port (`pent_rules::CONTROL_PORTS`) is
   sensitive, so its question carries a warning (CL-4 in `rules.md`), but
   another port can also run code on the host.
 - The supervisor compares the address of the connection with the

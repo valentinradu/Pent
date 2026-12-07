@@ -208,7 +208,7 @@ impl UnixPolicy {
         // forbidden directory in both forms, one time.
         let mut forbidden: Vec<PathBuf> = forbidden
             .iter()
-            .flat_map(|f| pent_profile::PathForms::of(f).into_paths())
+            .flat_map(|f| pent_rules::PathForms::of(f).into_paths())
             .collect();
         forbidden.sort();
         forbidden.dedup();

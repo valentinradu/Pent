@@ -30,8 +30,8 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use pent_profile::Class;
-use pent_profile::{
+use pent_rules::Class;
+use pent_rules::{
     Answer, EventsDropped, Forget, Forgotten, Hold, Message, QuestionId, RejectReason, Rejected,
     Rule, RuleKey, Scope, SessionId, SessionInfo, Skip, Verdict,
 };
@@ -313,15 +313,15 @@ impl Hub {
             return;
         }
         type Waiting = (
-            pent_profile::Question,
+            pent_rules::Question,
             Vec<String>,
-            Option<pent_profile::AgentReason>,
+            Option<pent_rules::AgentReason>,
         );
         let waiting: Vec<Waiting> = {
             let state = self.lock();
             let advised: std::collections::HashSet<QuestionId> =
                 state.queue.advices().map(|a| a.id).collect();
-            let mut reasons: HashMap<QuestionId, pent_profile::AgentReason> =
+            let mut reasons: HashMap<QuestionId, pent_rules::AgentReason> =
                 state.queue.skips().map(|s| (s.id, s.reason)).collect();
             state
                 .queue
@@ -606,7 +606,7 @@ impl Hub {
         key: &RuleKey,
         session_classes: Option<&Classes>,
         outbox: &Outbox,
-        mut ask: pent_profile::Ask,
+        mut ask: pent_rules::Ask,
     ) {
         let decided = match session_classes {
             Some(classes) => Some(classes.decide(&ask.request)),
@@ -677,9 +677,9 @@ impl Hub {
     /// nothing happens: the question waits for the human.
     fn consult(
         self: &Arc<Self>,
-        question: pent_profile::Question,
+        question: pent_rules::Question,
         command: Vec<String>,
-        reason: Option<pent_profile::AgentReason>,
+        reason: Option<pent_rules::AgentReason>,
     ) {
         let Some(advisor) = self.advisor.get() else {
             return;
@@ -731,11 +731,11 @@ impl Hub {
     /// answers.
     pub(crate) fn advised(
         &self,
-        question: &pent_profile::Question,
-        note: pent_profile::AdvisorNote,
+        question: &pent_rules::Question,
+        note: pent_rules::AdvisorNote,
         ticket: u32,
     ) {
-        let advice = pent_profile::Advice {
+        let advice = pent_rules::Advice {
             id: question.id,
             note,
         };
@@ -915,7 +915,7 @@ impl Hub {
     /// Write the rule of `plan` in the rule file of its key, outside the
     /// threads of the runtime. A rule for the same target takes the place of
     /// the old one. Returns true when the rule is in the file.
-    async fn write_rule(&self, plan: &Plan, workspace: Option<pent_profile::RulePath>) -> bool {
+    async fn write_rule(&self, plan: &Plan, workspace: Option<pent_rules::RulePath>) -> bool {
         self.write_rules(&plan.key, vec![plan.rule(workspace)])
             .await
     }
@@ -1117,7 +1117,7 @@ fn reject(outbox: &Outbox, id: Option<QuestionId>, reason: RejectReason) {
 mod tests {
     use std::num::NonZeroU16;
 
-    use pent_profile::{DecidedBy, Decision, Event, MenuIndex, Request, Source, Target, Timestamp};
+    use pent_rules::{DecidedBy, Decision, Event, MenuIndex, Request, Source, Target, Timestamp};
 
     use super::*;
 
@@ -1244,16 +1244,16 @@ mod tests {
         };
         hub.handle(&mut role, &session, Message::Hold(hold)).await;
         let port = NonZeroU16::new(port).unwrap();
-        let ask = pent_profile::Ask {
+        let ask = pent_rules::Ask {
             session: SessionId(0),
             key: "cargo".parse().unwrap(),
             program: "psql".into(),
-            context: pent_profile::Context::default(),
+            context: pent_rules::Context::default(),
             request: Request::Localhost(port),
             class: Class::Normal,
             menu: vec![],
             asked: Timestamp(0),
-            deadline: pent_profile::Deadline::new(pent_profile::FILE_DEADLINE).unwrap(),
+            deadline: pent_rules::Deadline::new(pent_rules::FILE_DEADLINE).unwrap(),
         };
         hub.handle(&mut role, &session, Message::Ask(ask)).await;
         let id = drain(&mut rx)
@@ -1272,8 +1272,8 @@ mod tests {
         drain(rx).into_iter().flatten().collect()
     }
 
-    fn reason(text: &str) -> pent_profile::AgentReason {
-        pent_profile::AgentReason::try_from(text.to_string()).unwrap()
+    fn reason(text: &str) -> pent_rules::AgentReason {
+        pent_rules::AgentReason::try_from(text.to_string()).unwrap()
     }
 
     /// The agent of a session denies its own question for this run and for
@@ -1367,21 +1367,21 @@ mod tests {
             home: None,
         };
         hub.handle(&mut role, &session, Message::Hold(hold)).await;
-        let path = pent_profile::RulePath::new("/home/u/proj/src/x.rs").unwrap();
+        let path = pent_rules::RulePath::new("/home/u/proj/src/x.rs").unwrap();
         let request = Request::File {
-            kind: pent_profile::FileKind::Read,
+            kind: pent_rules::FileKind::Read,
             path: path.clone(),
         };
-        let ask = pent_profile::Ask {
+        let ask = pent_rules::Ask {
             session: SessionId(0),
             key: "cargo".parse().unwrap(),
             program: "cat".into(),
-            context: pent_profile::Context::default(),
+            context: pent_rules::Context::default(),
             request,
             class: Class::Normal,
             menu: vec![],
             asked: Timestamp(0),
-            deadline: pent_profile::Deadline::new(pent_profile::FILE_DEADLINE).unwrap(),
+            deadline: pent_rules::Deadline::new(pent_rules::FILE_DEADLINE).unwrap(),
         };
         hub.handle(&mut role, &session, Message::Ask(ask)).await;
         let question = messages(&mut rx)
@@ -1395,8 +1395,8 @@ mod tests {
         hub.handle(&mut role, &session, Message::AgentDeny(question.id))
             .await;
         let exact = Target::File {
-            kind: pent_profile::FileKind::Read,
-            width: pent_profile::PathWidth::Exact(path),
+            kind: pent_rules::FileKind::Read,
+            width: pent_rules::PathWidth::Exact(path),
         };
         let replies = messages(&mut rx);
         assert!(
@@ -1408,7 +1408,7 @@ mod tests {
     /// An advisor for the tests: it gives `note` and keeps the reason of the
     /// agent of each case.
     struct FakeAdvisor {
-        note: pent_profile::AdvisorNote,
+        note: pent_rules::AdvisorNote,
         seen: std::sync::Mutex<Vec<Option<String>>>,
     }
 
@@ -1416,7 +1416,7 @@ mod tests {
         fn annotate(
             &self,
             case: &crate::advisor::advice::Case<'_>,
-        ) -> Result<pent_profile::AdvisorNote, crate::advisor::AdvisorError> {
+        ) -> Result<pent_rules::AdvisorNote, crate::advisor::AdvisorError> {
             self.seen
                 .lock()
                 .unwrap()
@@ -1438,7 +1438,7 @@ mod tests {
         fn annotate(
             &self,
             _case: &crate::advisor::advice::Case<'_>,
-        ) -> Result<pent_profile::AdvisorNote, crate::advisor::AdvisorError> {
+        ) -> Result<pent_rules::AdvisorNote, crate::advisor::AdvisorError> {
             use std::sync::atomic::Ordering::SeqCst;
             let now = self.now.fetch_add(1, SeqCst) + 1;
             self.most.fetch_max(now, SeqCst);
@@ -1451,7 +1451,7 @@ mod tests {
 
     fn fake(note: &str) -> Arc<FakeAdvisor> {
         Arc::new(FakeAdvisor {
-            note: pent_profile::AdvisorNote::try_from(note.to_string()).unwrap(),
+            note: pent_rules::AdvisorNote::try_from(note.to_string()).unwrap(),
             seen: std::sync::Mutex::new(Vec::new()),
         })
     }
@@ -1493,19 +1493,19 @@ mod tests {
             home: None,
         };
         hub.handle(&mut role, &session, Message::Hold(hold)).await;
-        let ask = pent_profile::Ask {
+        let ask = pent_rules::Ask {
             session: SessionId(0),
             key: "cargo".parse().unwrap(),
             program: "cargo".into(),
-            context: pent_profile::Context::default(),
+            context: pent_rules::Context::default(),
             request: Request::File {
-                kind: pent_profile::FileKind::Read,
-                path: pent_profile::RulePath::new(path).unwrap(),
+                kind: pent_rules::FileKind::Read,
+                path: pent_rules::RulePath::new(path).unwrap(),
             },
             class: Class::Normal,
             menu: vec![],
             asked: Timestamp(0),
-            deadline: pent_profile::Deadline::new(pent_profile::FILE_DEADLINE).unwrap(),
+            deadline: pent_rules::Deadline::new(pent_rules::FILE_DEADLINE).unwrap(),
         };
         hub.handle(&mut role, &session, Message::Ask(ask)).await;
         let id = messages(&mut rx)
@@ -1547,16 +1547,16 @@ mod tests {
             home: None,
         };
         hub.handle(&mut role, &session, Message::Hold(hold)).await;
-        let request = pent_profile::Ask {
+        let request = pent_rules::Ask {
             session: SessionId(0),
             key: "cargo".parse().unwrap(),
             program: "psql".into(),
-            context: pent_profile::Context::default(),
+            context: pent_rules::Context::default(),
             request: Request::Localhost(port),
             class: Class::Normal,
             menu: vec![],
             asked: Timestamp(0),
-            deadline: pent_profile::Deadline::new(pent_profile::FILE_DEADLINE).unwrap(),
+            deadline: pent_rules::Deadline::new(pent_rules::FILE_DEADLINE).unwrap(),
         };
         hub.handle(&mut role, &session, Message::Ask(request)).await;
         assert!(matches!(
@@ -1580,7 +1580,7 @@ mod tests {
                 workspace: None,
                 key: "cargo".parse().unwrap(),
                 command: vec![],
-                home: home.map(|h| pent_profile::RulePath::new(h).unwrap()),
+                home: home.map(|h| pent_rules::RulePath::new(h).unwrap()),
             };
             hub.handle(&mut role, &session, Message::Hold(hold)).await;
             assert!(
@@ -1606,22 +1606,22 @@ mod tests {
                     workspace: None,
                     key: "cargo".parse().unwrap(),
                     command: vec![],
-                    home: home.map(|h| pent_profile::RulePath::new(h).unwrap()),
+                    home: home.map(|h| pent_rules::RulePath::new(h).unwrap()),
                 };
                 hub.handle(&mut role, &session, Message::Hold(hold)).await;
-                let ask = pent_profile::Ask {
+                let ask = pent_rules::Ask {
                     session: SessionId(0),
                     key: "cargo".parse().unwrap(),
                     program: "cat".into(),
-                    context: pent_profile::Context::default(),
+                    context: pent_rules::Context::default(),
                     request: Request::File {
-                        kind: pent_profile::FileKind::Read,
-                        path: pent_profile::RulePath::new(path).unwrap(),
+                        kind: pent_rules::FileKind::Read,
+                        path: pent_rules::RulePath::new(path).unwrap(),
                     },
                     class: Class::Normal,
                     menu: vec![],
                     asked: Timestamp(0),
-                    deadline: pent_profile::Deadline::new(pent_profile::FILE_DEADLINE).unwrap(),
+                    deadline: pent_rules::Deadline::new(pent_rules::FILE_DEADLINE).unwrap(),
                 };
                 hub.handle(&mut role, &session, Message::Ask(ask)).await;
                 messages(&mut rx)

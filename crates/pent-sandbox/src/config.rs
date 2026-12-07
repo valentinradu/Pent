@@ -1,7 +1,7 @@
 //! Sandbox configuration types.
 
 use crate::{Mount, NetworkMode, SandboxPaths, SandboxSettings};
-use pent_profile::LocalhostPorts;
+use pent_rules::LocalhostPorts;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
@@ -120,12 +120,12 @@ pub struct SandboxConfig {
 /// `pent run` gives its chain of deciders, which can ask pentd. The
 /// supervisor calls it in a worker thread, and the call blocks until the
 /// decision. The decider keeps to `deadline`, and it gives
-/// [`pent_profile::Decision::Deny`] at the deadline.
+/// [`pent_rules::Decision::Deny`] at the deadline.
 pub trait AccessDecider: Send + Sync + std::fmt::Debug {
     /// The decision of `request` with no question (a rule, a flag, an
     /// answer of this run), or `None` when only a question can decide it.
     /// The supervisor calls it in its own thread, so it must not wait.
-    fn known(&self, request: &pent_profile::Request) -> Option<pent_profile::Decision>;
+    fn known(&self, request: &pent_rules::Request) -> Option<pent_rules::Decision>;
 
     /// Decide `request` of the process `caller`, and wait at most
     /// `deadline`. The decider reads the facts of `caller` only when it
@@ -133,9 +133,9 @@ pub trait AccessDecider: Send + Sync + std::fmt::Debug {
     fn decide(
         &self,
         caller: &crate::Caller,
-        request: pent_profile::Request,
+        request: pent_rules::Request,
         deadline: std::time::Duration,
-    ) -> pent_profile::Decision;
+    ) -> pent_rules::Decision;
 
     /// Return true if `path` is in the pent class: the program gets
     /// `ENOENT` for it, and no answer opens it. The default hides nothing.
@@ -150,7 +150,7 @@ pub trait AccessDecider: Send + Sync + std::fmt::Debug {
     /// pent and no deny rule, and each sensitive location in it must be a
     /// hole, which FUSE keeps serving. The default allows no graft; FUSE
     /// then serves each access.
-    fn graft_plan(&self, target: &pent_profile::Target) -> Option<Vec<std::path::PathBuf>> {
+    fn graft_plan(&self, target: &pent_rules::Target) -> Option<Vec<std::path::PathBuf>> {
         let _ = target; // The default allows no graft, so it needs no target.
         None
     }
@@ -161,9 +161,9 @@ pub trait AccessDecider: Send + Sync + std::fmt::Debug {
     fn decide_target(
         &self,
         caller: &crate::Caller,
-        request: pent_profile::Request,
+        request: pent_rules::Request,
         deadline: std::time::Duration,
-    ) -> (pent_profile::Decision, Option<pent_profile::Target>) {
+    ) -> (pent_rules::Decision, Option<pent_rules::Target>) {
         (self.decide(caller, request, deadline), None)
     }
 }

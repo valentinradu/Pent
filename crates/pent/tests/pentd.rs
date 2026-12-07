@@ -87,7 +87,7 @@ impl Runtime {
     /// the same way, through its own tests.
     fn hold(&self) -> std::io::Result<UnixStream> {
         let mut stream = UnixStream::connect(self.socket())?;
-        let line = pent_profile::Message::Watch
+        let line = pent_rules::Message::Watch
             .encode_line()
             .map_err(std::io::Error::other)?;
         stream.write_all(line.as_bytes())?;
@@ -572,7 +572,7 @@ fn question_for(rt: &Runtime, request: &str) -> Result<String, common::e2e::BoxE
             .stdout(Stdio::piped())
             .output()?;
         let found = stdout(&out).lines().find_map(|line| {
-            let question: pent_profile::Question = serde_json::from_str(line).ok()?;
+            let question: pent_rules::Question = serde_json::from_str(line).ok()?;
             (question.ask.request.to_string() == request).then(|| question.id.to_string())
         });
         if let Some(code) = found {
@@ -602,7 +602,7 @@ fn a_proxy_question_waits_for_a_deny() -> TestResult {
     let (out, code) = answer_a_proxy_question(&rt, &env, "https://asked.example/", "deny")?;
     let took = begin.elapsed();
     assert!(
-        took < pent_profile::PROXY_DEADLINE,
+        took < pent_rules::PROXY_DEADLINE,
         "the run waited for the deadline: {took:?}"
     );
     assert!(stdout(&out).contains("CODE=000"), "{out:?}");
@@ -699,7 +699,7 @@ fn a_late_dns_answer_applies_to_the_next_try() -> TestResult {
     let run = spawn_dns_run(&rt, &env, script)?;
     let code = question_code(&rt, "example.com")?;
     // Wait past the deadline of DNS, so the first try ends with SERVFAIL.
-    std::thread::sleep(pent_profile::DNS_DEADLINE + Duration::from_secs(1));
+    std::thread::sleep(pent_rules::DNS_DEADLINE + Duration::from_secs(1));
     let answer = rt.pent(&["allow", &code]).output()?;
     assert!(answer.status.success(), "{answer:?}");
     let out = run.wait_with_output()?;
@@ -1064,11 +1064,11 @@ fn a_file_in_the_home_asks_and_the_answer_decides() -> TestResult {
             .output()?;
         let question = stdout(&out)
             .lines()
-            .filter_map(|line| serde_json::from_str::<pent_profile::Question>(line).ok())
+            .filter_map(|line| serde_json::from_str::<pent_rules::Question>(line).ok())
             .find(|q| q.id.to_string() == code)
             .ok_or("the question of the key is gone")?;
         assert!(
-            matches!(question.ask.class, pent_profile::Class::Sensitive(_)),
+            matches!(question.ask.class, pent_rules::Class::Sensitive(_)),
             "{question:?}"
         );
         let answer = rt.pent(&["deny", &code]).output()?;
@@ -1415,7 +1415,7 @@ mod queue {
     use std::num::NonZeroU16;
     use std::os::unix::net::UnixStream;
 
-    use pent_profile::{
+    use pent_rules::{
         Answer, Ask, Class, Deadline, Decision, FileKind, Hold, MenuIndex, Message, PathWidth,
         QuestionId, RejectReason, Rejected, Request, RulePath, Scope, SessionId, Source, Target,
         Timestamp, FILE_DEADLINE,
@@ -1481,7 +1481,7 @@ mod queue {
         ) -> Result<Self, common::e2e::BoxError> {
             let mut client = Self::connect(rt)?;
             client.send(Message::Hold(Hold::Run {
-                workspace: workspace.map(pent_profile::RulePath::new).transpose()?,
+                workspace: workspace.map(pent_rules::RulePath::new).transpose()?,
                 key: key.parse()?,
                 command: vec![key.to_string()],
                 home: None,
@@ -1506,7 +1506,7 @@ mod queue {
             session: SessionId(77),
             key: "ignored".parse()?,
             program: "psql".into(),
-            context: pent_profile::Context::default(),
+            context: pent_rules::Context::default(),
             request: Request::Localhost(port),
             class: Class::Normal,
             menu: vec![Target::Localhost(port)],
@@ -1817,7 +1817,7 @@ mod queue {
         let mut long = port_ask(5432)?;
         long.key = "x".parse()?;
         let base = Message::Ask(long.clone()).encode_line()?.len();
-        long.program = "a".repeat(pent_profile::MAX_LINE_LEN - 10 - base);
+        long.program = "a".repeat(pent_rules::MAX_LINE_LEN - 10 - base);
         assert!(Message::Ask(long.clone()).encode_line().is_ok());
         session.send(Message::Ask(long))?;
         match session.recv()? {
@@ -2005,7 +2005,7 @@ mod queue {
 mod clients {
     use std::process::Output;
 
-    use pent_profile::{
+    use pent_rules::{
         DecidedBy, Decision, Event, FileKind, Message, PathWidth, Question, RejectReason, Request,
         RulePath, SessionId, Target, Timestamp,
     };
@@ -2238,7 +2238,7 @@ mod clients {
         assert_eq!(rejected(&mut client, fake)?, RejectReason::NotPermitted);
 
         let mut session = Client::session(&rt, "cargo")?;
-        let forget = Message::Forget(pent_profile::Forget {
+        let forget = Message::Forget(pent_rules::Forget {
             key: "cargo".parse()?,
             target: None,
         });
@@ -2332,9 +2332,9 @@ created = 2026-11-22T12:00:01Z
         let _pentd = ready(&rt, state.path())?;
         let mut client = Client::connect(&rt)?;
         let port = std::num::NonZeroU16::new(5432).ok_or("port 0")?;
-        let key: pent_profile::RuleKey = "cargo".parse()?;
+        let key: pent_rules::RuleKey = "cargo".parse()?;
         let forget = |target| {
-            Message::Forget(pent_profile::Forget {
+            Message::Forget(pent_rules::Forget {
                 key: key.clone(),
                 target: Some(target),
             })
@@ -2414,14 +2414,14 @@ created = 2026-11-22T12:00:01Z
         let home = state.path().display().to_string();
         let mut session = Client::session(&rt, "cargo")?;
         let mut ask = read_ask(&format!("{home}/.ssh/id_ed25519"), &format!("{home}/.ssh"))?;
-        ask.class = pent_profile::Class::Normal;
+        ask.class = pent_rules::Class::Normal;
         session.send(Message::Ask(ask))?;
         let question = match session.recv()? {
             Message::Question(q) => q,
             other => return Err(format!("{other:?}").into()),
         };
         assert!(
-            matches!(question.ask.class, pent_profile::Class::Sensitive(_)),
+            matches!(question.ask.class, pent_rules::Class::Sensitive(_)),
             "{:?}",
             question.ask.class
         );
@@ -2502,7 +2502,7 @@ created = 2026-11-22T12:00:01Z
 // ── pent monitor ─────────────────────────────────────────────────────────────
 
 mod monitor {
-    use pent_profile::{Decision, FileKind, Message, PathWidth, RulePath, Target};
+    use pent_rules::{Decision, FileKind, Message, PathWidth, RulePath, Target};
 
     use super::common::e2e::Pty;
     use super::queue::{pentd, read_ask, Client};
@@ -2969,7 +2969,7 @@ fn the_agent_can_deny_and_skip_but_never_allow() -> TestResult {
         .stdout(Stdio::piped())
         .output()?;
     let text = stdout(&listed);
-    let open: Vec<pent_profile::Question> = text
+    let open: Vec<pent_rules::Question> = text
         .lines()
         .filter_map(|line| serde_json::from_str(line).ok())
         .collect();
@@ -2977,7 +2977,7 @@ fn the_agent_can_deny_and_skip_but_never_allow() -> TestResult {
         matches!(&open[..], [q] if q.id.to_string() == b_code.trim()),
         "{text}"
     );
-    let skips: Vec<pent_profile::Skip> = text
+    let skips: Vec<pent_rules::Skip> = text
         .lines()
         .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
         .filter_map(|value| serde_json::from_value(value.get("skip")?.clone()).ok())
@@ -3117,7 +3117,7 @@ mod advisor {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()?;
-        let advised = (|| -> Result<pent_profile::Advice, common::e2e::BoxError> {
+        let advised = (|| -> Result<pent_rules::Advice, common::e2e::BoxError> {
             let code = question_for(&rt, &format!("read {notes}"))?;
             let deadline = Instant::now() + Duration::from_secs(120);
             loop {
@@ -3129,8 +3129,7 @@ mod advisor {
                     .lines()
                     .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
                     .filter_map(|v| {
-                        serde_json::from_value::<pent_profile::Advice>(v.get("advice")?.clone())
-                            .ok()
+                        serde_json::from_value::<pent_rules::Advice>(v.get("advice")?.clone()).ok()
                     })
                     .find(|a| a.id.to_string() == code);
                 if let Some(advice) = advice {

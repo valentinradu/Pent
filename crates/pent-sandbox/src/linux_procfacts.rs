@@ -29,7 +29,7 @@ use std::os::unix::ffi::OsStringExt;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use pent_profile::{ProcessFacts, MAX_CHAIN};
+use pent_rules::{ProcessFacts, MAX_CHAIN};
 
 /// The most bytes that pent reads of one command line. A word after it is
 /// lost; the context cuts the words to a smaller size anyway.

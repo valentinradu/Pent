@@ -18,7 +18,7 @@ use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use pent_profile::{AgentFailure, Ask, Event, Hold, Message, QuestionId, Skip, Source, Verdict};
+use pent_rules::{AgentFailure, Ask, Event, Hold, Message, QuestionId, Skip, Source, Verdict};
 use pent_settings::RuntimeDir;
 use tokio::io::{AsyncWriteExt as _, BufReader};
 use tokio::net::UnixStream;
@@ -666,7 +666,7 @@ fn start_pentd(socket: &Path) -> Result<std::sync::mpsc::Receiver<()>, DaemonErr
 #[cfg(test)]
 #[allow(clippy::panic, clippy::unwrap_used)] // a test fails on a branch that it must not reach
 mod tests {
-    use pent_profile::{
+    use pent_rules::{
         Class, Deadline, Decision, Event, Question, RejectReason, Rejected, Request, Scope,
         SessionId, Source, Target, Timestamp, DNS_DEADLINE, FILE_DEADLINE, PROXY_DEADLINE,
     };
@@ -680,7 +680,7 @@ mod tests {
             session: SessionId(0),
             key: "cargo".parse().unwrap(),
             program: "psql".into(),
-            context: pent_profile::Context::default(),
+            context: pent_rules::Context::default(),
             request: Request::Localhost(port),
             class: Class::Normal,
             menu: vec![Target::Localhost(port)],
@@ -824,7 +824,7 @@ mod tests {
         }));
         let session = Session::over(ours, None);
         let mut long = ask(FILE_DEADLINE);
-        long.program = "x".repeat(pent_profile::MAX_LINE_LEN);
+        long.program = "x".repeat(pent_rules::MAX_LINE_LEN);
         assert_eq!(session.ask(long).await, Outcome::Unavailable);
         // The connection is still good: the next question gets its verdict.
         assert_eq!(
@@ -844,7 +844,7 @@ mod tests {
             time: Timestamp(0),
             program: "x".repeat(1000),
             request: Request::Localhost(std::num::NonZeroU16::new(1).unwrap()),
-            decided_by: pent_profile::DecidedBy::Base(Decision::Deny),
+            decided_by: pent_rules::DecidedBy::Base(Decision::Deny),
         };
         for _ in 0..3 * MAX_QUEUED_EVENTS {
             session.send_event(event.clone());

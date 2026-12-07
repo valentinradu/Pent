@@ -8,7 +8,7 @@
 //! column for the mark of the user. The checks look at words, not at
 //! sense: the mark of the user decides.
 
-use pent_profile::{AgentReason, Class, FileKind, Request, RulePath, Sensitive};
+use pent_rules::{AgentReason, Class, FileKind, Request, RulePath, Sensitive};
 
 /// What a case is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -503,7 +503,7 @@ mod tests {
         let home = Some(Path::new("/home/u"));
         let mut described = 0;
         for case in cases() {
-            if let Some(place) = pent_profile::describe_place(&case.request, home) {
+            if let Some(place) = pent_rules::describe_place(&case.request, home) {
                 described += 1;
                 assert!(
                     holds_any(&place, case.names),
@@ -612,7 +612,7 @@ mod tests {
         let advisor = ServerAdvisor::new(server, model, key).with_timeout(Duration::from_secs(300));
         let all = cases();
         let first = &all[0];
-        let rule_key: pent_profile::RuleKey = "cargo".parse().unwrap();
+        let rule_key: pent_rules::RuleKey = "cargo".parse().unwrap();
         let command: Vec<String> = first.command.iter().map(|c| (*c).to_string()).collect();
         let user = crate::advisor::advice::case_json(&crate::advisor::advice::Case {
             key: &rule_key,
@@ -642,7 +642,7 @@ mod tests {
             eprintln!(
                 "DIAG grammar={with_grammar} penalty={penalty:?} {:.1} s: {:?}",
                 started.elapsed().as_secs_f64(),
-                got.map(|t| pent_profile::safe(&t).into_owned())
+                got.map(|t| pent_rules::safe(&t).into_owned())
             );
         }
         // The chat template of the model (llama-swap routes `/upstream/`),
@@ -657,7 +657,7 @@ mod tests {
                 let l = l.to_lowercase();
                 l.contains("think") || l.contains("reason") || l.contains("effort")
             }) {
-                eprintln!("DIAG template: {}", pent_profile::safe(line.trim()));
+                eprintln!("DIAG template: {}", pent_rules::safe(line.trim()));
             }
         }
         // The whole message with no grammar: a model can put its text in
@@ -681,13 +681,13 @@ mod tests {
         let message = reply.map(|r| r["choices"][0]["message"].to_string());
         eprintln!(
             "DIAG message: {:?}",
-            message.map(|m| pent_profile::safe(&m).into_owned())
+            message.map(|m| pent_rules::safe(&m).into_owned())
         );
     }
 
     /// Escape a cell of a Markdown table.
     fn cell(text: &str) -> String {
-        pent_profile::safe(text).replace('|', "\\|")
+        pent_rules::safe(text).replace('|', "\\|")
     }
 
     /// The measurement of step 7.8: each case against the server of
@@ -727,7 +727,7 @@ mod tests {
         let annotate = |case: &QualityCase| {
             // The key of a run is its root program: the first word of the
             // command.
-            let rule_key: pent_profile::RuleKey = case
+            let rule_key: pent_rules::RuleKey = case
                 .command
                 .first()
                 .copied()
@@ -771,7 +771,7 @@ mod tests {
             if checks.failed.is_empty() {
                 passed += 1;
             }
-            let place = pent_profile::describe_place(&case.request, Some(Path::new("/home/u")))
+            let place = pent_rules::describe_place(&case.request, Some(Path::new("/home/u")))
                 .unwrap_or_default();
             table.push_str(&format!(
                 "| {} | {} | {} | {} | {} | {} | {:.2} s |  |\n",

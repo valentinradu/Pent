@@ -538,7 +538,7 @@ impl TryFrom<String> for AdvisorServer {
         let bad = || BadAdvisorServer(url.clone());
         let rest = url.strip_prefix("http://").ok_or_else(bad)?;
         let rest = rest.strip_suffix('/').unwrap_or(rest);
-        let authority = pent_profile::parse_authority(rest).map_err(|_| bad())?;
+        let authority = pent_rules::parse_authority(rest).map_err(|_| bad())?;
         let port = authority.port().map_or(80, std::num::NonZeroU16::get);
         let v4 = std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST);
         let v6 = std::net::IpAddr::V6(std::net::Ipv6Addr::LOCALHOST);
@@ -599,7 +599,7 @@ impl TryFrom<String> for AdvisorModel {
     type Error = BadAdvisorModel;
 
     fn try_from(name: String) -> Result<Self, Self::Error> {
-        if name.is_empty() || name.len() > 256 || name.chars().any(pent_profile::is_unsafe_char) {
+        if name.is_empty() || name.len() > 256 || name.chars().any(pent_rules::is_unsafe_char) {
             return Err(BadAdvisorModel);
         }
         Ok(Self(name))

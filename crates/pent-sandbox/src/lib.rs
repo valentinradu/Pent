@@ -99,7 +99,7 @@ pub struct SandboxChild {
     /// connection to a Unix socket or to a port on localhost that the
     /// supervisor decides. The channel closes only after the caller reaps
     /// the last process of the tree.
-    pub events: Option<std::sync::mpsc::Receiver<pent_profile::WatchEvent>>,
+    pub events: Option<std::sync::mpsc::Receiver<pent_rules::WatchEvent>>,
 }
 
 /// Errors that can occur during sandbox operations.
@@ -229,7 +229,7 @@ pub(crate) struct GrantCheck {
     /// home directory is known.
     pent_dirs: Vec<std::path::PathBuf>,
     /// The classes of each home directory.
-    classes: Vec<pent_profile::Classifier>,
+    classes: Vec<pent_rules::Classifier>,
 }
 
 impl GrantCheck {
@@ -254,7 +254,7 @@ impl GrantCheck {
             pent_dirs.iter().map(|d| resolve_dir(&cwd, d)).collect();
         let classes = resolved
             .iter()
-            .map(|h| pent_profile::Classifier::new(h, &dirs))
+            .map(|h| pent_rules::Classifier::new(h, &dirs))
             .collect();
         Self {
             homes: resolved,
@@ -286,7 +286,7 @@ impl GrantCheck {
         self.homes.iter().zip(&self.classes).any(|(home, classes)| {
             home.starts_with(dir)
                 || dir.parent() == Some(home.as_path())
-                || classes.subtree_holds_guard_for(dir, pent_profile::FileKind::Exec)
+                || classes.subtree_holds_guard_for(dir, pent_rules::FileKind::Exec)
                 || classes.holds_pent_dir(dir)
         })
     }

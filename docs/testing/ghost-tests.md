@@ -127,7 +127,7 @@ These suites documented an `#[ignore]` convention that no test in them used:
 |------|---------------------|---------------------|
 | `crates/pent-proxy/tests/security_network.rs:7` | `OPEN VULN NET-<n>` | 0 |
 | `crates/pent/tests/security_network_e2e.rs:8` | `OPEN VULN NET-<n>` | 1 (NET-3) |
-| `crates/pent-profile/tests/guard_list.rs:4` (in `tests/hardening_profile.rs` until step 9.1) | `GAP G-<n>` | 0 (H-14 is fixed) |
+| `crates/pent-rules/src/guard_list.rs:8` (in `tests/hardening_profile.rs` until step 9.1, in `crates/pent-profile/tests/guard_list.rs` until step 9.2) | `GAP G-<n>` | 0 (H-14 is fixed) |
 
 For `NET-1` and `NET-2` the empty column is correct: the reports mark each
 one `Fixed`, and a fixed finding keeps its test without an ignore.
@@ -137,7 +137,9 @@ Step 9.1 (2026-12-06) removed `hardening_pipeline.rs`,
 report of H-1 to H-14. The guard tests of `hardening_profile.rs` moved to
 `crates/pent-profile/tests/guard_list.rs` (CL-9 in
 `docs/security/rules.md`). H-13 is fixed by `842ad66`, and H-14 by
-`918b6db`.
+`918b6db`. Step 9.2 renamed the crate to `pent-rules` and made the guard
+list internal to the crate. The guard tests are unit tests now, in
+`crates/pent-rules/src/guard_list.rs`, with the same names.
 
 ## Every finding
 
@@ -247,8 +249,9 @@ the behaviour changes.
   exact SOCKS5 reply code or the exact RCODE. The three `inherent_*` tests
   document a limit of the design and assert the current behaviour. One row
   of the finding table covers the single weak assertion at line 395.
-- **`crates/pent-profile`** (67 unit tests at the audit). The guard list
-  (`tests/guard_list.rs` since step 9.1), the public suffix subset and the
+- **`crates/pent-rules`** (`pent-profile` until step 9.2; 67 unit tests at
+  the audit). The guard list (`tests/guard_list.rs` from step 9.1,
+  `src/guard_list.rs` since step 9.2), the public suffix subset and the
   control-character escapes. Pure logic, no guards, exact assertions.
 - **`crates/pent-settings`** (44 unit tests at the audit). The atomic write,
   the symbolic-link traps and the file modes (`private_file.rs` since

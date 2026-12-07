@@ -12,16 +12,16 @@ properties that later steps must add.
   events of a run.
 - `crates/pent/src/commands/decide.rs`: the chain of deciders (`Decider`),
   the rules of the flags (`FlagLists`) and the grants (`Grants`).
-- `crates/pent-profile/src/rule.rs`, `RuleSet::whole_allows`: the allow
+- `crates/pent-rules/src/rule.rs`, `RuleSet::whole_allows`: the allow
   rules that hold on their whole width.
-- `crates/pent-profile/src/class.rs`, `Classifier::subtree_holds_guard`.
+- `crates/pent-rules/src/class.rs`, `Classifier::subtree_holds_guard`.
 - `crates/pent/src/daemon/client.rs`: the events, the flush and the number
   of a question at its deadline.
 - `crates/pent-proxy/src/lib.rs` (`DomainDecider`, `DomainVerdict`,
   `SharedState::decide_domain`), `proxy.rs` and `dns.rs`: the questions of
   the proxy (step 3.2) and of DNS (step 3.3).
 - `crates/pent-sandbox/src/linux_procfacts.rs` (`Caller`) and
-  `crates/pent-profile/src/place.rs` (`describe_place`): the context of a
+  `crates/pent-rules/src/place.rs` (`describe_place`): the context of a
   question (step 8.1).
 - `crates/pent-sandbox/src/config.rs` (`AccessDecider`),
   `linux_watch.rs` (`ask_unix`, `ask_port`, `defer_job`) and
@@ -60,7 +60,7 @@ a wide answer, and the static layers cannot make a hole in a grant. Thus:
 
 ```bash
 cargo test -p pent --bin pent decide
-cargo test -p pent-profile rule
+cargo test -p pent-rules rule
 cargo test -p pent --test pentd pent_denials_shows_the_refusals_of_a_real_run
 ```
 

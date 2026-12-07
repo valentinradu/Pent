@@ -31,7 +31,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::time::{Duration, SystemTime};
 
 use super::random;
-use pent_profile::{
+use pent_rules::{
     exact_target, Access, Advice, AgentReason, Answer, Ask, Class, Decision, MenuIndex, Question,
     QuestionId, RejectReason, Request, Rule, RuleKey, RuleSet, Scope, SessionId, Skip, Source,
     Target, Verdict,
@@ -89,7 +89,7 @@ pub(crate) struct Plan {
 impl Plan {
     /// The rule of the answer, for the workspace `workspace` (`None`: each
     /// workspace).
-    pub(crate) fn rule(&self, workspace: Option<pent_profile::RulePath>) -> Rule {
+    pub(crate) fn rule(&self, workspace: Option<pent_rules::RulePath>) -> Rule {
         Rule {
             target: self.target.clone(),
             decision: self.decision,
@@ -330,7 +330,7 @@ impl Queue {
     /// context is too long.
     pub(crate) fn drop_context(&mut self, id: QuestionId) {
         if let Some(entry) = self.seq_of.get(&id).and_then(|seq| self.open.get_mut(seq)) {
-            entry.question.ask.context = pent_profile::Context::default();
+            entry.question.ask.context = pent_rules::Context::default();
         }
     }
 
@@ -531,7 +531,7 @@ fn covering_set(key: &RuleKey, target: &Target, decision: Decision) -> RuleSet {
 mod tests {
     use std::time::Instant;
 
-    use pent_profile::{
+    use pent_rules::{
         Deadline, FileKind, MenuIndex, PathWidth, Request, RulePath, Sensitive, Timestamp,
         FILE_DEADLINE,
     };
@@ -568,7 +568,7 @@ mod tests {
             session: SessionId(999),
             key: key("ignored"),
             program: "cat".into(),
-            context: pent_profile::Context::default(),
+            context: pent_rules::Context::default(),
             request: Request::File {
                 kind: FileKind::Read,
                 path: rp,
@@ -626,7 +626,7 @@ mod tests {
     fn a_question_can_lose_its_context_in_the_queue() {
         let mut q = Queue::default();
         let mut ask = read("/home/u/a");
-        ask.context = pent_profile::Context::new(Vec::new(), Some("/w".into()), Vec::new());
+        ask.context = pent_rules::Context::new(Vec::new(), Some("/w".into()), Vec::new());
         let (a, _) = q.ask(S1, &key("cargo"), ask).unwrap();
         assert!(!a.ask.context.is_empty());
         q.drop_context(a.id);
@@ -641,7 +641,7 @@ mod tests {
         let (a, _) = q.ask(S1, &key("cargo"), read("/home/u/a")).unwrap();
         let advice = |why: &str| Advice {
             id: a.id,
-            note: pent_profile::AdvisorNote::try_from(why.to_string()).unwrap(),
+            note: pent_rules::AdvisorNote::try_from(why.to_string()).unwrap(),
         };
         let first = q.begin_consult(a.id).unwrap();
         let second = q.begin_consult(a.id).unwrap();

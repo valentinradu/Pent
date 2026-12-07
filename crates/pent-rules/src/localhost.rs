@@ -63,9 +63,9 @@ impl FromIterator<NonZeroU16> for LocalhostPorts {
 }
 
 /// The well-known control ports on the loopback. A program that reaches one
-/// of them can run code on the host, outside every rule of pent. The watch
-/// guard blocks them ([`crate::GuardClass::ControlPort`]); a profile can
-/// still name one, and then `pent run` opens it.
+/// of them can run code on the host, outside every rule of pent. An access
+/// to one is sensitive ([`crate::Sensitive::ControlPort`]): only the human
+/// answers it, and then `pent run` opens it.
 ///
 /// Keep this list as data in one place: a user setting can extend it later.
 pub const CONTROL_PORTS: &[(u16, &str)] = &[

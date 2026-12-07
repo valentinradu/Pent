@@ -57,7 +57,7 @@ impl ProxySession {
 /// The channels that the proxy sends its events to.
 pub(crate) struct ProxyChannels {
     /// The structured events (each DNS query and each connection).
-    pub events: Option<UnboundedSender<pent_profile::WatchEvent>>,
+    pub events: Option<UnboundedSender<pent_rules::WatchEvent>>,
 }
 
 /// Start the proxy with `domains` and the ports `localhost_ports` on the
@@ -76,7 +76,7 @@ pub(crate) struct ProxyChannels {
 pub(crate) async fn start_proxy(
     settings: &ProxySettings,
     domains: Vec<String>,
-    localhost_ports: pent_profile::LocalhostPorts,
+    localhost_ports: pent_rules::LocalhostPorts,
     channels: ProxyChannels,
     decider: Option<std::sync::Arc<dyn pent_proxy::DomainDecider>>,
 ) -> Result<ProxySession, CliError> {

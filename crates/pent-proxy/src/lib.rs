@@ -81,7 +81,7 @@ mod test_support;
 pub use dns::{DnsServer, DnsServerConfig};
 pub use filter::{DomainFilter, DomainMatch};
 pub use netaddr::PrivateDestinations;
-pub use pent_profile::{DomainName, DomainNameError};
+pub use pent_rules::{DomainName, DomainNameError};
 pub use proxy::{TcpProxy, TcpProxyConfig};
 pub use server::{ConfigError, ExternalListeners, ProxyConfig, ProxyHandle, ProxyServer};
 
@@ -124,12 +124,12 @@ pub type DecisionFuture<'a> =
 pub trait DomainDecider: Send + Sync + std::fmt::Debug {
     /// The decision about `name` with no question (a rule, a flag, an
     /// answer of this run), or `None` when only a question can decide it.
-    fn known(&self, name: &pent_profile::DomainName) -> Option<DomainVerdict>;
+    fn known(&self, name: &pent_rules::DomainName) -> Option<DomainVerdict>;
 
     /// Decide an access to `name`, and wait at most `deadline`.
     fn decide<'a>(
         &'a self,
-        name: &'a pent_profile::DomainName,
+        name: &'a pent_rules::DomainName,
         deadline: std::time::Duration,
     ) -> DecisionFuture<'a>;
 }
@@ -462,7 +462,7 @@ pub struct SharedState {
     pub(crate) cache: ResolutionCache,
 
     /// Optional channel for structured watch events.
-    event_tx: Option<tokio::sync::mpsc::UnboundedSender<pent_profile::WatchEvent>>,
+    event_tx: Option<tokio::sync::mpsc::UnboundedSender<pent_rules::WatchEvent>>,
 
     /// The decider of a domain that the allowlist does not hold. Without
     /// it, the allowlist alone decides.
@@ -527,7 +527,7 @@ impl SharedState {
     #[must_use]
     pub fn with_event_tx(
         mut self,
-        event_tx: Option<tokio::sync::mpsc::UnboundedSender<pent_profile::WatchEvent>>,
+        event_tx: Option<tokio::sync::mpsc::UnboundedSender<pent_rules::WatchEvent>>,
     ) -> Self {
         self.event_tx = event_tx;
         self
@@ -581,11 +581,9 @@ impl SharedState {
     }
 
     /// Decide whether the policy permits a connection to `domain` within
-    /// [`pent_profile::PROXY_DEADLINE`]. See [`SharedState::decide_domain`].
+    /// [`pent_rules::PROXY_DEADLINE`]. See [`SharedState::decide_domain`].
     pub async fn permits_connection(&self, domain: &DomainName) -> bool {
-        self.decide_domain(domain, pent_profile::PROXY_DEADLINE)
-            .await
-            == DomainVerdict::Allow
+        self.decide_domain(domain, pent_rules::PROXY_DEADLINE).await == DomainVerdict::Allow
     }
 
     /// Decide an access to `name`. The allowlist permits it, else the
@@ -633,7 +631,7 @@ impl SharedState {
     }
 
     /// Send a watch event, and count it if the receiver is closed.
-    pub fn emit(&self, event: pent_profile::WatchEvent) {
+    pub fn emit(&self, event: pent_rules::WatchEvent) {
         if let Some(tx) = &self.event_tx {
             if tx.send(event).is_err() {
                 self.dropped_events.fetch_add(1, Ordering::Relaxed);
@@ -707,13 +705,13 @@ mod tests {
     struct NeverDecider;
 
     impl DomainDecider for NeverDecider {
-        fn known(&self, name: &pent_profile::DomainName) -> Option<DomainVerdict> {
+        fn known(&self, name: &pent_rules::DomainName) -> Option<DomainVerdict> {
             (name.to_string() == "known.example").then_some(DomainVerdict::Deny)
         }
 
         fn decide<'a>(
             &'a self,
-            _name: &'a pent_profile::DomainName,
+            _name: &'a pent_rules::DomainName,
             _deadline: std::time::Duration,
         ) -> DecisionFuture<'a> {
             Box::pin(std::future::pending())
@@ -1293,11 +1291,11 @@ mod tests {
     }
 
     /// A watch event for the tests of the counter of the dropped events.
-    pub(crate) fn dns_event(name: &str) -> pent_profile::WatchEvent {
-        pent_profile::WatchEvent::Dns {
+    pub(crate) fn dns_event(name: &str) -> pent_rules::WatchEvent {
+        pent_rules::WatchEvent::Dns {
             name: name.to_string(),
             qtype: "A".to_string(),
-            outcome: pent_profile::Outcome::Allowed,
+            outcome: pent_rules::Outcome::Allowed,
         }
     }
 

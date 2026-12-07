@@ -149,7 +149,7 @@ create, listing), not at a lookup.
 | Class | Examples | Who answers | Width |
 |---|---|---|---|
 | **Normal** | `~/.cargo/registry`, `~/.cache/foo`, `~/notes` | the human | as the answer says |
-| **Sensitive** (the guard list in `pent-profile/src/guard.rs`) | `~/.ssh/id_*`, `~/.aws/credentials`, `~/.config/gh/hosts.yml`, `~/.bashrc` | the human; the question carries a warning | the exact path |
+| **Sensitive** (the guard list in `pent-rules/src/guard.rs`) | `~/.ssh/id_*`, `~/.aws/credentials`, `~/.config/gh/hosts.yml`, `~/.bashrc` | the human; the question carries a warning | the exact path |
 | **Pent** | `~/.config/pent`, `~/.local/state/pent`, `~/.local/share/pent` | nobody | — |
 
 - **A program can create a token.** `gh auth login` creates

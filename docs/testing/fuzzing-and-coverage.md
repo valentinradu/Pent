@@ -103,6 +103,9 @@ Step 9.1 (2026-12-06) removed four targets of `pent-profile` with the
 code that they read: `draft_roundtrip`, `doc_parse`, `draft_reasons` and
 `event_line`. Their records went with them.
 
+Step 9.2 renamed the crate `pent-profile` to `pent-rules`. The records of
+the earlier runs (the coverage tables below) keep the old name.
+
 The parsers of `pent-proxy` are private, so a fuzz
 target cannot reach them without a change to the production code. The task
 forbids such a change, so the property tests of those parsers sit next to
@@ -115,8 +118,8 @@ commit.
 
 | Step | Crate | Target | What it reads | Inputs |
 |------|-------|--------|---------------|-------:|
-| 1.2 | `pent-profile` | `rule_file` | The text of a rule file. A file that `RuleSet::from_toml` accepts must give the same rules after `to_toml` and after `update_toml` with no change. With the first rule removed or with a rule added, the file must hold the same rules with the same count of each rule, in any order. | 2,014,385 |
-| 1.4, 2.2, 2.4, 2.5 | `pent-profile` | `protocol_line` | One line of the protocol of `pentd.sock`, with the messages, the reasons and the codes of step 2.5. A line that `Message::decode_line` accepts must encode to one line that decodes to the same message. | 10,132,170 |
+| 1.2 | `pent-rules` | `rule_file` | The text of a rule file. A file that `RuleSet::from_toml` accepts must give the same rules after `to_toml` and after `update_toml` with no change. With the first rule removed or with a rule added, the file must hold the same rules with the same count of each rule, in any order. | 2,014,385 |
+| 1.4, 2.2, 2.4, 2.5 | `pent-rules` | `protocol_line` | One line of the protocol of `pentd.sock`, with the messages, the reasons and the codes of step 2.5. A line that `Message::decode_line` accepts must encode to one line that decodes to the same message. | 10,132,170 |
 | 7.1b | `pent` | `advisor_reply` | The reply of the server of the advisor (`crates/pent/fuzz` until step 7.9b, now `fuzz/`; the target includes `advisor/http.rs` as it is, because the reader is private to the binary). `parse_reply` must not panic, and its body is never longer than the reply. A reply that the target builds, with `Content-Length` or with chunks of any size and bytes after the body, must read back to its status and its body. | 1,413,932 |
 | 7.3, 7.1b | `pent-profile` | `target_text` | Removed in step 7.9 with `Target::from_str` (no reader since step 7.5). It read the text of a target, as the judge wrote it before a run. | 6,108,438 |
 
@@ -201,7 +204,7 @@ the source of each module), so a normal `cargo test` stays short.
 | `pent-proxy/src/inspect.rs` | `inspect_properties` | The inspector finds the server name of a well-formed ClientHello; it never reports a name that is not in the record; a full record is always complete, so the read always stops; the `Host` reader never reports an IP address. |
 | `pent-proxy/src/filter.rs` | `filter_properties` | A normalized name follows the rules and the normalization is idempotent; a wildcard matches only a name below its suffix. |
 | `pent-proxy/src/netaddr.rs` | `netaddr_properties` | The IPv4 ranges are the documented ones, checked against a second table with plain arithmetic; every boundary of every range holds; the IPv4-mapped and the NAT64 forms keep the class of their IPv4 address. |
-| `pent-profile/src/event.rs` | `event_properties` | One event is one line, and the line reads back as the same event; a line that a program changed gives an error or the same event. |
+| `pent-rules/src/event.rs` | `event_properties` | One event is one line, and the line reads back as the same event; a line that a program changed gives an error or the same event. |
 
 The generator of each module builds a message that looks like the real
 thing and then breaks it in one place, so the parser sees a valid input
@@ -348,9 +351,9 @@ Since step 7.9b, these files are in `fuzz/fuzz_targets/`.
 - `pent-proxy/src/filter.rs`, `mod filter_properties`: two properties and
   the two tests of FUZZ-3.
 - `pent-proxy/src/netaddr.rs`, `mod netaddr_properties`: four properties.
-- `pent-profile/src/event.rs`, `mod event_properties`: two properties.
+- `pent-rules/src/event.rs`, `mod event_properties`: two properties.
 
-`pent-proxy/src/test_support.rs` and `pent-profile/src/fixture.rs` hold the
+`pent-proxy/src/test_support.rs` and `pent-rules/src/fixture.rs` hold the
 seeded generator `Rng` and the function `rounds`.
 
 ### The tests of the findings

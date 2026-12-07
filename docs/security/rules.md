@@ -10,14 +10,14 @@ the properties of the rules in `pent run`.
 
 ## Scope
 
-- `crates/pent-profile/src/rule.rs`: the rule, the key, the widths and the
+- `crates/pent-rules/src/rule.rs`: the rule, the key, the widths and the
   decision of a set of rules.
-- `crates/pent-profile/src/rule_file.rs`: the TOML form of a set of rules.
-- `crates/pent-profile/src/class.rs`: the class of an access and the width
+- `crates/pent-rules/src/rule_file.rs`: the TOML form of a set of rules.
+- `crates/pent-rules/src/class.rs`: the class of an access and the width
   menu of a question.
-- `crates/pent-profile/src/guard.rs`: the guard list, the source of the
+- `crates/pent-rules/src/guard.rs`: the guard list, the source of the
   sensitive class.
-- `crates/pent-profile/src/psl.rs`: the subset of the public suffix list.
+- `crates/pent-rules/src/psl.rs`: the subset of the public suffix list.
 - `crates/pent-settings/src/store.rs`, the type `RuleStore`: the files in
   `~/.local/state/pent/rules/`, and the profiles in
   `~/.local/state/pent/profiles/` with the file of the links
@@ -46,10 +46,10 @@ question. Thus:
 ## How to run the tests
 
 ```bash
-cargo test -p pent-profile rule
-cargo test -p pent-profile class
-cargo test -p pent-profile psl
-cargo test -p pent-profile --test guard_list
+cargo test -p pent-rules rule
+cargo test -p pent-rules class
+cargo test -p pent-rules psl
+cargo test -p pent-rules --lib guard_list::
 cargo test -p pent-settings store::tests::rules
 
 # In the dev shell (nix develop), and only for a fuzz run that you want:

@@ -12,7 +12,7 @@
 
 use std::path::Path;
 
-use pent_profile::{
+use pent_rules::{
     describe_place, format_date, safe, AgentDenial, AgentReason, AgentReply, AgentRequest, Answer,
     Ask, Class, DecidedBy, Decision, Denial, MenuIndex, Message, Question, QuestionId,
     RejectReason, Rejected, Request, Scope, SessionId, Skip, Source, Timestamp, Verdict,
@@ -413,7 +413,7 @@ pub(crate) fn time_text(time: Timestamp) -> String {
 mod tests {
     use std::num::NonZeroU16;
 
-    use pent_profile::{
+    use pent_rules::{
         Deadline, Event, FileKind, PathWidth, RulePath, Sensitive, Target, FILE_DEADLINE,
     };
 
@@ -431,7 +431,7 @@ mod tests {
                 session: SessionId(3),
                 key: "claude".parse().unwrap(),
                 program: "/usr/bin/ssh\u{1b}[2J".into(),
-                context: pent_profile::Context::default(),
+                context: pent_rules::Context::default(),
                 request: Request::File {
                     kind: FileKind::Read,
                     path: p.clone(),
@@ -469,18 +469,18 @@ mod tests {
     #[test]
     fn a_question_shows_its_facts_and_escapes_them() {
         let mut q = question(Class::Normal);
-        let process = |name: &str, command: &[&str]| pent_profile::ProcessFacts {
+        let process = |name: &str, command: &[&str]| pent_rules::ProcessFacts {
             name: name.into(),
             exe: Some(format!("/usr/bin/{name}")),
             command: command.iter().map(ToString::to_string).collect(),
         };
-        q.ask.context = pent_profile::Context::new(
+        q.ask.context = pent_rules::Context::new(
             vec![
                 process("ssh", &["ssh", "host\u{1b}[2J"]),
                 process("bash", &[]),
             ],
             Some("/home/u/src".into()),
-            vec![pent_profile::Earlier {
+            vec![pent_rules::Earlier {
                 request: Request::File {
                     kind: FileKind::Read,
                     path: path("/home/u/.ssh/config"),
@@ -504,10 +504,10 @@ mod tests {
         // A word with a separator in it stays one quoted word, and a path
         // with a false decision in it stays one quoted path after the true
         // decision.
-        q.ask.context = pent_profile::Context::new(
+        q.ask.context = pent_rules::Context::new(
             vec![process("make", &["make", "x  parent: \"bash\""])],
             None,
-            vec![pent_profile::Earlier {
+            vec![pent_rules::Earlier {
                 request: Request::File {
                     kind: FileKind::Read,
                     path: path("/tmp/x\"\n    earlier: allowed read \"/y"),

@@ -121,12 +121,12 @@ impl GraftAccess {
 
     /// The access of a graft of `kind`, or `None` for a kind that a graft
     /// cannot give alone: a listing would also give the content.
-    pub(crate) const fn of_kind(kind: pent_profile::FileKind) -> Option<Self> {
+    pub(crate) const fn of_kind(kind: pent_rules::FileKind) -> Option<Self> {
         match kind {
-            pent_profile::FileKind::Read => Some(Self::Read),
-            pent_profile::FileKind::Exec => Some(Self::ReadExec),
-            pent_profile::FileKind::Write => Some(Self::Write),
-            pent_profile::FileKind::List => None,
+            pent_rules::FileKind::Read => Some(Self::Read),
+            pent_rules::FileKind::Exec => Some(Self::ReadExec),
+            pent_rules::FileKind::Write => Some(Self::Write),
+            pent_rules::FileKind::List => None,
         }
     }
 
@@ -341,7 +341,7 @@ pub(crate) struct FilePolicy {
     /// The decider of an access that the grants do not give.
     pub(crate) decider: Option<Arc<dyn crate::AccessDecider>>,
     /// The channel of the events of the run.
-    pub(crate) events: Option<std::sync::mpsc::Sender<pent_profile::WatchEvent>>,
+    pub(crate) events: Option<std::sync::mpsc::Sender<pent_rules::WatchEvent>>,
 }
 
 /// The parent side of the FUSE areas before and during the spawn.
@@ -551,14 +551,14 @@ pub(crate) const MAX_CHILD_PLANS: usize = 256;
 /// in it stays hidden.
 pub(crate) fn graft_plans(
     decider: &dyn crate::AccessDecider,
-    kind: pent_profile::FileKind,
+    kind: pent_rules::FileKind,
     base: &Path,
 ) -> Vec<(PathBuf, Vec<PathBuf>)> {
     let plan = |dir: &Path| {
-        let width = pent_profile::RulePath::new(dir).ok()?;
-        let target = pent_profile::Target::File {
+        let width = pent_rules::RulePath::new(dir).ok()?;
+        let target = pent_rules::Target::File {
             kind,
-            width: pent_profile::PathWidth::Subtree(width),
+            width: pent_rules::PathWidth::Subtree(width),
         };
         decider
             .graft_plan(&target)
@@ -605,11 +605,11 @@ fn access_of_rights(rights: u64) -> Option<GraftAccess> {
 }
 
 /// The kind of a rule that a graft of `access` stands for.
-const fn kind_of_access(access: GraftAccess) -> pent_profile::FileKind {
+const fn kind_of_access(access: GraftAccess) -> pent_rules::FileKind {
     match access {
-        GraftAccess::Read => pent_profile::FileKind::Read,
-        GraftAccess::ReadExec => pent_profile::FileKind::Exec,
-        GraftAccess::Write | GraftAccess::WriteExec => pent_profile::FileKind::Write,
+        GraftAccess::Read => pent_rules::FileKind::Read,
+        GraftAccess::ReadExec => pent_rules::FileKind::Exec,
+        GraftAccess::Write | GraftAccess::WriteExec => pent_rules::FileKind::Write,
     }
 }
 
@@ -1596,22 +1596,22 @@ cat "$H/graft/file"
     }
 
     /// The chain of the processes of a caller and its working directory.
-    type FactsOf = (Vec<pent_profile::ProcessFacts>, Option<String>);
+    type FactsOf = (Vec<pent_rules::ProcessFacts>, Option<String>);
 
     /// A decider for the tests: it allows the listed requests, refuses the
     /// rest, hides the paths below `pent`, and records each question.
     #[derive(Debug)]
     struct FakeDecider {
-        allow: Vec<pent_profile::Request>,
+        allow: Vec<pent_rules::Request>,
         pent: PathBuf,
-        asked: std::sync::Mutex<Vec<(String, pent_profile::Request)>>,
+        asked: std::sync::Mutex<Vec<(String, pent_rules::Request)>>,
         /// The facts of the caller of each question: the chain of its
         /// processes and its working directory.
-        facts: std::sync::Mutex<Vec<(pent_profile::Request, FactsOf)>>,
+        facts: std::sync::Mutex<Vec<(pent_rules::Request, FactsOf)>>,
         /// The widths that a graft may give.
         graftable: Vec<PathBuf>,
         /// The target of an allowed request, for the graft of an answer.
-        targets: Vec<(pent_profile::Request, pent_profile::Target)>,
+        targets: Vec<(pent_rules::Request, pent_rules::Target)>,
         /// How long `graft_plan` waits: a slow decider shows that the
         /// program waits for the grafts at the start.
         graft_delay: std::time::Duration,
@@ -1619,11 +1619,11 @@ cat "$H/graft/file"
         holes: Vec<PathBuf>,
         /// The requests that a rule allows: the decider knows them with no
         /// question, as the chain of `pent run` knows a rule.
-        rules: Vec<pent_profile::Request>,
+        rules: Vec<pent_rules::Request>,
     }
 
     impl FakeDecider {
-        fn new(allow: Vec<pent_profile::Request>, pent: PathBuf) -> Self {
+        fn new(allow: Vec<pent_rules::Request>, pent: PathBuf) -> Self {
             Self {
                 allow,
                 pent,
@@ -1639,22 +1639,22 @@ cat "$H/graft/file"
     }
 
     impl crate::AccessDecider for FakeDecider {
-        fn known(&self, request: &pent_profile::Request) -> Option<pent_profile::Decision> {
+        fn known(&self, request: &pent_rules::Request) -> Option<pent_rules::Decision> {
             self.rules
                 .contains(request)
-                .then_some(pent_profile::Decision::Allow)
+                .then_some(pent_rules::Decision::Allow)
         }
 
         fn decide(
             &self,
             caller: &crate::Caller,
-            request: pent_profile::Request,
+            request: pent_rules::Request,
             _deadline: std::time::Duration,
-        ) -> pent_profile::Decision {
+        ) -> pent_rules::Decision {
             let decision = if self.allow.contains(&request) {
-                pent_profile::Decision::Allow
+                pent_rules::Decision::Allow
             } else {
-                pent_profile::Decision::Deny
+                pent_rules::Decision::Deny
             };
             self.facts
                 .lock()
@@ -1671,10 +1671,10 @@ cat "$H/graft/file"
             path.starts_with(&self.pent)
         }
 
-        fn graft_plan(&self, target: &pent_profile::Target) -> Option<Vec<PathBuf>> {
+        fn graft_plan(&self, target: &pent_rules::Target) -> Option<Vec<PathBuf>> {
             std::thread::sleep(self.graft_delay);
-            let pent_profile::Target::File {
-                width: pent_profile::PathWidth::Subtree(base),
+            let pent_rules::Target::File {
+                width: pent_rules::PathWidth::Subtree(base),
                 ..
             } = target
             else {
@@ -1693,9 +1693,9 @@ cat "$H/graft/file"
         fn decide_target(
             &self,
             caller: &crate::Caller,
-            request: pent_profile::Request,
+            request: pent_rules::Request,
             deadline: std::time::Duration,
-        ) -> (pent_profile::Decision, Option<pent_profile::Target>) {
+        ) -> (pent_rules::Decision, Option<pent_rules::Target>) {
             let target = self
                 .targets
                 .iter()
@@ -1763,13 +1763,13 @@ cat "$H/.claude.json"
         std::fs::set_permissions(&tool, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
 
         let text = |p: &Path| p.to_string_lossy().into_owned();
-        let file = |kind, p: &Path| -> Result<pent_profile::Request, Box<dyn std::error::Error>> {
-            Ok(pent_profile::Request::File {
+        let file = |kind, p: &Path| -> Result<pent_rules::Request, Box<dyn std::error::Error>> {
+            Ok(pent_rules::Request::File {
                 kind,
-                path: pent_profile::RulePath::new(p.to_path_buf())?,
+                path: pent_rules::RulePath::new(p.to_path_buf())?,
             })
         };
-        use pent_profile::FileKind::{Exec, List, Read, Write};
+        use pent_rules::FileKind::{Exec, List, Read, Write};
         let decider = Arc::new(FakeDecider::new(
             vec![
                 file(List, &home.join("docs"))?,
@@ -1818,11 +1818,10 @@ cat "$H/.claude.json"
             seen.push(event);
         }
         assert!(
-            seen.iter()
-                .any(|e| matches!(e, pent_profile::WatchEvent::Fs {
-                op: pent_profile::FsOp::List,
+            seen.iter().any(|e| matches!(e, pent_rules::WatchEvent::Fs {
+                op: pent_rules::FsOp::List,
                 path,
-                outcome: pent_profile::Outcome::Denied,
+                outcome: pent_rules::Outcome::Denied,
                 ..
             } if *path == home.join("private"))),
             "{seen:?}"
@@ -1842,11 +1841,13 @@ cat "$H/.claude.json"
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone();
-        let requests: Vec<&pent_profile::Request> = asked.iter().map(|(_, r)| r).collect();
+        let requests: Vec<&pent_rules::Request> = asked.iter().map(|(_, r)| r).collect();
         let asks_for = |p: PathBuf| {
             requests
                 .iter()
-                .filter(|r| matches!(r, pent_profile::Request::File { path, .. } if path.as_path() == p))
+                .filter(
+                    |r| matches!(r, pent_rules::Request::File { path, .. } if path.as_path() == p),
+                )
                 .count()
         };
         // The files of pent ask nothing, and neither does the grant and
@@ -1947,21 +1948,20 @@ cat "$H/keep/two"
         std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
 
         let text = |p: &Path| p.to_string_lossy().into_owned();
-        let rule_path = |p: &Path| pent_profile::RulePath::new(p.to_path_buf());
-        let file = |kind, p: &Path| -> Result<pent_profile::Request, Box<dyn std::error::Error>> {
-            Ok(pent_profile::Request::File {
+        let rule_path = |p: &Path| pent_rules::RulePath::new(p.to_path_buf());
+        let file = |kind, p: &Path| -> Result<pent_rules::Request, Box<dyn std::error::Error>> {
+            Ok(pent_rules::Request::File {
                 kind,
                 path: rule_path(p)?,
             })
         };
-        let subtree =
-            |kind, p: &Path| -> Result<pent_profile::Target, Box<dyn std::error::Error>> {
-                Ok(pent_profile::Target::File {
-                    kind,
-                    width: pent_profile::PathWidth::Subtree(rule_path(p)?),
-                })
-            };
-        use pent_profile::FileKind::Read;
+        let subtree = |kind, p: &Path| -> Result<pent_rules::Target, Box<dyn std::error::Error>> {
+            Ok(pent_rules::Target::File {
+                kind,
+                width: pent_rules::PathWidth::Subtree(rule_path(p)?),
+            })
+        };
+        use pent_rules::FileKind::Read;
         let mut fake = FakeDecider::new(
             vec![
                 file(Read, &home.join("ans/one"))?,
@@ -2079,13 +2079,13 @@ cat "$H/cfg/open2.txt"
         std::fs::write(home.join("cfg/key.txt"), "KEY\n")?;
 
         let text = |p: &Path| p.to_string_lossy().into_owned();
-        let open = pent_profile::Request::File {
-            kind: pent_profile::FileKind::Read,
-            path: pent_profile::RulePath::new(home.join("cfg/open.txt"))?,
+        let open = pent_rules::Request::File {
+            kind: pent_rules::FileKind::Read,
+            path: pent_rules::RulePath::new(home.join("cfg/open.txt"))?,
         };
-        let rule = pent_profile::Target::File {
-            kind: pent_profile::FileKind::Read,
-            width: pent_profile::PathWidth::Subtree(pent_profile::RulePath::new(home.join("cfg"))?),
+        let rule = pent_rules::Target::File {
+            kind: pent_rules::FileKind::Read,
+            width: pent_rules::PathWidth::Subtree(pent_rules::RulePath::new(home.join("cfg"))?),
         };
         let mut fake = FakeDecider::new(vec![open.clone()], home.join(".config/pent"));
         fake.rules = vec![open.clone()];
@@ -2128,7 +2128,7 @@ cat "$H/cfg/open2.txt"
             .clone();
         let asked_for = |p: &str| {
             asked.iter().any(|(_, r)| {
-                matches!(r, pent_profile::Request::File { path, .. }
+                matches!(r, pent_rules::Request::File { path, .. }
                     if path.as_path() == home.join(p))
             })
         };
@@ -2193,13 +2193,13 @@ cat "$H/ans/a/f"
         }
 
         let text = |p: &Path| p.to_string_lossy().into_owned();
-        let top = pent_profile::Request::File {
-            kind: pent_profile::FileKind::Read,
-            path: pent_profile::RulePath::new(home.join("ans/top.txt"))?,
+        let top = pent_rules::Request::File {
+            kind: pent_rules::FileKind::Read,
+            path: pent_rules::RulePath::new(home.join("ans/top.txt"))?,
         };
-        let answer = pent_profile::Target::File {
-            kind: pent_profile::FileKind::Read,
-            width: pent_profile::PathWidth::Subtree(pent_profile::RulePath::new(home.join("ans"))?),
+        let answer = pent_rules::Target::File {
+            kind: pent_rules::FileKind::Read,
+            width: pent_rules::PathWidth::Subtree(pent_rules::RulePath::new(home.join("ans"))?),
         };
         let mut fake = FakeDecider::new(vec![top.clone()], home.join("cfg/pent"));
         fake.targets = vec![(top, answer)];
@@ -2244,7 +2244,7 @@ cat "$H/ans/a/f"
             .clone();
         let asked_for = |p: &str| {
             asked.iter().any(|(_, r)| {
-                matches!(r, pent_profile::Request::File { path, .. }
+                matches!(r, pent_rules::Request::File { path, .. }
                     if path.as_path() == home.join(p))
             })
         };
@@ -2273,7 +2273,7 @@ cat "$H/ans/a/f"
         fake.graftable.push(base.join("a-link"));
         fake.graftable.push(base.join("file"));
         fake.holes = vec![base.join("d001/secret")];
-        let plans = graft_plans(&fake, pent_profile::FileKind::Read, &base);
+        let plans = graft_plans(&fake, pent_rules::FileKind::Read, &base);
         let dirs: Vec<PathBuf> = plans.iter().map(|(d, _)| d.clone()).collect();
         let wanted: Vec<PathBuf> = (0..MAX_CHILD_GRAFTS)
             .map(|i| base.join(format!("d{i:03}")))
@@ -2292,9 +2292,9 @@ cat "$H/ans/a/f"
         }
         std::fs::create_dir(late.join("z"))?;
         few.graftable.push(late.join("z"));
-        assert!(graft_plans(&few, pent_profile::FileKind::Read, &late).is_empty());
+        assert!(graft_plans(&few, pent_rules::FileKind::Read, &late).is_empty());
         fake.graftable.push(base.clone());
-        let whole = graft_plans(&fake, pent_profile::FileKind::Read, &base);
+        let whole = graft_plans(&fake, pent_rules::FileKind::Read, &base);
         assert_eq!(
             whole,
             vec![(base.clone(), vec![PathBuf::from("d001/secret")])]

@@ -106,7 +106,7 @@ holds that.
 Step 7.9 removed the parser, its test and the target: since step 7.5 no
 code reads a target as text. The text below is the record of the finding.
 
-**Where.** `Target::from_str` in `crates/pent-profile/src/rule.rs`.
+**Where.** `Target::from_str` in `crates/pent-rules/src/rule.rs`.
 
 **What the run found.** `write / / ` read as the exact path `/ ` (a name of
 one space), which writes as `write / `. That text read back as `/`,

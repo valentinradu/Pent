@@ -2,7 +2,7 @@
 #![allow(unreachable_pub)]
 //!
 //! Matches domains against a configured allowlist. Each entry is a
-//! [`DomainWidth`] of `pent-profile`, the type of the rules, and the filter
+//! [`DomainWidth`] of `pent-rules`, the type of the rules, and the filter
 //! uses its matcher ([`DomainWidth::covers`]). Thus the allowlist and the
 //! rules give the same answer for each name. The forms:
 //! - Exact matches: `api.anthropic.com`
@@ -24,7 +24,7 @@
 
 use std::collections::HashSet;
 
-use pent_profile::{DomainName, DomainNameError, DomainWidth};
+use pent_rules::{DomainName, DomainNameError, DomainWidth};
 
 /// Result of a domain match check.
 #[derive(Debug, Clone, PartialEq, Eq)]

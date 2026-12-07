@@ -14,18 +14,17 @@
 //! so nobody writes a path or a domain by hand.
 //!
 //! The sensitive data is here, in one place: the guard list
-//! ([`guard_rules_with`]), [`ESCAPE_SOCKETS`], [`RESOLVER_SOCKETS`],
+//! (`guard_rules_with`), [`ESCAPE_SOCKETS`], [`RESOLVER_SOCKETS`],
 //! [`HOME_AGENT_SOCKETS`] and [`CONTROL_PORTS`].
 
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::guard::{guard_rules_with, GuardAccess, GuardRule, GuardTarget};
+use crate::guard::{classify, guard_rules_with, GuardAccess, GuardRule, GuardTarget};
 use crate::localhost::CONTROL_PORTS;
 use crate::psl;
 use crate::rule::{Access, Depth, DomainName, DomainWidth, FileKind, PathWidth, RulePath, Target};
-use crate::GuardClass;
 
 /// Unix sockets that give a way out of the sandbox: a container engine runs
 /// a program on the host, and the system bus reaches `systemd-resolved`,
@@ -190,14 +189,8 @@ impl Classifier {
         }
         guard_checks(kind)
             .iter()
-            .find_map(|access| self.guard.iter().find(|r| r.matches(path, *access)))
-            .map_or(Class::Normal, |rule| match rule.class {
-                GuardClass::Credential => Class::Sensitive(Sensitive::Credential),
-                GuardClass::Persistence => Class::Sensitive(Sensitive::Persistence),
-                GuardClass::PrivilegeEscalation => Class::Sensitive(Sensitive::PrivilegeEscalation),
-                GuardClass::ControlPort => Class::Sensitive(Sensitive::ControlPort),
-                GuardClass::PentFiles => Class::Pent,
-            })
+            .find_map(|access| classify(&self.guard, path, *access))
+            .unwrap_or(Class::Normal)
     }
 
     /// The class of a connection to a Unix socket.
@@ -282,7 +275,7 @@ impl Classifier {
     /// not `/`, not a directory directly below `/`, not the home directory
     /// or a parent of it, and not a directory that holds a location of the
     /// guard list. The guard list holds each directory of pent too
-    /// (`GuardClass::PentFiles`). Thus no menu offers `~/.config/**`, which
+    /// (`Class::Pent`). Thus no menu offers `~/.config/**`, which
     /// holds `~/.config/pent` and many credentials.
     fn subtree_allowed(&self, dir: &Path) -> bool {
         dir.components().count() > 2
@@ -320,13 +313,13 @@ impl Classifier {
 impl Classifier {
     /// Return true if `path` is in the pent class, for any kind of file
     /// access: a directory of pent, or a rule of the guard list of the
-    /// class `PentFiles`. Quicker than [`Classifier::classify`], which also
+    /// class [`Class::Pent`]. Quicker than [`Classifier::classify`], which also
     /// looks for a sensitive class.
     #[must_use]
     pub fn in_pent_class(&self, path: &Path) -> bool {
         self.is_pent(path)
             || self.guard.iter().any(|rule| {
-                rule.class == GuardClass::PentFiles
+                rule.class == Class::Pent
                     && match &rule.target {
                         GuardTarget::Exact(p) => path == p,
                         GuardTarget::Subtree(p) => path.starts_with(p),
@@ -372,8 +365,8 @@ impl Classifier {
 pub struct GuardSpot<'a> {
     /// The path of the location.
     pub path: &'a Path,
-    /// The class of the guard rule.
-    pub class: GuardClass,
+    /// The class of the guard rule: [`Class::Sensitive`] or [`Class::Pent`].
+    pub class: Class,
     /// True for a whole directory (a `Subtree` or a `FilesInDir` target);
     /// false for one path, which can be a file that does not exist yet.
     pub subtree: bool,
@@ -481,7 +474,7 @@ mod tests {
         // `~/.ssh` holds keys: a whole directory of credentials.
         let ssh = find("/home/u/.ssh").unwrap_or_else(|| panic!("{spots:?}"));
         assert!(ssh.subtree);
-        assert_eq!(ssh.class, GuardClass::Credential);
+        assert_eq!(ssh.class, Class::Sensitive(Sensitive::Credential));
         // A spot outside the directory is not in the list.
         assert!(c
             .guard_spots_in(Path::new("/home/u/projects"), FileKind::Read)

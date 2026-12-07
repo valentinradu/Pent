@@ -136,7 +136,7 @@ def main():
                 shutil.rmtree(os.path.join(ws, d), ignore_errors=True)
 
         def touch():
-            os.utime(os.path.join(ws, "crates/pent-profile/src/lib.rs"))
+            os.utime(os.path.join(ws, "crates/pent-rules/src/lib.rs"))
 
         build = ["cargo", "build", "--workspace", "--offline", "--quiet"]
         # `pent run` passes only the variables of its list and of `--env`.

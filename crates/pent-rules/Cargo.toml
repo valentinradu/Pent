@@ -1,10 +1,10 @@
 [package]
-name = "pent-profile"
+name = "pent-rules"
 version.workspace = true
 authors.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Recorded access events, profile files, grouping and review for pent"
+description = "The rules, the rule files, the classes and the protocol of pent"
 
 [dependencies]
 serde = { workspace = true }

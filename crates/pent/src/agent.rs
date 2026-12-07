@@ -5,7 +5,7 @@
 //! directory of pentd (`$XDG_RUNTIME_DIR/pent-agent-XXXXXX/agent.sock`), and
 //! the sandbox gets it as an allowed Unix socket, named in
 //! [`AGENT_SOCK_VAR`]. The socket lives as long as the run, also when pentd
-//! restarts. The protocol is [`pent_profile::agent`]:
+//! restarts. The protocol is [`pent_rules::agent`]:
 //!
 //! - `denials`: `pent run` answers from its own list of refusals
 //!   ([`DenialLog`]), so it works also without pentd.
@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use pent_profile::{AgentDenial, AgentReply, AgentRequest, DecidedBy, Request, Timestamp};
+use pent_rules::{AgentDenial, AgentReply, AgentRequest, DecidedBy, Request, Timestamp};
 use tokio::io::{AsyncWriteExt as _, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 
@@ -162,7 +162,7 @@ fn new_dir(parent: &Path) -> std::io::Result<PathBuf> {
     use std::os::unix::fs::DirBuilderExt as _;
     let mut tries = 0_u32;
     loop {
-        let code = pent_profile::SessionId(crate::daemon::random::fresh(|_| false));
+        let code = pent_rules::SessionId(crate::daemon::random::fresh(|_| false));
         let dir = parent.join(format!("pent-agent-{code}"));
         match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
             Ok(()) => return Ok(dir),
@@ -344,7 +344,7 @@ pub(crate) async fn call(
 #[allow(clippy::unwrap_used)] // a test fails on a value that it must not get
 mod tests {
     use super::*;
-    use pent_profile::{Decision, FileKind, QuestionId, RulePath};
+    use pent_rules::{Decision, FileKind, QuestionId, RulePath};
 
     fn read(path: &str) -> Request {
         Request::File {
@@ -359,10 +359,10 @@ mod tests {
     #[tokio::test]
     async fn an_idle_connection_frees_its_place_and_the_drop_removes_the_socket() {
         let tmp = tempfile::tempdir().unwrap();
-        let key: pent_profile::RuleKey = "agent".parse().unwrap();
+        let key: pent_rules::RuleKey = "agent".parse().unwrap();
         let decider = Arc::new(Decider::new(
-            pent_profile::RuleSet::new(key.clone()),
-            pent_profile::RuleSet::new(key),
+            pent_rules::RuleSet::new(key.clone()),
+            pent_rules::RuleSet::new(key),
             None,
             None,
         ));
@@ -389,10 +389,10 @@ mod tests {
     #[tokio::test]
     async fn a_peer_that_does_not_read_frees_its_place() {
         let tmp = tempfile::tempdir().unwrap();
-        let key: pent_profile::RuleKey = "agent".parse().unwrap();
+        let key: pent_rules::RuleKey = "agent".parse().unwrap();
         let decider = Arc::new(Decider::new(
-            pent_profile::RuleSet::new(key.clone()),
-            pent_profile::RuleSet::new(key),
+            pent_rules::RuleSet::new(key.clone()),
+            pent_rules::RuleSet::new(key),
             None,
             None,
         ));

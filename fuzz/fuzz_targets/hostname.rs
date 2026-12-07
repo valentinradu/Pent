@@ -1,6 +1,6 @@
 //! The host normalization.
 //!
-//! The parse of `DomainName` (`pent-profile`) runs on every name that a
+//! The parse of `DomainName` (`pent-rules`) runs on every name that a
 //! hostile program sends:
 //! the question of a DNS query, the address of a SOCKS5 request, the target
 //! of an HTTP CONNECT, the TLS server name and the HTTP `Host` header. The
@@ -10,7 +10,7 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use pent_profile::DomainName;
+use pent_rules::DomainName;
 
 fuzz_target!(|data: &[u8]| {
     let Ok(text) = std::str::from_utf8(data) else {
