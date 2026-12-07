@@ -641,7 +641,7 @@ mod tests {
         let (a, _) = q.ask(S1, &key("cargo"), read("/home/u/a")).unwrap();
         let advice = |why: &str| Advice {
             id: a.id,
-            note: AgentReason::try_from(why.to_string()).unwrap(),
+            note: pent_profile::AdvisorNote::try_from(why.to_string()).unwrap(),
         };
         let first = q.begin_consult(a.id).unwrap();
         let second = q.begin_consult(a.id).unwrap();

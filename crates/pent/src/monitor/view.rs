@@ -525,7 +525,7 @@ mod tests {
         model.apply(Message::Question(read(4, "claude", "/h/r/a", "/h/r")));
         model.apply(Message::Advice(pent_profile::Advice {
             id: pent_profile::QuestionId(4),
-            note: pent_profile::AgentReason::try_from(
+            note: pent_profile::AdvisorNote::try_from(
                 "A file of another project \u{1b}[2J".to_string(),
             )
             .unwrap(),

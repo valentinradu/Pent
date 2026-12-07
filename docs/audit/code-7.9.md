@@ -35,7 +35,7 @@ the text says so.
 | D19 | The `open_how` struct twice (graft, overlayfs). | **Step 9.1:** the overlayfs copy goes. |
 | D20 | Three lexical normalizers of a path. | **Fixed in step 9.4:** one normalizer, `pent_profile::lexical_normal`; `RulePath::new` keeps its own check, because a rule refuses `..` and a socket address may hold it. |
 | D21 | `FsOp` to `FileKind` by hand in two places. The search took them for inverses; they are not: the open of FUSE maps a list to a read on purpose. | **Fixed:** `impl From<FsOp> for FileKind`; the map of FUSE has a comment. |
-| D22 | Lower value: two `read_optional` with other policies; two connects to pentd; two wrappers of `getrandom`; `GuardClass` beside `Sensitive`; `AgentReason` for the reason of the agent and the note of the advisor. | `read_optional` and an `AdvisorNote` type: **step 9.4.** `GuardClass`: **step 9.2.** The connects and `getrandom` (two crates): **kept.** |
+| D22 | Lower value: two `read_optional` with other policies; two connects to pentd; two wrappers of `getrandom`; `GuardClass` beside `Sensitive`; `AgentReason` for the reason of the agent and the note of the advisor. | `read_optional`: **kept in step 9.4**, with names that say their policies (`read_store_file`, strict, and `read_config_file`, lenient). `AdvisorNote`: **fixed in step 9.4**, with its own limit (`MAX_NOTE_LEN`). `GuardClass`: **step 9.2.** The connects and `getrandom` (two crates): **kept.** |
 
 ## Dead code
 

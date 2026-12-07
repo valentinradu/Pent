@@ -661,6 +661,50 @@ pub struct Skip {
     pub reason: AgentReason,
 }
 
+/// The most bytes of the note of the advisor. The grammar of the advisor
+/// gives at most this many bytes.
+pub const MAX_NOTE_LEN: usize = 240;
+
+/// The note of the advisor in an [`Advice`]: text of 1 to [`MAX_NOTE_LEN`]
+/// bytes. The model read text that the program chose, so the note is
+/// untrusted: a screen shows it through [`safe`], marked as the text of a
+/// model. It is not an [`AgentReason`]: another author, another meaning and
+/// another limit.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct AdvisorNote(String);
+
+/// The text of a note of the advisor is empty or longer than
+/// [`MAX_NOTE_LEN`].
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("a note of the advisor has 1 to {MAX_NOTE_LEN} bytes; this one has {0}")]
+pub struct BadNote(usize);
+
+impl TryFrom<String> for AdvisorNote {
+    type Error = BadNote;
+
+    fn try_from(text: String) -> Result<Self, Self::Error> {
+        if text.is_empty() || text.len() > MAX_NOTE_LEN {
+            return Err(BadNote(text.len()));
+        }
+        Ok(Self(text))
+    }
+}
+
+impl From<AdvisorNote> for String {
+    fn from(note: AdvisorNote) -> Self {
+        note.0
+    }
+}
+
+impl AdvisorNote {
+    /// The text, as the model wrote it. Show it only through [`safe`].
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 /// The annotation of the advisor for an open question, from pentd to each
 /// watcher: what the access is, and why the program can need it. It
 /// decides nothing: the human answers.
@@ -669,10 +713,9 @@ pub struct Skip {
 pub struct Advice {
     /// The question.
     pub id: QuestionId,
-    /// The annotation, in one line. The model read text that the program
-    /// chose, so the annotation is untrusted: a screen shows it through
-    /// [`safe`], marked as the text of a model.
-    pub note: AgentReason,
+    /// The annotation, in one line. A screen shows it through [`safe`],
+    /// marked as the text of a model.
+    pub note: AdvisorNote,
 }
 
 /// Why pentd refused a message.
@@ -1293,6 +1336,38 @@ mod tests {
         // The limit itself is valid.
         let at_limit = text.replace("\"deadline\":120000", "\"deadline\":600000");
         assert!(Message::decode_line(&at_limit).is_ok(), "{at_limit}");
+    }
+
+    /// The note of the advisor has its own limit, also on the wire. Its
+    /// wire form is a JSON string.
+    #[test]
+    fn a_note_of_the_advisor_has_its_own_limit() -> Result<(), ProtocolError> {
+        let line = |note: &str| {
+            format!(r#"{{"v":1,"msg":{{"advice":{{"id":"222223","note":"{note}"}}}}}}"#)
+        };
+        let at_limit = "x".repeat(MAX_NOTE_LEN);
+        let decoded = Message::decode_line(&line(&at_limit))?;
+        let Message::Advice(advice) = &decoded else {
+            panic!("not an advice: {decoded:?}");
+        };
+        assert_eq!(advice.note.as_str(), at_limit);
+        assert_eq!(decoded.encode_line()?, format!("{}\n", line(&at_limit)));
+        // A note over the limit is refused, also when an agent reason of
+        // the same length is valid.
+        let over = "x".repeat(MAX_NOTE_LEN + 1);
+        assert!(over.len() <= MAX_REASON_LEN);
+        for bad in [String::new(), over.clone()] {
+            assert!(
+                matches!(
+                    Message::decode_line(&line(&bad)),
+                    Err(ProtocolError::Json(_))
+                ),
+                "{bad}"
+            );
+        }
+        assert_eq!(AdvisorNote::try_from(over), Err(BadNote(MAX_NOTE_LEN + 1)));
+        assert_eq!(AdvisorNote::try_from(String::new()), Err(BadNote(0)));
+        Ok(())
     }
 
     #[test]

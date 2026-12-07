@@ -372,7 +372,7 @@ impl RuleStore {
     /// errors of a read of a rule file.
     pub fn links(&self) -> Result<ProfileLinks, StoreError> {
         let path = self.links_path();
-        let Some(text) = read_text(&path, ReadFrom::rules())? else {
+        let Some(text) = read_store_text(&path)? else {
             return Ok(ProfileLinks::default());
         };
         ProfileLinks::from_toml(&text).map_err(|source| StoreError::Links {
@@ -431,7 +431,7 @@ impl RuleStore {
     /// Read the rules of `key` and the text of the file.
     fn read(&self, key: &RuleKey) -> Result<(RuleSet, Option<String>), StoreError> {
         let path = self.path(key);
-        let Some(text) = read_text(&path, ReadFrom::rules())? else {
+        let Some(text) = read_store_text(&path)? else {
             return Ok((RuleSet::new(key.clone()), None));
         };
         let rules = RuleSet::from_toml(key.clone(), &text).map_err(|source| StoreError::Rules {
@@ -586,32 +586,15 @@ impl RuleStore {
     }
 }
 
-/// How [`read_optional`] opens a file.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ReadFrom {
-    /// Follow a symbolic link. A profile can be a link, for example from a
-    /// manager of dotfiles.
-    AnyPath,
-    /// Read only a regular file with at most `max_len` bytes. A symbolic
-    /// link, a directory and a special file are errors. A FIFO does not
-    /// block the open.
-    RegularFile {
-        /// The limit in bytes.
-        max_len: u64,
-    },
-}
-
-impl ReadFrom {
-    /// The mode for a rule file.
-    const fn rules() -> Self {
-        Self::RegularFile {
-            max_len: MAX_RULES_LEN,
-        }
-    }
-}
-
-/// Read a file. A missing file gives `None`.
-fn read_optional(path: &Path, from: ReadFrom) -> Result<Option<Vec<u8>>, StoreError> {
+/// Read a file of the store: the rules or the links. A missing file gives
+/// `None`.
+///
+/// This policy is strict on purpose: the rules decide what a program can
+/// do, and pent writes these files itself. The read does not follow a
+/// symbolic link (`O_NOFOLLOW`), accepts only a regular file, does not block
+/// on a FIFO (`O_NONBLOCK`) and stops at [`MAX_RULES_LEN`] bytes. A config
+/// file has a different policy (`read_config_file` in the loader).
+fn read_store_file(path: &Path) -> Result<Option<Vec<u8>>, StoreError> {
     use std::io::Read as _;
     use std::os::unix::fs::OpenOptionsExt as _;
     let io_err = |source| StoreError::Io {
@@ -621,46 +604,35 @@ fn read_optional(path: &Path, from: ReadFrom) -> Result<Option<Vec<u8>>, StoreEr
     let not_regular = || StoreError::NotRegular {
         path: path.to_path_buf(),
     };
-    let mut options = std::fs::OpenOptions::new();
-    options.read(true);
-    if from != ReadFrom::AnyPath {
-        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-    }
-    let file = match options.open(path) {
+    let file = match std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+    {
         Ok(file) => file,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) if from != ReadFrom::AnyPath && e.raw_os_error() == Some(libc::ELOOP) => {
-            return Err(not_regular())
-        }
+        Err(e) if e.raw_os_error() == Some(libc::ELOOP) => return Err(not_regular()),
         Err(e) => return Err(io_err(e)),
     };
+    if !file.metadata().map_err(io_err)?.is_file() {
+        return Err(not_regular());
+    }
     let mut bytes = Vec::new();
-    match from {
-        ReadFrom::AnyPath => {
-            let mut file = file;
-            file.read_to_end(&mut bytes).map_err(io_err)?;
-        }
-        ReadFrom::RegularFile { max_len } => {
-            if !file.metadata().map_err(io_err)?.is_file() {
-                return Err(not_regular());
-            }
-            file.take(max_len.saturating_add(1))
-                .read_to_end(&mut bytes)
-                .map_err(io_err)?;
-            if u64::try_from(bytes.len()).map_or(true, |len| len > max_len) {
-                return Err(StoreError::TooLarge {
-                    path: path.to_path_buf(),
-                    max_len,
-                });
-            }
-        }
+    file.take(MAX_RULES_LEN.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(io_err)?;
+    if u64::try_from(bytes.len()).map_or(true, |len| len > MAX_RULES_LEN) {
+        return Err(StoreError::TooLarge {
+            path: path.to_path_buf(),
+            max_len: MAX_RULES_LEN,
+        });
     }
     Ok(Some(bytes))
 }
 
-/// Read a text file. A missing file gives `None`.
-fn read_text(path: &Path, from: ReadFrom) -> Result<Option<String>, StoreError> {
-    read_optional(path, from)?
+/// Read a text file of the store. A missing file gives `None`.
+fn read_store_text(path: &Path) -> Result<Option<String>, StoreError> {
+    read_store_file(path)?
         .map(|bytes| {
             String::from_utf8(bytes).map_err(|_| StoreError::NotUtf8 {
                 path: path.to_path_buf(),

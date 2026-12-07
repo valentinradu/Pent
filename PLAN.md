@@ -1,6 +1,6 @@
 # Plan: the new pent
 
-**Cursor: step 9.4 (shared helpers); then step 9.2 (the crates) as the last step of phase 9, because it touches each file.** Steps with `[x]` are done. Work on the branch `next`,
+**Cursor: step 9.6 (the orphans without a PID namespace); then step 9.2 (the crates) as the last step of phase 9, because it touches each file.** Steps with `[x]` are done. Work on the branch `next`,
 one commit for each step, and move this cursor when a step is done.
 
 **The way of work.** One commit for each step. Then the user runs
@@ -1070,7 +1070,7 @@ the user, 2026-11-29).
     still hold moved to `rules.md` (CL-9, CL-10); each report names the
     tests that hold its claims now, and the gone claims are marked so.
 
-- [ ] **9.4 Shared helpers** (audit 7.9, `docs/audit/code-7.9.md`). One
+- [x] **9.4 Shared helpers** (audit 7.9, `docs/audit/code-7.9.md`). One
   helper for each task that the audit found more than once: one domain
   validator and one wildcard type for the proxy and the rules (D7, D8),
   the home directory of the child (D9), "expand `~` and join" (D10), the
@@ -1099,6 +1099,10 @@ the user, 2026-11-29).
     `PathForms` (D11) and `lexical_normal` (D20). A relative `HOME` of the
     run now counts below the working directory for the classes and the
     agent sockets, which makes both stricter.
+  - 9.4d done (2026-12-07): the two `read_optional` stay, with names
+    that say their policies; `AdvisorNote` with `MAX_NOTE_LEN` (240) is
+    the type of the note of the advisor, and the decoder refuses a longer
+    note. Step 9.4 is done.
 
 - [x] **9.5 The memory of the FUSE threads** (request of the user,
   2026-12-05). The lib test process of `pent-sandbox` grew past 2.5 GiB,

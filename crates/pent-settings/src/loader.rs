@@ -57,7 +57,7 @@ impl ConfigLoader {
     /// # Errors
     /// Returns an error if the file is readable but not a valid config.
     pub fn load_file(path: &Path) -> Result<Option<PentConfig>, SettingsError> {
-        read_optional(path)?
+        read_config_file(path)?
             .map(|bytes| PentConfig::parse_file_contents(path, &bytes))
             .transpose()
     }
@@ -82,9 +82,14 @@ impl ConfigLoader {
 /// treated as "no config" so that the optional global config never prevents
 /// the tool from running in restricted environments.
 ///
+/// This policy is lenient on purpose, and it is not the policy of the store
+/// (`read_store_file`). The user writes the config, and a config can be a
+/// symbolic link, for example from a manager of dotfiles. Thus the read
+/// follows a link and has no size limit.
+///
 /// # Errors
 /// Returns an error for other I/O errors.
-fn read_optional(path: &Path) -> Result<Option<Vec<u8>>, SettingsError> {
+fn read_config_file(path: &Path) -> Result<Option<Vec<u8>>, SettingsError> {
     match std::fs::read(path) {
         Ok(contents) => Ok(Some(contents)),
         Err(e)

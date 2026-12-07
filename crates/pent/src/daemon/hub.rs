@@ -732,7 +732,7 @@ impl Hub {
     pub(crate) fn advised(
         &self,
         question: &pent_profile::Question,
-        note: pent_profile::AgentReason,
+        note: pent_profile::AdvisorNote,
         ticket: u32,
     ) {
         let advice = pent_profile::Advice {
@@ -1408,7 +1408,7 @@ mod tests {
     /// An advisor for the tests: it gives `note` and keeps the reason of the
     /// agent of each case.
     struct FakeAdvisor {
-        note: pent_profile::AgentReason,
+        note: pent_profile::AdvisorNote,
         seen: std::sync::Mutex<Vec<Option<String>>>,
     }
 
@@ -1416,7 +1416,7 @@ mod tests {
         fn annotate(
             &self,
             case: &crate::advisor::advice::Case<'_>,
-        ) -> Result<pent_profile::AgentReason, crate::advisor::AdvisorError> {
+        ) -> Result<pent_profile::AdvisorNote, crate::advisor::AdvisorError> {
             self.seen
                 .lock()
                 .unwrap()
@@ -1438,7 +1438,7 @@ mod tests {
         fn annotate(
             &self,
             _case: &crate::advisor::advice::Case<'_>,
-        ) -> Result<pent_profile::AgentReason, crate::advisor::AdvisorError> {
+        ) -> Result<pent_profile::AdvisorNote, crate::advisor::AdvisorError> {
             use std::sync::atomic::Ordering::SeqCst;
             let now = self.now.fetch_add(1, SeqCst) + 1;
             self.most.fetch_max(now, SeqCst);
@@ -1451,7 +1451,7 @@ mod tests {
 
     fn fake(note: &str) -> Arc<FakeAdvisor> {
         Arc::new(FakeAdvisor {
-            note: reason(note),
+            note: pent_profile::AdvisorNote::try_from(note.to_string()).unwrap(),
             seen: std::sync::Mutex::new(Vec::new()),
         })
     }

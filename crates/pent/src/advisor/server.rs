@@ -37,7 +37,7 @@ const MAX_REPLY: usize = 1024 * 1024;
 const MAX_ERROR_MESSAGE: usize = 200;
 
 /// The most tokens of an annotation: one sentence of at most
-/// [`advice::MAX_NOTE`] bytes.
+/// [`pent_profile::MAX_NOTE_LEN`] bytes.
 const MAX_ANSWER_TOKENS: u32 = 96;
 
 /// The repeat penalty, and the tokens that it looks back on: it keeps a
@@ -281,7 +281,7 @@ impl ServerAdvisor {
 }
 
 impl super::Advisor for ServerAdvisor {
-    fn annotate(&self, case: &Case<'_>) -> Result<pent_profile::AgentReason, AdvisorError> {
+    fn annotate(&self, case: &Case<'_>) -> Result<pent_profile::AdvisorNote, AdvisorError> {
         let text = self.complete(
             advice::INSTRUCTIONS,
             &advice::case_json(case),
@@ -511,7 +511,7 @@ mod tests {
     fn advise(
         advisor: &ServerAdvisor,
         f: &Fixture,
-    ) -> Result<pent_profile::AgentReason, AdvisorError> {
+    ) -> Result<pent_profile::AdvisorNote, AdvisorError> {
         let case = Case {
             key: &f.key,
             command: &[],

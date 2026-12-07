@@ -14,7 +14,7 @@
 //!   messages and the grammar of this module, and gives back the text that
 //!   [`parse`] reads.
 
-use pent_profile::{AgentReason, Class, Request, Rule, RuleKey};
+use pent_profile::{AdvisorNote, AgentReason, Class, Request, Rule, RuleKey, MAX_NOTE_LEN};
 
 /// The most bytes of one text field in the prompt. A longer field is cut,
 /// so a long path or command line cannot fill the context of the model.
@@ -22,9 +22,6 @@ const MAX_FIELD: usize = 512;
 
 /// The most rules of the key in the prompt.
 const MAX_RULES: usize = 32;
-
-/// The most bytes of an annotation.
-pub(crate) const MAX_NOTE: usize = 240;
 
 /// One question for the advisor.
 #[derive(Debug, Clone, Copy)]
@@ -104,27 +101,28 @@ pub(crate) fn case_json(case: &Case<'_>) -> String {
 }
 
 /// The grammar of the annotation (GBNF of llama.cpp): one line of at most
-/// [`MAX_NOTE`] bytes of plain characters that starts with a letter. The
+/// [`MAX_NOTE_LEN`] bytes of plain characters that starts with a letter. The
 /// period is in the set, because paths and domains hold it; the model ends
 /// the line with its own end token, or at the limit.
 pub(crate) fn grammar() -> String {
     format!(
         "root ::= [a-zA-Z] [a-zA-Z0-9 .,;:()/_+'*~@=-]{{0,{}}}\n",
-        MAX_NOTE.saturating_sub(1)
+        MAX_NOTE_LEN.saturating_sub(1)
     )
 }
 
 /// Read the annotation of the model. The grammar forces its form; the
 /// check here refuses an empty text, a control character, or a text over
-/// [`MAX_NOTE`] bytes, also from a server that ignores the grammar.
-pub(crate) fn parse(text: &str) -> Option<AgentReason> {
+/// [`MAX_NOTE_LEN`] bytes, also from a server that ignores the grammar.
+pub(crate) fn parse(text: &str) -> Option<AdvisorNote> {
     let text = text.trim();
     // The same check as `safe`: a note that the screen would show changed
     // (a control or a format character, a bidi mark) is no note.
-    if text.is_empty() || text.len() > MAX_NOTE || text.chars().any(pent_profile::is_unsafe_char) {
+    if text.chars().any(pent_profile::is_unsafe_char) {
         return None;
     }
-    AgentReason::try_from(text.to_string()).ok()
+    // The type refuses an empty text and a text over the limit.
+    AdvisorNote::try_from(text.to_string()).ok()
 }
 
 #[cfg(test)]
@@ -146,7 +144,7 @@ mod tests {
     fn the_grammar_is_one_line_with_a_limit() {
         let g = grammar();
         assert!(g.starts_with("root ::= [a-zA-Z] "), "{g}");
-        assert!(g.contains(&format!("{{0,{}}}", MAX_NOTE - 1)), "{g}");
+        assert!(g.contains(&format!("{{0,{}}}", MAX_NOTE_LEN - 1)), "{g}");
         // A path or a domain holds a period: the set has it.
         assert!(g.contains(" ."), "{g}");
         assert!(!g.contains("allow") && !g.contains("width"), "{g}");
@@ -168,11 +166,11 @@ mod tests {
             "two\nlines.".to_string(),
             "a bell \u{7}.".to_string(),
             "a bidi \u{202e}mark.".to_string(),
-            "x".repeat(MAX_NOTE + 1),
+            "x".repeat(MAX_NOTE_LEN + 1),
         ] {
             assert!(parse(&bad).is_none(), "{bad:?}");
         }
-        assert!(parse(&"x".repeat(MAX_NOTE)).is_some());
+        assert!(parse(&"x".repeat(MAX_NOTE_LEN)).is_some());
     }
 
     /// The prompt is one JSON object: a field that tries to close the JSON
