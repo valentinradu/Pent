@@ -865,6 +865,37 @@ pub(crate) mod tests {
         assert!(m.selected().is_none());
     }
 
+    /// SEC-1 (`docs/audit/security-10.1.md`): the program can end its own
+    /// question at a time that it chooses (`pent deny` on `agent.sock`).
+    /// The human reads the selected question and presses `a`. When the
+    /// question goes just before the key, the key must not answer another
+    /// question that the human did not read: here a sensitive one.
+    #[test]
+    #[ignore = "OPEN SEC-1: the selection moves to the next question when the selected one goes, and the next key answers it"]
+    fn a_key_after_the_selected_question_goes_answers_no_other_question() {
+        let mut secret = read(2, "claude", "/h/.ssh/id_ed25519", "/h/.ssh");
+        secret.ask.class = Class::Sensitive(Sensitive::Credential);
+        secret.ask.menu.truncate(1);
+        let mut m = model_with(vec![read(1, "claude", "/h/r/a", "/h/r"), secret]);
+        m.key(Key::Char('s'));
+        assert_eq!(m.selected().map(|q| q.id.0), Some(1));
+        // The deny of the agent reaches the monitor as a verdict.
+        m.apply(verdict(1, Scope::Run));
+        let sent: Vec<QuestionId> = m
+            .key(Key::Char('a'))
+            .iter()
+            .filter_map(|a| match a {
+                Action::Send(Message::Answer(answer)) => Some(answer.id),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            !sent.contains(&QuestionId(2)),
+            "the key for question 1 allowed question 2 with the scope {:?}",
+            m.scope()
+        );
+    }
+
     #[test]
     fn a_gone_or_unknown_question_leaves_the_screen() {
         let mut m = model_with(vec![

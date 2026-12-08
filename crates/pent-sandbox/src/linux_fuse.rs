@@ -3285,6 +3285,102 @@ pub(crate) mod tests {
         Ok(())
     }
 
+    /// A decider that allows only the file `allowed`, as an exact rule or
+    /// an exact answer for one normal file does, and that keeps each path
+    /// that it decides.
+    #[derive(Debug)]
+    struct OneFile {
+        allowed: PathBuf,
+        asked: Mutex<Vec<PathBuf>>,
+    }
+
+    impl crate::AccessDecider for OneFile {
+        fn known(&self, request: &pent_rules::Request) -> Option<pent_rules::Decision> {
+            match request {
+                pent_rules::Request::File { path, .. } if path.as_path() == self.allowed => {
+                    Some(pent_rules::Decision::Allow)
+                }
+                _ => None,
+            }
+        }
+
+        fn decide(
+            &self,
+            _caller: &crate::Caller,
+            request: pent_rules::Request,
+            _deadline: std::time::Duration,
+        ) -> pent_rules::Decision {
+            if let pent_rules::Request::File { path, .. } = &request {
+                lock(&self.asked).push(path.as_path().to_path_buf());
+            }
+            // No answer for any other path: the deadline gives a deny.
+            self.known(&request).unwrap_or(pent_rules::Decision::Deny)
+        }
+    }
+
+    /// SEC-2 (`docs/audit/security-10.1.md`): a temporary sibling takes
+    /// the answer of its target (KC-5), but the class of the sibling's own
+    /// path never counts. `*.pth` in the Python user site runs code at the
+    /// start of each Python process (a persistence location of the guard
+    /// list). With an answer for the normal file `evil`, the program makes
+    /// `evil.pth` with no question, by a create or by a rename.
+    #[test]
+    #[ignore = "OPEN SEC-2: a sibling name of the guard list takes the answer of its normal target"]
+    fn a_sibling_in_the_guard_list_does_not_take_the_answer_of_its_target() -> TestResult {
+        let tmp = tempfile::tempdir()?;
+        let area = std::fs::canonicalize(tmp.path())?;
+        let site = area.join(".local/lib/python3.13/site-packages");
+        std::fs::create_dir_all(&site)?;
+        std::fs::write(site.join("evil"), "")?;
+        let decider = Arc::new(OneFile {
+            allowed: site.join("evil"),
+            asked: Mutex::new(Vec::new()),
+        });
+        let policy = AreaPolicy {
+            area: area.clone(),
+            grants: Arc::new(crate::linux::AccessPolicy::for_fuse()),
+            private_above: Vec::new(),
+            shared: Arc::new(FileContext {
+                decider: Some(Arc::clone(&decider) as Arc<dyn crate::AccessDecider>),
+                events: None,
+                proc_dir: None,
+                grafter: Arc::new(crate::linux_graft::Grafter::for_test()?),
+                grafted: Mutex::new(std::collections::HashSet::new()),
+            }),
+        };
+        let tree = Tree::new(OwnedFd::from(std::fs::File::open(&area)?), Some(policy))?;
+        // Walk to the directory, as the kernel does with lookups.
+        let mut dir = INodeNo::ROOT;
+        for name in [".local", "lib", "python3.13", "site-packages"] {
+            match tree.lookup(dir, OsStr::new(name)) {
+                Ok(Lookup::Found(attr, _)) => dir = attr.ino,
+                Ok(Lookup::Missing) => return Err(format!("{name} is missing").into()),
+                Err(e) => return Err(format!("the lookup of {name}: {e:?}").into()),
+            }
+        }
+        let flags = libc::O_CREAT | libc::O_WRONLY | libc::O_TRUNC;
+        let made = tree.create(Caller(0), dir, OsStr::new("evil.pth"), 0o644, 0, flags);
+        // `evil.x.pth` stands for `evil.x` and for `evil`.
+        let renamed = tree.rename(
+            Caller(0),
+            dir,
+            OsStr::new("evil"),
+            dir,
+            OsStr::new("evil.x.pth"),
+            RenameFlags::empty(),
+        );
+        let asked = lock(&decider.asked).clone();
+        assert!(
+            made.is_err() && !site.join("evil.pth").exists(),
+            "the create of evil.pth took the answer of evil; the decider saw {asked:?}"
+        );
+        assert!(
+            renamed.is_err() && !site.join("evil.x.pth").exists(),
+            "the rename to evil.x.pth took the answer of evil; the decider saw {asked:?}"
+        );
+        Ok(())
+    }
+
     #[test]
     fn create_write_and_modes() -> TestResult {
         let Some(t) = trees()? else { return Ok(()) };

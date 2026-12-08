@@ -1267,6 +1267,34 @@ mod tests {
         );
     }
 
+    /// SEC-3 (`docs/audit/security-10.1.md`): `SandboxPaths` keeps no
+    /// width, and the FUSE server reads each path of it as a tree
+    /// (`AccessPolicy::for_fuse` keeps a missing path, and
+    /// `rights_in_area` adds the rights of each parent). An exact rule on a
+    /// path that is not a directory at the start (missing, or a file that
+    /// the program can replace with a directory) thus gives each path below
+    /// it, with no class check. `~/.config/git` holds `config` and `hooks`,
+    /// which run code outside the sandbox (the guard list).
+    #[test]
+    #[ignore = "OPEN SEC-3: an exact rule on a path that is not a directory becomes a tree in a FUSE area"]
+    fn an_exact_rule_on_a_missing_directory_gives_no_tree() {
+        let rules = set(vec![file(
+            FileKind::Write,
+            PathWidth::Exact(path("/home/u/.config/git")),
+            Decision::Allow,
+        )]);
+        // The directory does not exist at the start of the run.
+        let grants = Grants::of(&rules, classes().as_ref(), |_| false);
+        assert!(
+            !grants
+                .paths
+                .read_write
+                .contains(&"/home/u/.config/git".to_string()),
+            "the exact rule went into the static list as a tree: {:?}",
+            grants.paths.read_write
+        );
+    }
+
     #[test]
     fn the_grants_hold_back_what_a_static_layer_cannot_hold() {
         let port = NonZeroU16::new(5432).unwrap();

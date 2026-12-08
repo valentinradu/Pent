@@ -885,4 +885,23 @@ mod tests {
             }
         }
     }
+
+    /// SEC-4 (`docs/audit/security-10.1.md`): a write of a directory entry
+    /// is also its rename, and the FUSE server renames a whole tree with
+    /// one `renameat2(2)`. A guard location below the entry moves with it:
+    /// `~/.ssh` out to a normal path (its keys are then normal files), or a
+    /// tree that the program made into `~/.ssh` or `~/.config/git` (a new
+    /// `authorized_keys`, a new git `config`). The class of the entry
+    /// itself is normal, so the human sees no warning.
+    #[test]
+    #[ignore = "OPEN SEC-4: a write of a directory that holds a guard location is in the normal class"]
+    fn a_write_of_a_directory_that_holds_a_guard_location_is_sensitive() {
+        for dir in ["/home/u/.ssh", "/home/u/.config/git", "/home/u/.cargo"] {
+            assert!(
+                matches!(file_class(FileKind::Write, dir), Class::Sensitive(_)),
+                "write {dir}: {:?}",
+                file_class(FileKind::Write, dir)
+            );
+        }
+    }
 }
