@@ -53,6 +53,17 @@ coding agent. The program is hostile. It wants to:
 - send data to a host that the rules do not allow;
 - change its own rules, so that the next run has more access.
 
+A file that the program may write can hold code, and a program outside the
+sandbox can read or run it later. Pent does not try to know which files
+other programs run: the guard list protects the places outside the
+workspace that run code with no action of the user, and the rules decide
+each write there. A file in a place that a rule or a flag gives (the
+workspace of `-w` with its `.git`, its build files and its source code)
+is the work of the program. Pent decides the later read of that file when
+it happens, if pent runs the program that reads it. Review the work before
+a tool outside pent reads it. In the run, a link in the workspace gives no
+access to a file outside it (`a_link_in_the_workspace_gives_no_file_outside_it`).
+
 Pent is a guard-rail, not a prison. The README says this too. A kernel bug,
 or a vulnerability in a program that the rules allow, defeats pent.
 
@@ -80,9 +91,11 @@ names every one of them. No finding is open today; one note stays open: the DNS 
 
 The audit of the new surface as one system
 ([docs/audit/security-10.1.md](../audit/security-10.1.md)) found ten
-findings, SEC-1 to SEC-10. SEC-1 to SEC-5 and SEC-7 to SEC-9 are fixed,
-each with a test. SEC-6 and SEC-10 are accepted risks, with the reason in
-that report. Of SEC-8 only the warning is fixed: without the PID namespace
+findings, SEC-1 to SEC-10, and the review of its fixes added SEC-11.
+SEC-1 to SEC-4 and SEC-7 to SEC-9 are fixed, each with a test. SEC-6 and
+SEC-10 are accepted risks, with the reason in that report. SEC-5 and
+SEC-11 (the git directory of the workspace) are accepted by design: see
+the threat model above. Of SEC-8 only the warning is fixed: without the PID namespace
 the command can still send a signal to each process of the user, and the
 warning says so.
 

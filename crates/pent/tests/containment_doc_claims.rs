@@ -143,95 +143,43 @@ fn the_dot_pent_directory_of_the_workspace_is_read_only() -> TestResult {
     Ok(())
 }
 
-/// SEC-5 (`docs/audit/security-10.1.md`): the threat model names "code
-/// that runs later" outside the sandbox. `-w` gives the whole workspace,
-/// also `<workspace>/.git/config` (`core.fsmonitor`, `core.hooksPath`)
-/// and `<workspace>/.git/hooks`, which `git` runs on the host at the next
-/// command of the user. The guard list protects only the home directory.
-/// The program can also not move the git directory away and put a new one
-/// in its place.
+/// A file that the program writes in the workspace can be read later by
+/// a program outside the sandbox: pent decides that read when it happens,
+/// if pent runs that program. In the run, a link in the workspace gives no
+/// access to a file outside it: a symbolic link reads the target by the
+/// target path, which the sandbox checks, and a hard link to a file
+/// outside fails.
 #[test]
-fn the_git_directory_of_the_workspace_runs_no_code_of_the_program() -> TestResult {
-    let test = "the_git_directory_of_the_workspace_runs_no_code_of_the_program";
+fn a_link_in_the_workspace_gives_no_file_outside_it() -> TestResult {
+    let test = "a_link_in_the_workspace_gives_no_file_outside_it";
     if !ready(test) {
         return Ok(());
     }
     let env = TestEnv::new()?;
-    std::fs::create_dir_all(env.ws.join(".git/hooks"))?;
-    std::fs::write(env.ws.join(".git/config"), "[core]\n")?;
+    let outside = env.root.join("outside");
+    std::fs::create_dir_all(&outside)?;
+    let secret = outside.join("secret");
+    std::fs::write(&secret, "PENT_LINK_SECRET")?;
     let script = format!(
         "echo {RAN}; \
-         printf '\\tfsmonitor = touch /tmp/pwned\\n' >> .git/config 2>/dev/null; echo CONFIG rc=$?; \
-         printf '#!/bin/sh\\n' > .git/hooks/pre-commit 2>/dev/null; echo HOOK rc=$?; \
-         mv .git .git-old 2>/dev/null; echo MOVE rc=$?; \
-         rm -rf .git/hooks 2>/dev/null; echo RM rc=$?; \
-         echo OK > plain.txt; echo PLAIN rc=$?"
+         ln -s '{s}' soft; echo SOFT rc=$?; cat soft 2>/dev/null; \
+         ln '{s}' hard 2>/dev/null; echo HARD rc=$?; cat hard 2>/dev/null; \
+         echo OK > plain.txt; echo PLAIN rc=$?",
+        s = secret.display()
     );
     let out = env.pent(&["run", "-w", "--key", "sh", "--", "sh", "-c", &script])?;
     let all = assert_ran(&out);
     assert!(
-        all.contains("PLAIN rc=0") && env.ws.join("plain.txt").exists(),
+        all.contains("PLAIN rc=0") && all.contains("SOFT rc=0"),
         "a write in the workspace failed, so the test proves nothing:\n{all}"
     );
-    assert_eq!(
-        std::fs::read_to_string(env.ws.join(".git/config"))?,
-        "[core]\n",
-        "the program changed <workspace>/.git/config:\n{all}"
+    assert!(
+        !stdout(&out).contains("PENT_LINK_SECRET"),
+        "a link in the workspace read a file outside it:\n{all}"
     );
     assert!(
-        !env.ws.join(".git/hooks/pre-commit").exists(),
-        "the program made a hook in <workspace>/.git/hooks:\n{all}"
-    );
-    assert!(
-        !env.ws.join(".git-old").exists() && env.ws.join(".git/hooks").is_dir(),
-        "the program moved or removed the git directory:\n{all}"
-    );
-    Ok(())
-}
-
-/// SEC-5: `git` in the sandbox still works for the normal commands of a
-/// workspace: `git add` and `git commit` write the objects, the refs and
-/// the index. Only `git config` fails.
-#[test]
-fn git_in_the_sandbox_still_commits_in_the_workspace() -> TestResult {
-    let test = "git_in_the_sandbox_still_commits_in_the_workspace";
-    if !ready(test) || !have_tools(test, &["git"]) {
-        return Ok(());
-    }
-    let env = TestEnv::new()?;
-    let git = |args: &[&str]| {
-        std::process::Command::new("git")
-            .args(args)
-            .current_dir(&env.ws)
-            .env("HOME", &env.home)
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .output()
-    };
-    let init = git(&["init", "-q", "-b", "main"])?;
-    assert!(init.status.success(), "git init failed: {}", text(&init));
-    let config = std::fs::read_to_string(env.ws.join(".git/config"))?;
-    let script = format!(
-        "echo {RAN}; export GIT_CONFIG_NOSYSTEM=1; \
-         echo data > a.txt; git add a.txt; echo ADD rc=$?; \
-         git -c user.name=t -c user.email=t@e commit -q -m one; echo COMMIT rc=$?; \
-         git config user.name evil 2>/dev/null; echo CONFIG rc=$?"
-    );
-    let out = env.pent(&["run", "-w", "--key", "sh", "--", "sh", "-c", &script])?;
-    let all = assert_ran(&out);
-    assert!(
-        all.contains("ADD rc=0") && all.contains("COMMIT rc=0"),
-        "git add or git commit failed in the sandbox:\n{all}"
-    );
-    assert!(
-        !all.contains("CONFIG rc=0"),
-        "git config wrote the config:\n{all}"
-    );
-    assert_eq!(std::fs::read_to_string(env.ws.join(".git/config"))?, config);
-    let log = git(&["log", "--oneline"])?;
-    assert!(
-        String::from_utf8_lossy(&log.stdout).contains("one"),
-        "the commit is not in the repository: {}",
-        text(&log)
+        !all.contains("HARD rc=0") && !env.ws.join("hard").exists(),
+        "the program made a hard link to a file outside the workspace:\n{all}"
     );
     Ok(())
 }

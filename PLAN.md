@@ -1,6 +1,6 @@
 # Plan: the new pent
 
-**Cursor: step 10.1 (the audit), the first step of phase 10.** Steps with `[x]` are done. Work on the branch `next`,
+**Cursor: step 10.2 (the long fuzz run) of phase 10.** Steps with `[x]` are done. Work on the branch `next`,
 one commit for each step, and move this cursor when a step is done.
 
 **The way of work.** One commit for each step. Then the user runs
@@ -1148,10 +1148,18 @@ the user, 2026-11-29).
 The documents grow with each step (see the conditions at the top). This
 phase checks the whole, not the parts.
 
-- [ ] **10.1 The audit.** Audit the new surface as one system: the FUSE
+- [x] **10.1 The audit.** Audit the new surface as one system: the FUSE
   server, the grafts, `pentd.sock`, `agent.sock` and the advisor. Look for
   attacks that cross two steps, and add each finding to its report with a
   test.
+  **Done:** `docs/audit/security-10.1.md`, SEC-1 to SEC-11. SEC-1 to SEC-4
+  and SEC-7 to SEC-9 are fixed with tests; SEC-6 and SEC-10 are accepted.
+  Decision of the user: git is not special, so SEC-5 and SEC-11 (the
+  `.git` of the workspace) are accepted by design, and the git guard is
+  removed. Only the files of pent and the guard list are special places.
+  A file that the program writes in the workspace is decided when another
+  program reads it, if pent runs that program. The threat model in
+  `docs/security/README.md` says this.
 - [ ] **10.2 The long fuzz run.** Run each fuzz target of the new code (the
   rule file, the protocol codec, the FUSE requests, the DNS path) for a
   long time with `devkit fuzz` (step 7.9b), and record the result in

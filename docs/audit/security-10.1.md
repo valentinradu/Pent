@@ -28,15 +28,14 @@ cargo test -p pent --bin pent monitor::model::tests::a_key_after_the_selected_qu
 cargo test -p pent-sandbox --lib linux_fuse::tests::a_sibling_in_the_guard_list_does_not_take_the_answer_of_its_target -- --include-ignored
 cargo test -p pent --bin pent commands::decide::tests::an_exact_rule_on_a_missing_directory_gives_no_tree -- --include-ignored
 cargo test -p pent-rules --lib class::tests::a_write_of_a_directory_that_holds_a_guard_location_is_sensitive -- --include-ignored
-cargo test -p pent --test containment_doc_claims the_git_directory_of_the_workspace_runs_no_code_of_the_program -- --include-ignored
 ```
 
 This step changed no production code. The commit after `5e79191` ("fix:
-the findings of the audit of step 10.1") fixes SEC-1 to SEC-5 and SEC-7
-to SEC-9, removes each `#[ignore]` of the tests above, and adds a test for
+the findings of the audit of step 10.1") fixes SEC-1 to SEC-4 and SEC-7
+to SEC-9 (and first SEC-5), removes each `#[ignore]` of the tests above, and adds a test for
 each fix of a finding of the severity Low or Informational. The commands
 above now run the tests with no `--include-ignored`. SEC-6 and SEC-10 stay
-as accepted risks; their sections give the reason. The section "The state
+as accepted risks, and SEC-5 with SEC-11 is accepted by design; their sections give the reason. The section "The state
 of the findings" below gives each fix and its test.
 
 ## The findings
@@ -47,13 +46,13 @@ of the findings" below gives each fix and its test.
 | SEC-2 | High | A temporary sibling takes the answer of its target, and the class of the sibling's own path never counts: `evil.pth` in the Python user site gets the answer of `evil`. | the FUSE server (KC-5), the guard list, the chain of deciders | `linux_fuse::tests::a_sibling_in_the_guard_list_does_not_take_the_answer_of_its_target`, `class::tests::a_subtree_inside_a_directory_of_file_names_holds_its_location` | **Fixed** |
 | SEC-3 | High | An exact rule on a path that is not a directory at the start becomes a tree in a FUSE area: each path below it gets all rights, with no class check. | the rules (`Grants::of`), `SandboxPaths`, the policy of the FUSE server, the guard list | `commands::decide::tests::an_exact_rule_on_a_missing_directory_gives_no_tree`, `linux::tests::a_rule_on_a_file_gives_nothing_below_its_path_in_an_area` | **Fixed** |
 | SEC-4 | Medium | A write of a directory entry is in the normal class, also when the directory holds a guard location. A rename then moves the location out of the guard list, or a new tree into it. | the FUSE server (`rename`), the classes | `class::tests::a_write_of_a_directory_that_holds_a_guard_location_is_sensitive`, `decide::tests::a_rename_of_a_directory_with_a_guard_location_asks_as_sensitive`, `linux_fuse::tests::a_directory_moves_no_name_of_the_guard_list` | **Fixed** |
-| SEC-5 | High | `-w` lets the program change `<workspace>/.git/config` and `<workspace>/.git/hooks`, which `git` runs on the host at the next command of the user. | the flags (`-w`), the sandbox (the read-only `.pent`), the guard list | `containment_doc_claims::the_git_directory_of_the_workspace_runs_no_code_of_the_program`, `git_in_the_sandbox_still_commits_in_the_workspace`, `linux_git::tests::*` | **Partly fixed**: the rest is SEC-11 |
+| SEC-5 | High | `-w` lets the program change `<workspace>/.git/config` and `<workspace>/.git/hooks`, which `git` runs on the host at the next command of the user. | the flags (`-w`), the sandbox (the read-only `.pent`), the guard list | `containment_doc_claims::a_link_in_the_workspace_gives_no_file_outside_it` (the links) | **Accepted** (by design; the first fix is removed) |
 | SEC-6 | Low | The program can plant a `.git` in a parent directory in one run. Later runs below it then share one workspace for `remember here`. | the workspace of a run (`run.rs`), the file grants, the rules | No test: two runs and a human answer; the monitor shows the workspace (QU-18). | **Accepted** |
 | SEC-7 | Low | The `agent.sock` of another run is not in the pent class. After one human answer, the program can read the refusals of that run and deny or skip its questions. | `agent.sock`, the Unix supervisor, the classes | `class::tests::the_agent_socket_of_another_run_is_in_the_pent_class` | **Fixed** |
 | SEC-8 | Low | Without the PID namespace (a container), the program can send a signal to each process of the user: pentd, `pent monitor`, the shell. The warning of the run does not say so. | the stub and the PID namespace, pentd | `linux::tests::a_shared_proc_names_what_the_command_can_see` (the warning) | **Fixed** (the warning); the trap of `kill(2)` stays open |
 | SEC-9 | Informational | A group deny (`D`) uses the target that the group found for an allow. A deny of a kind refuses the wider kinds too (RU-2), so it also resolves open write and exec questions that the group does not show. | `pent monitor` (groups), the queue | `monitor::model::tests::a_group_deny_decides_only_the_questions_of_the_group` | **Fixed** |
 | SEC-10 | Informational | The program of a question and its context can come from two processes: the first ask that reaches pentd names the program, and the first caller that reads `/proc` gives the context. | the chain of deciders (`context_of`), the queue (QU-10) | No test: both values are untrusted text, and the screen says so. | **Accepted** |
-| SEC-11 | High | The rest of SEC-5: the program can make `.git/commondir` (git then reads the config of another directory), replace a `.git` that is a symbolic link, change the config and the hooks of a submodule (`.git/modules`), or make a new repository during the run; git on the host then runs code of the program. | the sandbox (the git guard of step 10.1), git | no test yet | Open |
+| SEC-11 | High | The rest of SEC-5: the program can make `.git/commondir` (git then reads the config of another directory), replace a `.git` that is a symbolic link, change the config and the hooks of a submodule (`.git/modules`), or make a new repository during the run; git on the host then runs code of the program. | the sandbox (the git guard of step 10.1), git | no test: the decision of SEC-5 | **Accepted** (by design) |
 
 ## SEC-1 — a key of the monitor answers a question that the human did not read (Medium)
 
@@ -230,6 +229,9 @@ rename instead, change the test to state that form.
 
 ## SEC-5 — `-w` gives the program `.git/config` and `.git/hooks` (High)
 
+**State: accepted, by design.** The test and the fix below are removed;
+see "The state of the findings" and SEC-11.
+
 **The attack.**
 
 1. The user runs `pent run -w -- claude` in a git repository.
@@ -388,19 +390,15 @@ Claude took each fix out by hand, ran its test, and saw it fail.
   a directory (`AccessDecider::moves_guard`), so a tool copies each file,
   and each file asks as itself. CL-11 in `rules.md`, KC-11 and KC-12 in
   `fuse.md`, RN-36 in `run.md`.
-- **SEC-5 (fixed).** `linux_git.rs` finds the nearest repository of the
-  working directory and of the workspace. The git directory, and the
-  common directory of a worktree, is bound onto itself, so it cannot be
-  moved or removed (`EBUSY`). `config`, `hooks` and `config.worktree`, and
-  the `.git` file and the `commondir` file of a worktree, are read-only
-  binds, also when the common directory is outside the workspace (a bind
-  there is harmless when the run cannot write it). A repository with a
-  `HEAD` gets an empty `hooks` and `config` when they are missing. `git
-  add` and `git commit` work in the sandbox; `git config` fails. The
-  limits (LS-9 in `linux-sandbox.md`): a `.git` that is a link, a new
-  `commondir` in a main repository, the config of a submodule, and a
-  repository that the program makes during the run. The test of the audit
-  also checks that `.git` cannot move.
+- **SEC-5 (accepted, by design).** A first fix made the config and the
+  hooks of the repository read-only with mounts. The review of that fix
+  found more ways around it (SEC-11), and the user decided: git is not
+  special. With `-w` the workspace is the work of the program, also its
+  `.git`; pent decides a later read of a file when it happens, if pent runs
+  the program that reads it. The fix is removed. LS-9 in
+  `linux-sandbox.md` and the threat model in `docs/security/README.md`
+  give the decision. The test `a_link_in_the_workspace_gives_no_file_outside_it`
+  shows that a link in the workspace gives no file outside it in the run.
 - **SEC-6 (accepted).** The workspace of a later run needs a planted
   `.git` and a human answer for a write in a parent directory, and the
   monitor shows the workspace of each question before a `remember here`
@@ -454,16 +452,16 @@ Claude took each fix out by hand, ran its test, and saw it fail.
   decider `OneFile`.
 - `crates/pent/src/commands/decide.rs`: the test of SEC-3.
 - `crates/pent-rules/src/class.rs`: the test of SEC-4.
-- `crates/pent/tests/containment_doc_claims.rs`: the test of SEC-5.
 
 The fix of each finding adds its claim, with the test, to its report
 (`fuse.md`, `rules.md`, `run.md`, `pentd.md`, `agent.md`,
 `linux-sandbox.md`, `containment.md`), and `docs/security/README.md` gives
 the state of the audit.
 
-## SEC-11 — the rest of SEC-5 (High, open)
+## SEC-11 — the rest of SEC-5 (High, accepted)
 
-**State: open.** The fix of SEC-5 makes `config`, `hooks` and
+**State: accepted, by design** (see SEC-5): the fix of SEC-5 is removed,
+so this list is the reason for the decision. The removed fix made `config`, `hooks` and
 `config.worktree` of the repository of the workspace read-only, and it
 pins the git directory, so the program cannot move it. Four ways stay, and
 each one makes git on the host run code of the program:

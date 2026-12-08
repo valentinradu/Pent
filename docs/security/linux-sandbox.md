@@ -25,7 +25,7 @@ message when the sandbox or `python3` is not available.
 | LS-7 | Medium | The child reads and writes the working directory with no flag and no rule. | Fixed (step 4.2) | `test_the_workspace_is_in_the_base_only_with_the_flag` |
 | LS-8 | High | A flag on a parent of the directories of pent (`-w=~`) lets the child read and change its rules and `pent.toml`. | Fixed (review of step 4.2) | `test_a_flag_over_a_parent_does_not_open_the_files_of_pent` |
 | LS-6 | Medium | The child reads and runs the programs of each directory of `PATH`, also `~/.local/bin`, `~/.cargo/bin` and a directory below `/tmp`. | Fixed (step 4.1) | `test_a_path_dir_outside_the_system_paths_is_not_in_the_base` |
-| LS-9 | High | With `-w` the child changes `.git/config` and `.git/hooks` of the workspace, and `git` on the host runs that code (SEC-5). | Fixed (review of step 10.1) | `containment_doc_claims::the_git_directory_of_the_workspace_runs_no_code_of_the_program`, `git_in_the_sandbox_still_commits_in_the_workspace`, `linux_git::tests::*` |
+| LS-9 | High | With `-w` the child changes `.git/config` and `.git/hooks` of the workspace, and `git` on the host runs that code (SEC-5). | Accepted (by design, since the review of step 10.1) | No test: `-w` gives the workspace; see the threat model in [README.md](README.md). |
 
 ### LS-1 — Path Unix socket connect bypasses the file allowlist
 
@@ -574,40 +574,16 @@ and `<workspace>/.git/hooks`. `git status` or `git commit` of the user on
 the host then runs a command of the child with all the rights of the user
 (SEC-5 in `docs/audit/security-10.1.md`).
 
-**The fix.** `linux_git.rs` finds the nearest repository of the working
-directory and of the workspace (the directory itself or its nearest parent
-with a `.git`). In the mount namespace of the sandbox, before FUSE covers
-an area:
-
-- the git directory, and the common directory of a worktree (from its
-  `.git` file and its `commondir` file), is bound onto itself. A mount
-  point cannot be renamed or removed (`EBUSY`), so the child cannot move
-  the git directory away and put a new one in its place;
-- `config`, `hooks` and `config.worktree` of the repository, and the `.git`
-  file and the `commondir` file of a worktree, are read-only binds onto
-  themselves, wherever the common directory is. A path that a private
-  tmpfs hides is not there for the child and gets no mount.
-
-A repository with a `HEAD` and no `hooks` or no `config` gets an empty one
-before the mounts, as `git init` makes them. `git add`, `git commit`,
-`git fetch` and the other commands that write the objects, the refs and
-the index still work; `git config` and `git remote add` fail.
-
-**The limits.** A `.git` that is a symbolic link can be replaced: a mount
-point is never a link. A missing `commondir` can be made in the git
-directory of a main repository, and then `git` reads the config of
-another directory. The config and the hooks of a submodule
-(`.git/modules`) stay writable. A repository that the child makes during
-the run (`git init`) has no protection: the user must not run `git` in a
-repository that a sandboxed program made.
-
-**The evidence.** `the_git_directory_of_the_workspace_runs_no_code_of_the_program`
-(the config, the hook, a move and a removal of the git directory),
-`git_in_the_sandbox_still_commits_in_the_workspace` (a real `git add` and
-`git commit` in the sandbox, and `git config` fails), and
-`linux_git::tests::a_repository_pins_its_git_directory_and_keeps_config_and_hooks`,
-`a_worktree_protects_the_common_directory_of_its_repository`,
-`a_bad_git_file_adds_no_directory`.
+**The decision.** Accepted, by design. A first fix made the config and
+the hooks read-only with mounts. The review showed that it cannot be
+complete: git must write in `.git`, and `commondir`, a link, a submodule,
+`core.hooksPath`, an include and a new repository each give another way
+(SEC-11). Git is also not special: the source code, the build files and
+`.envrc` in the workspace run later too. Pent treats only two places as
+special: its own files (`.pent`, LS-8) and the guard list outside the
+workspace. The threat model in [README.md](README.md) says how pent treats
+a file that the program writes and another program reads later. The fix
+is removed, and pent writes nothing in a repository of the user.
 
 ### The CPU files and the limits of the cgroup
 

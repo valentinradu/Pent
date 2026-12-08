@@ -22,8 +22,7 @@
 //! The private mount namespace gives the child its own `/tmp`, `/var/tmp`,
 //! `/dev/shm` and `/run`, hides the Unix sockets that Landlock cannot
 //! control, puts a random identifier over `/etc/machine-id`, and makes
-//! `<workspace>/.pent` and the config and the hooks of the git directory
-//! read-only (see `linux_git.rs`).
+//! `<workspace>/.pent` read-only.
 //!
 //! The PID namespace holds a private `proc` mount, so the child sees only
 //! the processes of the sandbox, and no background process of the sandbox
@@ -2532,11 +2531,7 @@ struct MountPlan {
     /// The mounts that restore what the session needs inside the private
     /// tmpfs mounts, and the `resolv.conf` of the proxy.
     private_binds: Vec<PrivateBind>,
-    /// Directories to bind-mount onto themselves, so that no rename and no
-    /// removal replaces them: the git directories of [`crate::linux_git`].
-    pins: Vec<CString>,
-    /// Paths to bind-mount read-only onto themselves (`<workspace>/.pent`,
-    /// the config and the hooks of a git directory).
+    /// Paths to bind-mount read-only onto themselves (`<workspace>/.pent`).
     readonly: Vec<CString>,
     /// Directories to hide with an empty tmpfs. Only a directory that no
     /// private tmpfs already hides is in this list.
@@ -3309,27 +3304,6 @@ impl MountPlan {
         // the proxy among them).
         self.apply_private_dirs()?;
 
-        // The pins first: a bind of a directory onto itself takes the
-        // mounts below it along, but a later pin would cover the read-only
-        // mounts inside it.
-        for dir in &self.pins {
-            // SAFETY: mount(2) with NUL-terminated strings that the parent
-            // prepared.
-            // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
-            let ret = unsafe {
-                libc::mount(
-                    dir.as_ptr(),
-                    dir.as_ptr(),
-                    std::ptr::null(),
-                    libc::MS_BIND | libc::MS_REC,
-                    std::ptr::null(),
-                )
-            };
-            if ret != 0 {
-                return Err(last_err(b"pent: cannot pin a git directory\n"));
-            }
-        }
-
         for path in &self.readonly {
             bind_readonly(path, path, libc::MS_REC)?;
         }
@@ -3868,24 +3842,6 @@ pub(crate) fn spawn_linux(
         mounts
             .readonly
             .extend(dot_pents.iter().filter_map(|p| to_cstring(p)));
-        // The git directory of the working directory and of the workspace
-        // (SEC-5): `git` on the host runs its config and its hooks. A path
-        // that a private tmpfs hides is not there for the child.
-        let git_from: Vec<&Path> = std::iter::once(config.cwd.as_path())
-            .chain(config.workspace.as_deref())
-            .collect();
-        let git = crate::linux_git::GitGuard::of(&git_from);
-        let shown = |p: &&PathBuf| !private.hides(p);
-        mounts
-            .pins
-            .extend(git.pins.iter().filter(shown).filter_map(|p| to_cstring(p)));
-        mounts.readonly.extend(
-            git.readonly
-                .iter()
-                .filter(shown)
-                .filter(|p| !dot_pents.contains(p))
-                .filter_map(|p| to_cstring(p)),
-        );
         mounts
             .mask_dirs
             .extend(mask_dirs.iter().filter_map(|p| to_cstring(p)));
