@@ -162,15 +162,16 @@ impl Classes {
             .unwrap_or(Class::Normal)
     }
 
-    /// Return true if `dir`, or `dir` with its links resolved, is inside a
-    /// directory whose rule of the guard list matches file names at any
-    /// depth, in one form of the home directory
-    /// (`Classifier::in_name_area`).
-    pub(crate) fn in_name_area(&self, dir: &Path) -> bool {
-        let real = resolve(dir);
-        self.views
-            .iter()
-            .any(|view| view.in_name_area(dir) || view.in_name_area(&real))
+    /// Return true if `from` and `to` have other name areas
+    /// (`Classifier::name_areas`) in one form of the home directory, as
+    /// given or with their links resolved: a directory that moves from
+    /// `from` to `to` can then carry a matched name with no check of it.
+    pub(crate) fn moves_name(&self, from: &Path, to: &Path) -> bool {
+        let (real_from, real_to) = (resolve(from), resolve(to));
+        self.views.iter().any(|view| {
+            view.name_areas(from) != view.name_areas(to)
+                || view.name_areas(&real_from) != view.name_areas(&real_to)
+        })
     }
 
     /// Return true if the access `request` is in the pent class, for a

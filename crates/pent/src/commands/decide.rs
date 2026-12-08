@@ -589,12 +589,13 @@ impl Decider {
         self.class(&request) == Some(Class::Normal)
     }
 
-    /// Return true if a directory at `dir` can carry a name of the guard
-    /// list that its class does not show (see
+    /// Return true if a directory that moves from `from` to `to` can carry
+    /// a name of the guard list that its class does not show (see
     /// `pent_sandbox::AccessDecider::moves_guard`). Without the classes of
-    /// the user each directory can.
-    pub(crate) fn moves_guard(&self, dir: &Path) -> bool {
-        self.classes.as_ref().is_none_or(|c| c.in_name_area(dir))
+    /// the user no directory can: the guard list then has no path, and no
+    /// class check is made at all.
+    pub(crate) fn moves_guard(&self, from: &Path, to: &Path) -> bool {
+        self.classes.as_ref().is_some_and(|c| c.moves_name(from, to))
     }
 
     /// The class of `request`, or `None` when the home directory is not
@@ -705,8 +706,8 @@ impl pent_sandbox::AccessDecider for SandboxDecider {
         self.decider.normal_write(path)
     }
 
-    fn moves_guard(&self, dir: &Path) -> bool {
-        self.decider.moves_guard(dir)
+    fn moves_guard(&self, from: &Path, to: &Path) -> bool {
+        self.decider.moves_guard(from, to)
     }
 
     fn graft_plan(&self, target: &Target) -> Option<Vec<PathBuf>> {
@@ -1422,14 +1423,21 @@ mod tests {
         ] {
             assert!(!decider.normal_write(Path::new(&p)), "{p}");
         }
-        assert!(decider.moves_guard(Path::new(site)));
-        assert!(decider.moves_guard(Path::new("/home/u/.ssh/keys")));
-        assert!(!decider.moves_guard(Path::new("/home/u/projects/app")));
-        // Without the classes of the user no path is normal, and each
-        // directory can carry a name.
+        let app = Path::new("/home/u/projects/app");
+        let pkg = Path::new(site).join("pkg");
+        assert!(decider.moves_guard(app, &pkg), "a tree moves in");
+        assert!(decider.moves_guard(&pkg, app), "a tree moves out");
+        assert!(decider.moves_guard(Path::new("/home/u/.ssh/keys"), app));
+        assert!(decider.moves_guard(&pkg, Path::new("/home/u/.ssh/keys")));
+        // A move in the same name area, or outside each area, carries no
+        // name to a new rule.
+        assert!(!decider.moves_guard(&pkg, &Path::new(site).join("pkg-tmp")));
+        assert!(!decider.moves_guard(app, Path::new("/home/u/projects/b")));
+        // Without the classes of the user no path is normal, and no class
+        // check stops a move of a directory.
         let blind = Decider::new(set(vec![]), set(vec![]), None, None);
         assert!(!blind.normal_write(Path::new("/home/u/projects/app/x")));
-        assert!(blind.moves_guard(Path::new("/home/u/projects/app")));
+        assert!(!blind.moves_guard(app, &pkg));
     }
 
     /// SEC-4: the FUSE server checks a rename as a write of the old and of

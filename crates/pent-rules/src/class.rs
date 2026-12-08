@@ -422,22 +422,39 @@ impl Classifier {
 
     /// Return true if `dir` is strictly inside the directory of a rule of
     /// file names (`*.pth` in `~/.local/lib`, the keys in `~/.ssh`) for a
-    /// write. Such a rule matches a file at any depth, so a directory that
-    /// moves into `dir`, or out of it, can carry a matched name to a new
-    /// place with no check of that name. The FUSE server does not move such
-    /// a directory with one `renameat2(2)` (see `docs/security/fuse.md`).
+    /// write (see [`Classifier::name_areas`]).
     #[must_use]
     pub fn in_name_area(&self, dir: &Path) -> bool {
+        !self.name_areas(dir).is_empty()
+    }
+
+    /// The directories of the rules of file names for a write (`*.pth` in
+    /// `~/.local/lib`, the keys in `~/.ssh`) that hold `dir` strictly
+    /// inside them. Such a rule matches a file at any depth, so a directory
+    /// that moves to a place with other name areas can carry a matched name
+    /// to a new place with no check of that name. A move between two places
+    /// with the same name areas keeps each name under the same rules. The
+    /// FUSE server does not move a directory between two places with other
+    /// name areas with one `renameat2(2)` (see `docs/security/fuse.md`).
+    #[must_use]
+    pub fn name_areas(&self, dir: &Path) -> Vec<&Path> {
         let checks = guard_checks(FileKind::Write);
-        self.guard
+        let mut areas: Vec<&Path> = self
+            .guard
             .iter()
             .filter(|rule| checks.contains(&rule.access))
-            .any(|rule| match &rule.target {
-                GuardTarget::FilesInDir { dir: names, .. } => {
-                    dir.starts_with(names) && dir != names
+            .filter_map(|rule| match &rule.target {
+                GuardTarget::FilesInDir { dir: names, .. }
+                    if dir.starts_with(names) && dir != names =>
+                {
+                    Some(names.as_path())
                 }
-                _ => false,
+                _ => None,
             })
+            .collect();
+        areas.sort_unstable();
+        areas.dedup();
+        areas
     }
 
     /// The locations of the guard list below `dir` (or at `dir`) that make
@@ -1071,6 +1088,11 @@ mod tests {
         // its write holds the location.
         assert!(!c.in_name_area(Path::new("/home/u/.local/lib")));
         assert!(!c.in_name_area(Path::new("/home/u/projects/app")));
+        // Two places in the same directory of file names have the same
+        // name areas; a place outside it has other ones.
+        let pkg = site.join("pkg");
+        assert_eq!(c.name_areas(&pkg), c.name_areas(&site.join("pkg-tmp")));
+        assert_ne!(c.name_areas(&pkg), c.name_areas(Path::new("/home/u/.ssh/old")));
         // The menu still offers the subtree: the chain checks each file of
         // it, and `evil.pth` gets its own sensitive class.
         let p = path("/home/u/.local/lib/python3.13/site-packages/pkg/mod.py");

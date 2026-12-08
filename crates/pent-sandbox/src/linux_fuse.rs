@@ -1933,18 +1933,18 @@ impl Tree {
             // A directory that moves into or out of a place where a rule of
             // the guard list matches file names at any depth would carry
             // such a name with no check of it (SEC-4). `EXDEV` makes a tool
-            // copy each file, and each one asks as itself.
+            // copy each file, and each one asks as itself. A move in the
+            // same name area keeps each name under the same rules.
             let is_dir = |st: &libc::stat| st.st_mode & libc::S_IFMT == libc::S_IFDIR;
             let moves_dir = is_dir(&source) || target.as_ref().is_some_and(is_dir);
             // Without a decider the static grants decide alone, as Landlock
             // does, and Landlock knows no class.
-            let carries = |p: &Path| {
-                self.policy
-                    .as_ref()
-                    .and_then(|policy| policy.shared.decider.as_ref())
-                    .is_some_and(|d| d.moves_guard(p))
-            };
-            if moves_dir && (carries(&from_path) || carries(&to_path)) {
+            let carries = self
+                .policy
+                .as_ref()
+                .and_then(|policy| policy.shared.decider.as_ref())
+                .is_some_and(|d| d.moves_guard(&from_path, &to_path));
+            if moves_dir && carries {
                 return Err(Errno::EXDEV);
             }
             paths = Some((from_path, to_path, answer, before));
@@ -3174,7 +3174,7 @@ pub(crate) mod tests {
             true
         }
 
-        fn moves_guard(&self, _dir: &Path) -> bool {
+        fn moves_guard(&self, _from: &Path, _to: &Path) -> bool {
             false
         }
     }
@@ -3490,8 +3490,9 @@ pub(crate) mod tests {
             true
         }
 
-        fn moves_guard(&self, dir: &Path) -> bool {
-            dir.starts_with(&self.names) && dir != self.names
+        fn moves_guard(&self, from: &Path, to: &Path) -> bool {
+            let inside = |dir: &Path| dir.starts_with(&self.names) && dir != self.names;
+            inside(from) != inside(to)
         }
     }
 
@@ -3535,10 +3536,13 @@ pub(crate) mod tests {
         assert!(exdev(rename(work, "t", lib, "site")), "a tree moved in");
         assert!(exdev(rename(lib, "old", work, "old")), "a tree moved out");
         assert!(!names.join("site").exists() && names.join("old").exists());
-        // The controls: a file moves in, and a tree moves elsewhere.
+        // The controls: a file moves in, a tree moves elsewhere, and a tree
+        // moves in the same name area.
         rename(work, "f", lib, "f").map_err(|e| format!("the file: {e:?}"))?;
         rename(work, "t", work, "u").map_err(|e| format!("the tree: {e:?}"))?;
+        rename(lib, "old", lib, "new").map_err(|e| format!("in the area: {e:?}"))?;
         assert!(names.join("f").exists() && area.join("work/u/evil.pth").exists());
+        assert!(names.join("new").exists());
         Ok(())
     }
 

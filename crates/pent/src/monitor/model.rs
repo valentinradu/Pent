@@ -499,21 +499,19 @@ impl Model {
     /// [`Model::question_key`] without the record of the group.
     fn question_key_inner(&mut self, key: Key) -> Vec<Action> {
         match key {
-            Key::Up | Key::Char('k') | Key::Down | Key::Char('j') | Key::Enter | Key::Char('i')
-                if self.unconfirmed =>
-            {
-                // A move key or Enter confirms the selection; a move also
-                // moves it, Enter only confirms.
+            Key::Enter | Key::Char('i') if self.unconfirmed => {
+                // Enter or `i` confirms the selection and opens the details
+                // of it, so the human reads the question.
                 self.unconfirmed = false;
                 self.status = None;
-                match key {
-                    Key::Up | Key::Char('k') => self.move_selection(false),
-                    Key::Down | Key::Char('j') => self.move_selection(true),
-                    _ => {}
-                }
+                self.details = true;
             }
             Key::Char('a' | 'd' | 'A' | 'D')
                 if !self.confirmed(matches!(key, Key::Char('A' | 'D'))) => {}
+            // A move from a selection that the human did not confirm does
+            // not confirm the new selection: the key can come just after the
+            // monitor moved the selection by itself, and then it lands on a
+            // question that the human did not read.
             Key::Up | Key::Char('k') => self.move_selection(false),
             Key::Down | Key::Char('j') => self.move_selection(true),
             Key::Left | Key::Char('h') => self.move_width(false),
@@ -589,8 +587,25 @@ impl Model {
             }
             // A deny of a kind refuses the wider kinds too (RU-2), so the
             // target of the group can resolve questions that the group does
-            // not show: each question gets its exact target (SEC-9).
+            // not show: each question gets its exact target (SEC-9). An
+            // exact deny can still resolve such a question (a deny of `read
+            // P` refuses `write P`): then nothing goes.
             Reach::Width { .. } | Reach::Each => {
+                let more = group.members.iter().any(|id| {
+                    let exact = self
+                        .questions
+                        .iter()
+                        .find(|q| q.id == *id)
+                        .and_then(|q| q.ask.menu.first());
+                    exact.is_none_or(|t| self.decides_more(&group, *id, t, decision))
+                });
+                if more {
+                    self.status = Some(
+                        "the answer also decides questions outside the group: answer each question"
+                            .to_string(),
+                    );
+                    return Vec::new();
+                }
                 group.members.iter().map(|id| answer(*id, 0)).collect()
             }
         };
@@ -1021,23 +1036,37 @@ pub(crate) mod tests {
     }
 
     /// SEC-1: a first question that the monitor selects by itself needs a
-    /// key of the human; a move or Enter confirms it, and a human who moved
-    /// to a question answers it at once.
+    /// key of the human. Enter or `i` confirms it and opens its details. A
+    /// move from it does not confirm the new selection, and a human who
+    /// moved from a confirmed question answers at once.
     #[test]
     fn a_selection_that_the_human_did_not_make_needs_a_confirmation() {
         let mut m = model_with(vec![read(1, "cargo", "/h/r/a", "/h/r")]);
         assert!(answered(&m.key(Key::Char('d'))).is_empty());
         assert_eq!(answered(&m.key(Key::Char('d'))), [QuestionId(1)]);
-        // Enter confirms and does not open the details.
-        let mut m = model_with(vec![read(1, "cargo", "/h/r/a", "/h/r")]);
+        // Enter and `i` confirm and open the details.
+        for key in [Key::Enter, Key::Char('i')] {
+            let mut m = model_with(vec![read(1, "cargo", "/h/r/a", "/h/r")]);
+            m.key(key);
+            assert!(m.details(), "{key:?}");
+            assert_eq!(answered(&m.key(Key::Char('a'))), [QuestionId(1)]);
+        }
+        // A move from an unconfirmed selection moves, but the new selection
+        // still needs a confirmation.
+        let two = || {
+            model_with(vec![
+                read(1, "cargo", "/h/r/a", "/h/r"),
+                read(2, "node", "/h/s/b", "/h/s"),
+            ])
+        };
+        let mut m = two();
+        m.key(Key::Down);
+        assert_eq!(m.selected().map(|q| q.id.0), Some(2));
+        assert!(answered(&m.key(Key::Char('a'))).is_empty());
+        assert_eq!(answered(&m.key(Key::Char('a'))), [QuestionId(2)]);
+        // A move from a confirmed selection answers at once.
+        let mut m = two();
         m.key(Key::Enter);
-        assert!(!m.details());
-        assert_eq!(answered(&m.key(Key::Char('a'))), [QuestionId(1)]);
-        // A move confirms too, and moves.
-        let mut m = model_with(vec![
-            read(1, "cargo", "/h/r/a", "/h/r"),
-            read(2, "node", "/h/s/b", "/h/s"),
-        ]);
         m.key(Key::Down);
         assert_eq!(answered(&m.key(Key::Char('a'))), [QuestionId(2)]);
         // pentd sends the selected question again with another menu: the
@@ -1077,6 +1106,29 @@ pub(crate) mod tests {
         assert_eq!(answered(&m.key(Key::Char('a'))), [QuestionId(1)]);
     }
 
+    /// SEC-1: the selected question goes at the same moment as a move key
+    /// of the human. The monitor selects the next question by itself, and
+    /// the move key takes the selection one place further, to a question
+    /// that the human did not read. The answer key must not answer it.
+    #[test]
+    fn a_move_just_after_the_selection_moved_by_itself_confirms_nothing() {
+        let mut secret = read(3, "claude", "/h/.ssh/id_ed25519", "/h/.ssh");
+        secret.ask.class = Class::Sensitive(Sensitive::Credential);
+        secret.ask.menu.truncate(1);
+        let mut m = model_with(vec![
+            read(1, "cargo", "/h/r/a", "/h/r"),
+            read(2, "node", "/h/s/b", "/h/s"),
+            secret,
+        ]);
+        m.key(Key::Enter);
+        // The human presses `j` to go to question 2, but question 1 goes
+        // first: the monitor selects 2, and the key moves on to 3.
+        m.apply(verdict(1, Scope::Run));
+        m.key(Key::Down);
+        assert_eq!(m.selected().map(|q| q.id.0), Some(3));
+        assert!(answered(&m.key(Key::Char('a'))).is_empty());
+    }
+
     /// SEC-9: a group deny decides only the questions that the group
     /// shows. A deny of a read also refuses a write (RU-2): when the target
     /// of the group resolves an open write question, each member gets an
@@ -1111,6 +1163,21 @@ pub(crate) mod tests {
         }
         // An allow of the same group still sends one answer.
         assert_eq!(answered(&m.key(Key::Char('A'))), [QuestionId(1)]);
+        // A write on the path of a member: the exact deny of that member
+        // resolves it too, so nothing goes, and the status says why.
+        let mut write = read(6, "cargo", "/h/r/a", "/h/r");
+        write.ask.request = Request::File {
+            kind: FileKind::Write,
+            path: path("/h/r/a"),
+        };
+        m.apply(Message::Question(write));
+        m.key(Key::Enter);
+        assert!(answered(&m.key(Key::Char('D'))).is_empty());
+        assert!(
+            m.status().is_some_and(|s| s.contains("outside the group")),
+            "{:?}",
+            m.status()
+        );
     }
 
     #[test]

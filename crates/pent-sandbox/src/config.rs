@@ -154,14 +154,15 @@ pub trait AccessDecider: Send + Sync + std::fmt::Debug {
         false
     }
 
-    /// Return true if a directory at `dir` can carry a name of the guard
-    /// list that its own class does not show: `dir` is inside a directory
-    /// whose rule matches file names at any depth (`*.pth` in
-    /// `~/.local/lib`). The FUSE server gives `EXDEV` to a rename of a
-    /// directory from or to such a place, so a tool copies each file, and
-    /// each one asks as itself. The default knows no class and says true.
-    fn moves_guard(&self, dir: &std::path::Path) -> bool {
-        let _ = dir; // The default knows no class, so it needs no path.
+    /// Return true if a directory that moves from `from` to `to` can carry
+    /// a name of the guard list that its own class does not show: the two
+    /// places are not inside the same directories whose rules match file
+    /// names at any depth (`*.pth` in `~/.local/lib`). The FUSE server
+    /// gives `EXDEV` to such a rename of a directory, so a tool copies each
+    /// file, and each one asks as itself. The default knows no class and
+    /// says true.
+    fn moves_guard(&self, from: &std::path::Path, to: &std::path::Path) -> bool {
+        let _ = (from, to); // The default knows no class, so it needs no path.
         true
     }
 

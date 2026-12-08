@@ -475,6 +475,23 @@ each one makes git on the host run code of the program:
   writable.
 - A repository that the program makes during the run has no guard.
 
+The review of the fixes (`origin/next..HEAD` after `89b7d0f`) found four
+more ways:
+
+- The files that the config names are normal files of the workspace:
+  `core.hooksPath = .husky/_` (husky does this) or `[include] path = ...`.
+  The program changes the hooks or the included config, not `.git/config`.
+- A repository below the workspace (`-w ~/src` with many clones, a vendored
+  clone) gets no guard: pent looks only up from the working directory and
+  from the workspace.
+- When `.git/hooks` or `.git/config` is a symbolic link, the read-only bind
+  lands on the target of the link. The program removes the link in the
+  pinned git directory and makes a new `hooks` directory.
+- The guard writes an empty `hooks` directory and an empty `config` file in
+  a repository of the host when they are missing, also without `-w` and
+  also in a repository that the run does not use (a `~/.git` of
+  dotfiles).
+
 A full fix is hard, because git must still write its objects, its refs
 and its index inside `.git`. A fix needs a decision of the user: for
 example a guard of each file of `.git` that git reads as a setting (a
