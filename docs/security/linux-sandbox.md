@@ -19,7 +19,7 @@ message when the sandbox or `python3` is not available.
 |----|----------|--------|-------|------|
 | LS-1 | High | The child connects to a path Unix socket outside its profile. | Fixed | `test_unix_socket_connect_outside_the_rules` |
 | LS-2 | Low | The child reads and changes host files under `/tmp`. | Fixed | `test_tmp_not_shared_with_host` |
-| LS-3 | Medium | The child reads the command line of a host process. | Fixed on a host; absent in a container, with a warning (the end of the orphans holds there too since step 9.6) | `test_proc_cmdline_of_host_process_denied`, `no_orphan_outlives_the_command_without_a_pid_namespace` |
+| LS-3 | Medium | The child reads the command line of a host process. | Fixed on a host; absent in a container, with a warning (the end of the orphans holds there too since step 9.6) | `test_proc_cmdline_of_host_process_denied`, `no_orphan_outlives_the_command_without_a_pid_namespace`, `the_stub_reaps_the_orphans_that_end_during_the_run`, `a_request_to_end_kills_the_command_and_the_orphans`, `the_death_of_pent_ends_the_orphans_without_a_pid_namespace`, `the_end_of_the_orphans_stops_at_the_deadline` |
 | LS-4 | Low | The child reads and changes the shared memory of the host in `/dev/shm`, when a rule gives `/dev/shm`. | Fixed (step 4.1) | `test_dev_shm_is_private` |
 | LS-5 | Low | The child reads `/etc/machine-id`, a fixed identifier of the machine (and its copy in `/var/lib/dbus`, when a rule gives it). | Fixed (step 4.1) | `test_machine_id_is_random_for_each_run` |
 | LS-7 | Medium | The child reads and writes the working directory with no flag and no rule. | Fixed (step 4.2) | `test_the_workspace_is_in_the_base_only_with_the_flag` |
@@ -240,9 +240,14 @@ What this changes, and how pent keeps it correct:
   handler for them and passes them on. The terminal sends `SIGINT`, `SIGQUIT`
   and `SIGWINCH` to the whole process group; a process group holds its
   members across a PID namespace, so the command gets these signals directly
-  and needs no relay.
+  and needs no relay. A `SIGTERM` that carries the value of
+  `pent_sandbox::request_end` (`sigqueue(3)`) is different: the supervisor
+  sends `SIGKILL` in its place. Pent sends this request when a session ends
+  early (`SessionCleanup`); the outer stub then kills PID 1, and the kernel
+  ends the namespace.
 - **`PR_SET_PDEATHSIG`.** `fork` clears it, so each step sets it again. Pent
-  dies, the stub gets `SIGKILL`, PID 1 gets `SIGKILL` (a signal from an
+  dies, the stub gets `SIGKILL` (the stub of a run with no PID namespace
+  gets `SIGTERM`; see LS-3 below), PID 1 gets `SIGKILL` (a signal from an
   ancestor namespace is forced, and a forced `SIGKILL` reaches the init of a
   namespace), and the kernel then ends the whole namespace.
 - **The seccomp supervisor.** `SECCOMP_IOCTL_NOTIF_RECV` gives the PID in
@@ -340,10 +345,44 @@ command exits, the stub sends `SIGKILL` to each child that its list names
 Only the stub reaps its children, so a listed PID cannot go to another
 process before its kill, and the stub never calls `kill(0)` or
 `kill(-1)`. Without FUSE areas the stub stays in the user namespace of
-pent, so the walk of the context of a question stops at it (RN-31). If
-pent itself gets `SIGKILL`, the stub dies too, and then an orphan goes to
-the init of the container; with a PID namespace the kernel ends it in that
-case. One property of this finding does not hold:
+pent, so the walk of the context of a question stops at it (RN-31).
+
+These rules keep the end of the orphans correct:
+
+- **The reaping during the run.** An orphan that ends during the run is a
+  zombie of the stub, and each zombie holds a PID (`pids.max`,
+  `RLIMIT_NPROC`). Without FUSE areas the stub waits with
+  `waitpid(-1)` and reaps each child at once. With FUSE areas it serves the
+  grafts in a poll loop; the loop wakes at least one time in 250 ms, and the
+  stub then reaps each finished child that is not the command
+  (`waitid(WNOWAIT)`, then `waitpid`). It does not reap the command there:
+  the status of the command is the status of the run.
+- **The death of pent.** The parent-death signal of the stub is `SIGTERM`,
+  not `SIGKILL`. When pent dies, the handler of the stub sees that its
+  parent changed, sends `SIGKILL` to the command, and the stub then ends
+  the orphans and exits. Each other `SIGTERM` goes on to the command, so
+  that `kill -TERM` of pent still lets the command stop in its own way.
+- **An early end of the session.** When a session ends early,
+  `SessionCleanup` sends the request of `pent_sandbox::request_end` (a
+  `SIGTERM` with a value) and waits at most 2 s for the child. The stub
+  sends `SIGKILL` to the command and ends the orphans. Pent sends `SIGKILL`
+  to the child only when it is still there after the 2 s.
+- **The deadline.** After the first `SIGKILL`, the stub waits at most 5 s
+  for its children (`WNOHANG`, a pause of 10 ms between two reads). A
+  process in an uninterruptible sleep does not die before its sleep ends.
+  When the deadline passes, the stub writes one line that gives the number
+  of children that are left, and it ends like the command.
+
+**The limit.** On a kernel with Landlock ABI below 6 there is no signal
+scope, so the program can send `SIGKILL` to the stub (`kill -9` of its
+parent). No process can catch `SIGKILL`: the stub dies before it ends the
+orphans, the command dies from its own parent-death signal, and each other
+process of the tree goes to the init of the container and can outlive the
+run. A `SIGKILL` from outside the sandbox to the stub has the same effect.
+With a PID namespace the kernel ends the namespace in that case, and with
+Landlock ABI 6 or later the program cannot send a signal to the stub.
+
+One property of this finding does not hold:
 
 - The command sees each process of the container and reads
   `/proc/<pid>/cmdline` of a neighbour.
@@ -353,7 +392,25 @@ runs without the PID namespace (a switch that only the tests of the crate
 can set), with and without FUSE areas, with a background child and with a
 double fork. It checks that the exit status passes through, that the stub
 is the parent of the command, and that no background process writes its
-file after the run.
+file after the run. More tests of the same switch:
+
+- `the_stub_reaps_the_orphans_that_end_during_the_run`: the command leaves
+  40 orphans that end after 0.5 s, and the test reads `/proc/<pid>/stat` of
+  each child of the stub. It expects no zombie while the command still runs,
+  with and without FUSE areas.
+- `a_request_to_end_kills_the_command_and_the_orphans`: the command ignores
+  `SIGTERM`. A plain `SIGTERM` does not end the run; the request of
+  `request_end` ends it with `SIGKILL`, and no background process writes its
+  file after the end. The test also runs with a PID namespace.
+- `the_death_of_pent_ends_the_orphans_without_a_pid_namespace`: a child
+  process of the test plays pent and starts the session, and the test kills
+  it with `SIGKILL`. The command and its background process must die.
+- `the_end_of_the_orphans_stops_at_the_deadline` and the other unit tests of
+  `end_tree` drive a model of the tree: a stuck child ends the loop at the
+  deadline, and each level of a tree comes up and dies.
+- `commands::session::tests::the_cleanup_kills_a_child_that_stays_after_the_grace`
+  and `the_cleanup_asks_the_child_to_end_first` (crate `pent`) check the
+  grace of `SessionCleanup`.
 
 **The evidence.** `hidden_proc_paths` reads the layout of the host from the
 content of `/proc/self/mountinfo`, and the unit tests give it the layout of

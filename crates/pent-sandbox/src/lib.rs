@@ -78,7 +78,7 @@ pub fn default_fuse_areas(home: Option<&std::path::Path>) -> Vec<std::path::Path
     linux::default_fuse_areas(home)
 }
 #[cfg(target_os = "linux")]
-pub use linux::{proc_isolation, ProcDenial, ProcIsolation};
+pub use linux::{proc_isolation, request_end, ProcDenial, ProcIsolation};
 #[cfg(target_os = "linux")]
 pub use linux_proxynet::{child_proxy_addr, ProxyListeners, CHILD_DNS_PORT, CHILD_PROXY_PORT};
 pub use pent_settings::{Mount, NetworkMode, SandboxPaths, SandboxSettings};
@@ -129,7 +129,8 @@ pub enum SandboxError {
 /// Spawn a command in a sandbox, returning a [`SandboxChild`] handle.
 ///
 /// On Linux, the child gets `PR_SET_PDEATHSIG(SIGKILL)`: it dies when pent
-/// dies. The kernel sends this signal when the *thread* that called `fork`
+/// dies. The stub of a session with no PID namespace gets `SIGTERM` in
+/// its place: it kills the command and ends the orphans before it exits. The kernel sends this signal when the *thread* that called `fork`
 /// exits. Thus call this function on a thread that lives as long as the
 /// child (for example the main thread), not on a short-lived worker thread.
 /// File descriptors from 3 up do not pass to the child.

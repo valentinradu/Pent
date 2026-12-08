@@ -2783,7 +2783,7 @@ pub(crate) mod tests {
     /// After the setting, a buffer of the size of a reader of `fuser`
     /// comes from its own mapping, also after the free of an earlier one:
     /// glibc gives a mapped block a usable size that is a whole number of
-    /// pages less its 16 bytes of header.
+    /// pages less its header of two words (16 bytes on a 64-bit target).
     #[cfg(target_env = "gnu")]
     #[test]
     fn a_large_buffer_keeps_its_own_mapping_after_a_free() {
@@ -2795,7 +2795,8 @@ pub(crate) mod tests {
             // of glibc), and the buffer lives until after the call.
             // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
             let usable = unsafe { libc::malloc_usable_size(buffer.as_ptr().cast_mut().cast()) };
-            assert_eq!(usable % 4096, 4096 - 16, "a block of a heap: {usable}");
+            let header = 2 * std::mem::size_of::<usize>();
+            assert_eq!(usable % 4096, 4096 - header, "a block of a heap: {usable}");
             drop(buffer);
         }
     }

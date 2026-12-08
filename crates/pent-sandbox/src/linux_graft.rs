@@ -746,13 +746,20 @@ fn close(fd: RawFd) {
     unsafe { libc::close(fd) };
 }
 
+/// The longest time between two calls of the `tick` of [`serve_grafts`].
+const TICK_INTERVAL_MS: libc::c_int = 250;
+
 /// Serve the graft requests on `ctl` until the process `child` ends. Runs
 /// in the helper, after `fork`, so it is async-signal-safe: it uses only
 /// raw system calls on fixed buffers.
 ///
 /// The helper becomes non-dumpable first, so that no process of the user
 /// can read its memory or its descriptors through `ptrace` or `/proc`.
-pub(crate) fn serve_grafts(ctl: RawFd, child: libc::pid_t) {
+///
+/// When `tick` is given, the helper calls it at least one time in each
+/// [`TICK_INTERVAL_MS`], also when no request comes. The stub uses it to
+/// reap its finished children while it serves.
+pub(crate) fn serve_grafts(ctl: RawFd, child: libc::pid_t, mut tick: Option<&mut dyn FnMut()>) {
     // SAFETY: prctl(2) with integer arguments only.
     // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
     unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) };
@@ -781,11 +788,18 @@ pub(crate) fn serve_grafts(ctl: RawFd, child: libc::pid_t) {
                 revents: 0,
             },
         ];
+        let timeout = if tick.is_some() { TICK_INTERVAL_MS } else { -1 };
         // SAFETY: `fds` is a valid array of two entries.
         // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
-        let n = unsafe { libc::poll(fds.as_mut_ptr(), 2, -1) };
+        let n = unsafe { libc::poll(fds.as_mut_ptr(), 2, timeout) };
+        // Read the error before the tick, which can change `errno`.
+        let interrupted =
+            n < 0 && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted;
+        if let Some(tick) = tick.as_mut() {
+            tick();
+        }
         if n < 0 {
-            if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
+            if interrupted {
                 continue;
             }
             break;

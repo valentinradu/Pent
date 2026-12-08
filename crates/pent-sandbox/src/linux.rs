@@ -1368,14 +1368,92 @@ static SUPERVISED_PID: AtomicI32 = AtomicI32::new(0);
 const FORWARDED_SIGNALS: [libc::c_int; 4] =
     [libc::SIGTERM, libc::SIGHUP, libc::SIGUSR1, libc::SIGUSR2];
 
-/// Pass the signal to the supervised process. Async-signal-safe.
-extern "C" fn forward_signal(sig: libc::c_int) {
-    let pid = SUPERVISED_PID.load(Ordering::Relaxed);
-    if pid > 0 {
-        // SAFETY: kill(2) with integer arguments only.
-        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
-        unsafe { libc::kill(pid, sig) };
+/// The parent of the stub of a session with no PID namespace, or 0 in
+/// each other supervisor. The handler of `SIGTERM` compares it with
+/// `getppid()`: see [`forward_signal`].
+static STUB_PARENT: AtomicI32 = AtomicI32::new(0);
+
+/// The value that marks a `SIGTERM` of [`request_end`].
+const END_REQUEST: usize = 0x7065_6e74;
+
+/// Ask the sandbox child `pid` to end the session now.
+///
+/// The call sends `SIGTERM` with a value (`sigqueue(3)`). A supervisor of
+/// pent then sends `SIGKILL` to the command, and the stub of a session
+/// with no PID namespace ends each orphan before it exits. A child with no
+/// supervisor (a run without enforcement) gets a plain `SIGTERM`.
+///
+/// # Errors
+/// Returns the OS error of `sigqueue(3)`, for example `ESRCH` when the
+/// child is gone.
+pub fn request_end(pid: u32) -> std::io::Result<()> {
+    let pid =
+        libc::pid_t::try_from(pid).map_err(|_| std::io::Error::from_raw_os_error(libc::ESRCH))?;
+    let value = libc::sigval {
+        sival_ptr: END_REQUEST as *mut libc::c_void,
+    };
+    // SAFETY: sigqueue(3) with integer arguments and a value that carries
+    // no pointer to memory.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+    if unsafe { libc::sigqueue(pid, libc::SIGTERM, value) } != 0 {
+        return Err(std::io::Error::last_os_error());
     }
+    Ok(())
+}
+
+/// Pass the signal to the supervised process. Async-signal-safe.
+///
+/// A `SIGTERM` that must end the session sends `SIGKILL` instead: a
+/// `SIGTERM` of [`request_end`], or the parent-death signal of the stub of
+/// a session with no PID namespace (its parent is then not
+/// [`STUB_PARENT`]). Each other `SIGTERM` goes on as it is, so that the
+/// command can stop in its own way.
+extern "C" fn forward_signal(
+    sig: libc::c_int,
+    info: *mut libc::siginfo_t,
+    _context: *mut libc::c_void,
+) {
+    let pid = SUPERVISED_PID.load(Ordering::Relaxed);
+    if pid <= 0 {
+        return;
+    }
+    // SAFETY: `__errno_location` gives the `errno` of this thread. The
+    // handler keeps the value of the code that it interrupts.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+    let saved_errno = unsafe { *libc::__errno_location() };
+    let mut send = sig;
+    if sig == libc::SIGTERM && (is_end_request(info) || stub_parent_gone()) {
+        send = libc::SIGKILL;
+    }
+    // SAFETY: kill(2) with integer arguments only.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+    unsafe { libc::kill(pid, send) };
+    // SAFETY: as above.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+    unsafe { *libc::__errno_location() = saved_errno };
+}
+
+/// Whether `info` is the `SIGTERM` of [`request_end`]. Async-signal-safe.
+fn is_end_request(info: *const libc::siginfo_t) -> bool {
+    if info.is_null() {
+        return false;
+    }
+    // SAFETY: the kernel gives a valid `siginfo_t` to a handler with
+    // `SA_SIGINFO`. The value field holds data for `SI_QUEUE`.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+    unsafe {
+        (*info).si_code == libc::SI_QUEUE && (*info).si_value().sival_ptr as usize == END_REQUEST
+    }
+}
+
+/// Whether this process is the stub of a session with no PID namespace and
+/// its parent is gone: the `SIGTERM` is then its parent-death signal (see
+/// [`fork_stub`]). Async-signal-safe.
+fn stub_parent_gone() -> bool {
+    let parent = STUB_PARENT.load(Ordering::Relaxed);
+    // SAFETY: getppid(2) has no preconditions.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+    parent > 0 && unsafe { libc::getppid() } != parent
 }
 
 /// Install [`forward_signal`] for each signal of [`FORWARDED_SIGNALS`].
@@ -1387,7 +1465,7 @@ fn install_signal_forwarders() {
         // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
         let mut act: libc::sigaction = unsafe { std::mem::zeroed() };
         act.sa_sigaction = forward_signal as *const () as usize;
-        act.sa_flags = libc::SA_RESTART;
+        act.sa_flags = libc::SA_RESTART | libc::SA_SIGINFO;
         // SAFETY: `act` is a valid, writable structure, and then a valid
         // structure that sigaction(2) reads.
         // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
@@ -1533,7 +1611,9 @@ fn read_all_fd(fd: libc::c_int, buf: &mut [u8]) -> usize {
 /// Async-signal-safe; it never returns.
 fn supervise_outer(init: libc::pid_t, status_fd: libc::c_int, grafts: Option<libc::c_int>) -> ! {
     if let Some(ctl) = grafts {
-        serve_grafts_for(ctl, init);
+        // PID 1 of the namespace is the one child of this supervisor: the
+        // orphans of the session go to PID 1, so no zombie stays here.
+        serve_grafts_for(ctl, init, Reap::OnlyAtEnd);
     }
     let status = wait_and_reap(init);
     let mut buf = [0u8; 4];
@@ -1543,13 +1623,72 @@ fn supervise_outer(init: libc::pid_t, status_fd: libc::c_int, grafts: Option<lib
     exit_like(status)
 }
 
+/// When a supervisor that serves the grafts reaps its other children.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Reap {
+    /// While it serves: the stub with no PID namespace is a subreaper, and
+    /// each orphan that ends during the run is a zombie of the stub.
+    WhileServing,
+    /// Only after `child` ends: the supervisor has no other child.
+    OnlyAtEnd,
+}
+
 /// Serve the graft requests of pent until `child` ends; see
 /// `linux_graft.rs`. The signals of pent reach `child` meanwhile.
 /// Async-signal-safe.
-fn serve_grafts_for(ctl: libc::c_int, child: libc::pid_t) {
+fn serve_grafts_for(ctl: libc::c_int, child: libc::pid_t, reap: Reap) {
     SUPERVISED_PID.store(child, Ordering::Relaxed);
     install_signal_forwarders();
-    crate::linux_graft::serve_grafts(ctl, child);
+    match reap {
+        Reap::WhileServing => {
+            let mut tick = || reap_finished_except(child);
+            crate::linux_graft::serve_grafts(ctl, child, Some(&mut tick));
+        }
+        Reap::OnlyAtEnd => crate::linux_graft::serve_grafts(ctl, child, None),
+    }
+}
+
+/// The most children that one call of [`reap_finished_except`] reaps. A
+/// tree that makes zombies as fast as the stub reaps them must not stop
+/// the service of the grafts.
+const MAX_REAPS_PER_TICK: usize = 1024;
+
+/// Reap each finished child of this process, but not `command`: the
+/// status of the command is the status of the run, and `wait_and_reap`
+/// takes it. Async-signal-safe.
+///
+/// `waitid(WNOWAIT)` names a finished child and leaves it a zombie. Only a
+/// child that is not `command` is then reaped. When the finished child is
+/// `command`, the call stops: the service ends soon, and `wait_and_reap`
+/// reaps the rest.
+fn reap_finished_except(command: libc::pid_t) {
+    for _ in 0..MAX_REAPS_PER_TICK {
+        // SAFETY: a zeroed `siginfo_t` is valid. With `WNOHANG`, waitid(2)
+        // leaves `si_pid` at 0 when no child has finished.
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+        // SAFETY: waitid(2) on the children of this process, with a
+        // writable `siginfo_t`.
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+        let ret = unsafe {
+            libc::waitid(
+                libc::P_ALL,
+                0,
+                &raw mut info,
+                libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
+            )
+        };
+        // SAFETY: waitid(2) filled `info`, or left it zeroed.
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+        let pid = unsafe { info.si_pid() };
+        if ret != 0 || pid <= 0 || pid == command {
+            return;
+        }
+        // SAFETY: waitpid(2) on a finished child of this process, with no
+        // status.
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+        unsafe { libc::waitpid(pid, std::ptr::null_mut(), libc::WNOHANG) };
+    }
 }
 
 /// What the sandbox does with an orphan of the command.
@@ -1567,10 +1706,19 @@ pub(crate) enum Orphans {
 /// process, so the file names each child of the process.
 const CHILDREN_FILE: &CStr = c"/proc/thread-self/children";
 
-/// The maximum number of rounds of [`end_orphans`]. A killed process
-/// cannot fork again, so each round takes one level of the tree away. Only
-/// a tree that adds levels as fast as the stub ends them reaches the limit.
-const MAX_ORPHAN_ROUNDS: usize = 4096;
+/// The time that [`end_orphans`] waits for the orphans after the first
+/// `SIGKILL`. A process in an uninterruptible sleep does not die before
+/// its sleep ends, and the run must not wait for it without end.
+const ORPHAN_DEADLINE: libc::timespec = libc::timespec {
+    tv_sec: 5,
+    tv_nsec: 0,
+};
+
+/// The pause between two reads of the children list in [`end_orphans`].
+const ORPHAN_POLL: libc::timespec = libc::timespec {
+    tv_sec: 0,
+    tv_nsec: 10_000_000,
+};
 
 /// Make this process a child subreaper, and open the children list of this
 /// thread. Async-signal-safe.
@@ -1627,68 +1775,224 @@ fn child_pids(list: &[u8]) -> impl Iterator<Item = libc::pid_t> + '_ {
         .filter(|pid| *pid > 0)
 }
 
+/// The steps of [`end_tree`]. The stub does them with system calls
+/// ([`StubTree`]); a test drives a model of a tree.
+trait OrphanTree {
+    /// Read the children list into `buf` and return the number of bytes.
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize>;
+    /// Send `SIGKILL` to the child `pid`.
+    fn kill(&mut self, pid: libc::pid_t);
+    /// Reap the child `pid` when it has ended. Returns true when it is
+    /// reaped. Never blocks.
+    fn reap(&mut self, pid: libc::pid_t) -> bool;
+    /// Whether the deadline has passed.
+    fn expired(&mut self) -> bool;
+    /// Wait a short time before the next read.
+    fn pause(&mut self);
+}
+
+/// The result of [`end_tree`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OrphanEnd {
+    /// The children list is empty.
+    Done,
+    /// The children list cannot be read.
+    ReadFailed,
+    /// The deadline passed. The value is the number of children in the
+    /// last list.
+    Left(usize),
+}
+
+/// End each child in the children list of `tree`. Async-signal-safe: no
+/// allocation, one buffer on the stack.
+///
+/// Each loop reads the list, sends `SIGKILL` to each child in it, and
+/// reaps each child that has ended. A child of a killed process then comes
+/// up to the stub, and a later loop gets it. The loop ends when the list is
+/// empty, or when the deadline passes: a child in an uninterruptible sleep
+/// does not die, and a tree can fork as fast as the stub kills.
+///
+/// Each `kill` and each `reap` names a PID of the list that this loop
+/// read, and the kills come before the reaps. Thus no PID that the loop
+/// reaped gets a signal later.
+fn end_tree(tree: &mut impl OrphanTree) -> OrphanEnd {
+    let mut buf = [0u8; 4096];
+    loop {
+        let n = match tree.read(&mut buf) {
+            Ok(n) => n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => return OrphanEnd::ReadFailed,
+        };
+        let list = buf.get(..n).unwrap_or_default();
+        let count = child_pids(list).count();
+        if count == 0 {
+            return OrphanEnd::Done;
+        }
+        if tree.expired() {
+            return OrphanEnd::Left(count);
+        }
+        for pid in child_pids(list) {
+            tree.kill(pid);
+        }
+        let mut reaped = 0usize;
+        for pid in child_pids(list) {
+            if tree.reap(pid) {
+                reaped = reaped.saturating_add(1);
+            }
+        }
+        if reaped < count {
+            tree.pause();
+        }
+    }
+}
+
+/// The children of the stub, with real system calls. Async-signal-safe.
+struct StubTree {
+    /// The children list; see [`become_subreaper`].
+    fd: libc::c_int,
+    /// The end of the wait, on `CLOCK_MONOTONIC`.
+    deadline: libc::timespec,
+}
+
+impl StubTree {
+    /// The tree of the list `fd`, with the deadline [`ORPHAN_DEADLINE`]
+    /// from now.
+    fn new(fd: libc::c_int) -> Self {
+        let now = monotonic_now();
+        Self {
+            fd,
+            deadline: libc::timespec {
+                tv_sec: now.tv_sec.saturating_add(ORPHAN_DEADLINE.tv_sec),
+                tv_nsec: now.tv_nsec,
+            },
+        }
+    }
+}
+
+/// The time of `CLOCK_MONOTONIC`. Async-signal-safe.
+fn monotonic_now() -> libc::timespec {
+    let mut now = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: clock_gettime(2) writes into a valid `timespec`. It cannot
+    // fail for `CLOCK_MONOTONIC` and a valid pointer.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+    unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &raw mut now) };
+    now
+}
+
+impl OrphanTree for StubTree {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        // SAFETY: `buf` is a valid, writable buffer of `buf.len()` bytes.
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+        let n = unsafe { libc::pread(self.fd, buf.as_mut_ptr().cast(), buf.len(), 0) };
+        if n < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(n.unsigned_abs())
+    }
+
+    fn kill(&mut self, pid: libc::pid_t) {
+        // SAFETY: kill(2) with integer arguments only; `pid` is a child of
+        // this process (see `end_orphans`).
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+        unsafe { libc::kill(pid, libc::SIGKILL) };
+    }
+
+    fn reap(&mut self, pid: libc::pid_t) -> bool {
+        // SAFETY: waitpid(2) on a child of this process, with no status.
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+        let done = unsafe { libc::waitpid(pid, std::ptr::null_mut(), libc::WNOHANG) };
+        // A negative value with `ECHILD` also says that the child is gone.
+        done == pid
+            || (done < 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ECHILD))
+    }
+
+    fn expired(&mut self) -> bool {
+        let now = monotonic_now();
+        (now.tv_sec, now.tv_nsec) >= (self.deadline.tv_sec, self.deadline.tv_nsec)
+    }
+
+    fn pause(&mut self) {
+        let pause = ORPHAN_POLL;
+        // SAFETY: nanosleep(2) reads a valid `timespec`; an early end by a
+        // signal only makes the pause shorter.
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+        unsafe { libc::nanosleep(&raw const pause, std::ptr::null_mut()) };
+    }
+}
+
+/// Write `n` in decimal digits at the end of `buf`, and return the digits.
+/// No allocation.
+fn decimal(mut n: usize, buf: &mut [u8; 20]) -> &[u8] {
+    let mut start = buf.len();
+    while let Some(next) = start.checked_sub(1) {
+        start = next;
+        if let Some(slot) = buf.get_mut(start) {
+            // `n % 10` is below 10, so the cast keeps the value.
+            #[allow(clippy::cast_possible_truncation)]
+            {
+                *slot = b'0'.saturating_add((n % 10) as u8);
+            }
+        }
+        n /= 10;
+        if n == 0 {
+            break;
+        }
+    }
+    buf.get(start..).unwrap_or_default()
+}
+
+/// Write the line that names the children that did not end in time.
+/// Async-signal-safe.
+fn write_orphans_left(count: usize) {
+    const HEAD: &[u8] = b"pent: ";
+    const TAIL: &[u8] =
+        b" processes of the sandbox did not stop after SIGKILL in 5 s: they can outlive the command\n";
+    let mut digits = [0u8; 20];
+    let digits = decimal(count, &mut digits);
+    let mut line = [0u8; 160];
+    let mut len = 0usize;
+    for part in [HEAD, digits, TAIL] {
+        let end = len.saturating_add(part.len());
+        if let Some(slot) = line.get_mut(len..end) {
+            slot.copy_from_slice(part);
+            len = end;
+        }
+    }
+    // Nothing can answer a failed write to stderr.
+    let _ = write_all_fd(2, line.get(..len).unwrap_or_default());
+}
+
 /// End each process that the stub still has as a child, after the end of
 /// the command. Async-signal-safe.
 ///
 /// Each orphan of the tree is a child of the stub (the stub is a
-/// subreaper), or a child of a subreaper in the tree. Each round reads
-/// the children list, sends `SIGKILL` to each child in it, and reaps each
-/// one. A child of a killed process then comes up to the stub, and the
-/// next round gets it. The loop ends when the list is empty.
+/// subreaper), or a child of a subreaper in the tree. [`end_tree`] kills
+/// and reaps them until the list is empty or [`ORPHAN_DEADLINE`] passes.
+/// After the deadline the stub writes one line and ends like the command.
 ///
 /// Why each PID is a process of the tree: a child stays a child of the
 /// stub until the stub reaps it, also as a zombie, and the kernel does not
 /// give its PID to another process before that. Only the stub reaps its
 /// children (`SIGCHLD` has the default action, see [`fork_stub`]), and it
-/// reaps a listed child only after the kill. Thus each `kill` reaches a
-/// child of the stub.
+/// reaps a listed child only after the kill. During the run it reaps only
+/// a child that has ended, and it sends no signal then (see
+/// [`reap_finished_except`]). Thus each `kill` reaches a child of the stub.
 fn end_orphans(children: Option<libc::c_int>) {
     // The command is gone. A forwarded signal must not reach its old PID.
     SUPERVISED_PID.store(0, Ordering::Relaxed);
     let Some(fd) = children else {
         return;
     };
-    let mut buf = [0u8; 4096];
-    for _ in 0..MAX_ORPHAN_ROUNDS {
-        // SAFETY: `buf` is a valid, writable buffer of `buf.len()` bytes.
-        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
-        let n = unsafe { libc::pread(fd, buf.as_mut_ptr().cast(), buf.len(), 0) };
-        if n < 0 {
-            if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
-                continue;
-            }
-            write_stderr_static(
-                b"pent: the sandbox cannot read its children: a background process can outlive the command\n",
-            );
-            return;
-        }
-        let list = buf.get(..n.unsigned_abs()).unwrap_or_default();
-        if child_pids(list).next().is_none() {
-            return;
-        }
-        for pid in child_pids(list) {
-            // SAFETY: kill(2) with integer arguments only; `pid` is a child
-            // of this process (see above).
-            // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
-            unsafe { libc::kill(pid, libc::SIGKILL) };
-        }
-        for pid in child_pids(list) {
-            loop {
-                // SAFETY: waitpid(2) on a child of this process, with no
-                // status.
-                // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
-                let done = unsafe { libc::waitpid(pid, std::ptr::null_mut(), 0) };
-                if done >= 0
-                    || std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted
-                {
-                    break;
-                }
-            }
-        }
+    match end_tree(&mut StubTree::new(fd)) {
+        OrphanEnd::Done => {}
+        OrphanEnd::ReadFailed => write_stderr_static(
+            b"pent: the sandbox cannot read its children: a background process can outlive the command\n",
+        ),
+        OrphanEnd::Left(count) => write_orphans_left(count),
     }
-    write_stderr_static(
-        b"pent: a process of the sandbox still forks: a background process can outlive the command\n",
-    );
 }
 
 /// Make the stub of a session with no PID namespace: the caller stays as
@@ -1700,9 +2004,16 @@ fn end_orphans(children: Option<libc::c_int>) {
 /// nested user namespace of the command. Thus the walk up the parents of a
 /// question never takes the stub. It is a child subreaper (see
 /// [`become_subreaper`]), it serves the grafts when the session has FUSE
-/// areas (`grafts`), it passes the signals and the status of the command,
-/// and it ends each orphan of the tree when the command exits (see
-/// [`end_orphans`]). It ends like the command.
+/// areas (`grafts`) and reaps each orphan that ends meanwhile, it passes
+/// the signals and the status of the command, and it ends each orphan of
+/// the tree when the command exits (see [`end_orphans`]). It ends like the
+/// command.
+///
+/// The parent-death signal of the stub is `SIGTERM`, not `SIGKILL`: when
+/// pent dies, the handler sends `SIGKILL` to the command (see
+/// [`forward_signal`]), and the stub then ends the orphans. A `SIGKILL`
+/// would end the stub before that, and the orphans would go to the init of
+/// the container.
 ///
 /// # Errors
 /// Returns the OS error of `fork(2)` or of `prctl(2)`.
@@ -1713,6 +2024,9 @@ fn fork_stub(grafts: Option<libc::c_int>) -> std::io::Result<()> {
     // SAFETY: signal(2) with integer arguments only.
     // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
     unsafe { libc::signal(libc::SIGCHLD, libc::SIG_DFL) };
+    // SAFETY: getppid(2) has no preconditions.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+    let parent = unsafe { libc::getppid() };
     let children = become_subreaper();
     // SAFETY: fork(2) has no preconditions. The child uses only
     // async-signal-safe calls.
@@ -1733,8 +2047,28 @@ fn fork_stub(grafts: Option<libc::c_int>) -> std::io::Result<()> {
         let keep = keep.get_mut(..kept).unwrap_or_default();
         keep.sort_unstable();
         close_inherited_fds(keep);
+        SUPERVISED_PID.store(command, Ordering::Relaxed);
+        STUB_PARENT.store(parent, Ordering::Relaxed);
+        install_signal_forwarders();
+        // The old parent-death signal (`SIGKILL`) holds until this call, so
+        // the stub has a parent-death signal at each moment.
+        // SAFETY: prctl(2) with integer arguments only.
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+        if unsafe { libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM, 0, 0, 0) } != 0 {
+            write_stderr_static(b"pent: prctl(PR_SET_PDEATHSIG) failed in the stub\n");
+        }
+        // A second guard, as in `ChildPlan::run`: when pent is already gone,
+        // no parent-death signal comes after the call above.
+        // SAFETY: getppid(2) has no preconditions.
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+        if unsafe { libc::getppid() } != parent {
+            // SAFETY: kill(2) with integer arguments only; `command` is a
+            // child of this process that nobody reaped.
+            // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+            unsafe { libc::kill(command, libc::SIGKILL) };
+        }
         if let Some(ctl) = grafts {
-            serve_grafts_for(ctl, command);
+            serve_grafts_for(ctl, command, Reap::WhileServing);
         }
         let status = wait_and_reap(command);
         end_orphans(children);
@@ -4839,6 +5173,138 @@ mod tests {
         assert_eq!(pids(b"  4  "), [4]);
     }
 
+    /// A model of the children of the stub for [`end_tree`]. A process
+    /// dies one reap after its kill, unless it is `stuck` (an
+    /// uninterruptible sleep). When it dies, its own children come up to
+    /// the stub.
+    #[derive(Default)]
+    struct ModelTree {
+        children: Vec<libc::pid_t>,
+        killed: Vec<libc::pid_t>,
+        reaped: Vec<libc::pid_t>,
+        stuck: Vec<libc::pid_t>,
+        /// The children of each process: they come up when it dies.
+        below: Vec<(libc::pid_t, Vec<libc::pid_t>)>,
+        /// The number of `expired` calls that answer false.
+        time_left: usize,
+        pauses: usize,
+        read_error: bool,
+    }
+
+    impl OrphanTree for ModelTree {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            if self.read_error {
+                return Err(std::io::Error::from_raw_os_error(libc::EIO));
+            }
+            let text: String = self.children.iter().map(|p| format!("{p} ")).collect();
+            let bytes = text.as_bytes();
+            let n = bytes.len().min(buf.len());
+            buf[..n].copy_from_slice(&bytes[..n]);
+            Ok(n)
+        }
+
+        fn kill(&mut self, pid: libc::pid_t) {
+            assert!(
+                self.children.contains(&pid),
+                "a kill of {pid}, which is no child"
+            );
+            self.killed.push(pid);
+        }
+
+        fn reap(&mut self, pid: libc::pid_t) -> bool {
+            assert!(
+                self.children.contains(&pid),
+                "a reap of {pid}, which is no child"
+            );
+            if !self.killed.contains(&pid) || self.stuck.contains(&pid) {
+                return false;
+            }
+            self.children.retain(|p| *p != pid);
+            self.reaped.push(pid);
+            if let Some((_, below)) = self.below.iter().find(|(p, _)| *p == pid) {
+                self.children.extend(below.iter().copied());
+            }
+            true
+        }
+
+        fn expired(&mut self) -> bool {
+            match self.time_left.checked_sub(1) {
+                Some(left) => {
+                    self.time_left = left;
+                    false
+                }
+                None => true,
+            }
+        }
+
+        fn pause(&mut self) {
+            self.pauses += 1;
+            assert!(self.pauses < 10_000, "end_tree waits without end");
+        }
+    }
+
+    /// Each level of the tree comes up to the stub and dies: the
+    /// grandchildren of a killed process too.
+    #[test]
+    fn the_end_of_the_orphans_reaches_each_level_of_the_tree() {
+        let mut tree = ModelTree {
+            children: vec![10, 11],
+            below: vec![(10, vec![20, 21]), (21, vec![30])],
+            time_left: 100,
+            ..ModelTree::default()
+        };
+        assert_eq!(end_tree(&mut tree), OrphanEnd::Done);
+        let mut reaped = tree.reaped.clone();
+        reaped.sort_unstable();
+        assert_eq!(reaped, [10, 11, 20, 21, 30]);
+        assert!(tree.children.is_empty());
+    }
+
+    /// A child that does not die (an uninterruptible sleep) does not hold
+    /// the stub without end: after the deadline, the result names the
+    /// children that are left, and each other child is reaped.
+    #[test]
+    fn the_end_of_the_orphans_stops_at_the_deadline() {
+        let mut tree = ModelTree {
+            children: vec![10, 11],
+            stuck: vec![11],
+            time_left: 50,
+            ..ModelTree::default()
+        };
+        assert_eq!(end_tree(&mut tree), OrphanEnd::Left(1));
+        assert_eq!(tree.reaped, [10]);
+        assert!(tree.killed.contains(&11));
+        assert!(tree.pauses > 0, "the loop must pause between two reads");
+    }
+
+    /// An empty list ends at once, and a list that cannot be read ends
+    /// with its own result.
+    #[test]
+    fn the_end_of_the_orphans_ends_on_an_empty_or_a_broken_list() {
+        let mut empty = ModelTree::default();
+        assert_eq!(end_tree(&mut empty), OrphanEnd::Done);
+        assert!(empty.killed.is_empty());
+        let mut broken = ModelTree {
+            children: vec![10],
+            read_error: true,
+            ..ModelTree::default()
+        };
+        assert_eq!(end_tree(&mut broken), OrphanEnd::ReadFailed);
+        assert!(broken.killed.is_empty());
+    }
+
+    #[test]
+    fn decimal_writes_the_digits_of_a_number() {
+        let mut buf = [0u8; 20];
+        assert_eq!(decimal(0, &mut buf), b"0");
+        assert_eq!(decimal(7, &mut buf), b"7");
+        assert_eq!(decimal(4096, &mut buf), b"4096");
+        assert_eq!(
+            decimal(usize::MAX, &mut buf),
+            usize::MAX.to_string().as_bytes()
+        );
+    }
+
     /// The file of a background process changes no more for `window`.
     fn quiet_for(path: &Path, window: std::time::Duration) -> bool {
         // Let the last write of a process that the stub just ended land.
@@ -4948,6 +5414,331 @@ mod tests {
             quiet_for(&beat, std::time::Duration::from_secs(3)),
             "{what}: a background process still wrote its file after the run"
         );
+        Ok(())
+    }
+
+    /// A session for a test of the stub: a workspace `ws` with the script
+    /// `beat.sh` (a background process that writes `beat` ten times in a
+    /// second, for 30 s), and an area when `with_areas` is true.
+    struct StubSession {
+        _tmp: tempfile::TempDir,
+        ws: PathBuf,
+        config: SandboxConfig,
+        env: std::collections::HashMap<String, String>,
+    }
+
+    impl StubSession {
+        fn new(with_areas: bool) -> Result<Self, Box<dyn std::error::Error>> {
+            let tmp = tempfile::tempdir()?;
+            let base = std::fs::canonicalize(tmp.path())?;
+            let (ws, area) = (base.join("ws"), base.join("area"));
+            std::fs::create_dir(&ws)?;
+            std::fs::create_dir(&area)?;
+            std::fs::write(
+                ws.join("beat.sh"),
+                "i=0\nwhile [ $i -lt 300 ]; do\n  echo $i > \"$T/beat\"\n  sleep 0.1\n  i=$((i+1))\ndone\n",
+            )?;
+            let mut env = crate::build_env(&[]);
+            env.insert("T".to_string(), ws.to_string_lossy().into_owned());
+            let mut config =
+                SandboxConfig::new(ws.clone(), crate::system_default_paths(), ws.clone())
+                    .with_env(env.clone())
+                    .with_network(NetworkMode::LocalhostOnly);
+            config.file_areas = if with_areas {
+                crate::FuseAreas::Listed(vec![area])
+            } else {
+                crate::FuseAreas::Listed(Vec::new())
+            };
+            Ok(Self {
+                _tmp: tmp,
+                ws,
+                config,
+                env,
+            })
+        }
+
+        fn spawn(&self, script: &str) -> Result<Spawned, SandboxError> {
+            let args = vec!["-c".to_string(), script.to_string()];
+            let path_dirs = crate::resolve_path_directories();
+            spawn_linux(&self.config, "sh", &args, &self.env, &path_dirs)
+        }
+    }
+
+    /// Wait until `path` exists, for at most `limit`.
+    fn wait_for_file(path: &Path, limit: std::time::Duration) -> bool {
+        let deadline = std::time::Instant::now() + limit;
+        while std::time::Instant::now() < deadline {
+            if path.exists() {
+                return true;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        path.exists()
+    }
+
+    /// The children of `parent` and the state of each (`R`, `S`, `Z`, ...),
+    /// from `/proc/<pid>/stat`. The file names the state and the parent
+    /// also for a process that is not dumpable.
+    fn children_of(parent: u32) -> Vec<(u32, char)> {
+        let Ok(dir) = std::fs::read_dir("/proc") else {
+            return Vec::new();
+        };
+        dir.filter_map(|entry| {
+            let pid: u32 = entry.ok()?.file_name().to_str()?.parse().ok()?;
+            let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+            let rest = stat.get(stat.rfind(')')?.checked_add(2)?..)?;
+            let mut fields = rest.split(' ');
+            let state = fields.next()?.chars().next()?;
+            let ppid: u32 = fields.next()?.parse().ok()?;
+            (ppid == parent).then_some((pid, state))
+        })
+        .collect()
+    }
+
+    /// Without a PID namespace, an orphan that ends during the run does not
+    /// stay a zombie of the stub: the stub reaps it also while it serves
+    /// the grafts. Each zombie would hold a PID until the end of the run.
+    #[test]
+    #[serial]
+    fn the_stub_reaps_the_orphans_that_end_during_the_run() -> TestResult {
+        if check_available().is_err() || check_user_namespaces().is_err() {
+            eprintln!("skip: no Landlock or no user namespaces");
+            return Ok(());
+        }
+        TEST_NO_PID_NAMESPACE.with(|flag| flag.set(true));
+        let result = (|| -> TestResult {
+            for with_areas in [false, true] {
+                zombie_run(with_areas)?;
+            }
+            Ok(())
+        })();
+        TEST_NO_PID_NAMESPACE.with(|flag| flag.set(false));
+        result
+    }
+
+    /// One run of [`the_stub_reaps_the_orphans_that_end_during_the_run`].
+    fn zombie_run(with_areas: bool) -> TestResult {
+        let session = StubSession::new(with_areas)?;
+        let ws = &session.ws;
+        // Each `( sleep 0.5 & )` leaves an orphan, which comes up to the
+        // stub and ends after 0.5 s. The command runs until `go` exists.
+        let script = "echo $$ > \"$T/cmd\"; i=0; \
+             while [ $i -lt 40 ]; do ( sleep 0.5 & ); i=$((i+1)); done; \
+             touch \"$T/ready\"; \
+             while [ ! -f \"$T/go\" ]; do sleep 0.05; done; exit 0";
+        let spawned = session.spawn(script)?;
+        let mut child = spawned.child;
+        let _files = spawned.files;
+        let stub = child.id();
+        let what = format!("FUSE areas: {with_areas}");
+        let check = (|| -> TestResult {
+            if !wait_for_file(&ws.join("ready"), std::time::Duration::from_secs(10)) {
+                return Err(format!("{what}: the command never got ready").into());
+            }
+            let command: u32 = std::fs::read_to_string(ws.join("cmd"))?.trim().parse()?;
+            // The positive control: the orphans are children of the stub.
+            let orphans = children_of(stub)
+                .iter()
+                .filter(|(pid, _)| *pid != command)
+                .count();
+            assert!(orphans > 0, "{what}: no orphan came up to the stub");
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            let mut zombies = usize::MAX;
+            while std::time::Instant::now() < deadline {
+                let children = children_of(stub);
+                zombies = children.iter().filter(|(_, state)| *state == 'Z').count();
+                let others = children.iter().filter(|(pid, _)| *pid != command).count();
+                if others == 0 {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            assert_eq!(zombies, 0, "{what}: the stub keeps zombies during the run");
+            assert!(
+                children_of(stub).iter().all(|(pid, _)| *pid == command),
+                "{what}: the stub still has orphans after 5 s"
+            );
+            Ok(())
+        })();
+        std::fs::write(ws.join("go"), "")?;
+        let status = child.wait()?;
+        check?;
+        assert!(
+            status.success(),
+            "{what}: the status of the command: {status:?}"
+        );
+        Ok(())
+    }
+
+    /// The `SIGTERM` of `request_end` ends the session also when the
+    /// command ignores `SIGTERM`. Without a PID namespace, the stub sends
+    /// `SIGKILL` to the command and ends each orphan before it exits. With
+    /// a PID namespace, the outer stub sends `SIGKILL` to PID 1, and the
+    /// kernel ends the namespace.
+    #[test]
+    #[serial]
+    fn a_request_to_end_kills_the_command_and_the_orphans() -> TestResult {
+        if check_available().is_err() || check_user_namespaces().is_err() {
+            eprintln!("skip: no Landlock or no user namespaces");
+            return Ok(());
+        }
+        if proc_isolation() == ProcIsolation::Private {
+            for with_areas in [false, true] {
+                end_request_run(with_areas)?;
+            }
+        } else {
+            eprintln!("skip: no PID namespace here; only the case without one runs");
+        }
+        TEST_NO_PID_NAMESPACE.with(|flag| flag.set(true));
+        let result = (|| -> TestResult {
+            for with_areas in [false, true] {
+                end_request_run(with_areas)?;
+            }
+            Ok(())
+        })();
+        TEST_NO_PID_NAMESPACE.with(|flag| flag.set(false));
+        result
+    }
+
+    /// One run of [`a_request_to_end_kills_the_command_and_the_orphans`].
+    fn end_request_run(with_areas: bool) -> TestResult {
+        use std::os::unix::process::ExitStatusExt as _;
+        let session = StubSession::new(with_areas)?;
+        let ws = &session.ws;
+        let script = "trap '' TERM; sh \"$T/beat.sh\" & \
+             while [ ! -f \"$T/beat\" ]; do sleep 0.05; done; touch \"$T/ready\"; \
+             while true; do sleep 0.1; done";
+        let spawned = session.spawn(script)?;
+        let mut child = spawned.child;
+        let _files = spawned.files;
+        let what = format!("FUSE areas: {with_areas}");
+        if !wait_for_file(&ws.join("ready"), std::time::Duration::from_secs(10)) {
+            child.kill()?;
+            child.wait()?;
+            return Err(format!("{what}: the command never got ready").into());
+        }
+        // A plain `SIGTERM` goes on to the command, which ignores it.
+        // SAFETY: kill(2) on the PID of a child that nobody reaped.
+        let pid = libc::pid_t::try_from(child.id())?;
+        unsafe { libc::kill(pid, libc::SIGTERM) };
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert!(
+            child.try_wait()?.is_none(),
+            "{what}: a plain SIGTERM ended the run"
+        );
+        crate::request_end(child.id())?;
+        let Some(status) = wait_with_limit(&mut child, std::time::Duration::from_secs(10))? else {
+            child.kill()?;
+            child.wait()?;
+            return Err(format!("{what}: the run did not end after the request").into());
+        };
+        assert_eq!(status.signal(), Some(libc::SIGKILL), "{what}: {status:?}");
+        assert!(
+            quiet_for(&ws.join("beat"), std::time::Duration::from_secs(2)),
+            "{what}: a background process still wrote its file after the end"
+        );
+        Ok(())
+    }
+
+    /// The status of `child` when it exits within `limit`, else `None`.
+    fn wait_with_limit(
+        child: &mut std::process::Child,
+        limit: std::time::Duration,
+    ) -> std::io::Result<Option<std::process::ExitStatus>> {
+        let deadline = std::time::Instant::now() + limit;
+        while std::time::Instant::now() < deadline {
+            if let Some(status) = child.try_wait()? {
+                return Ok(Some(status));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        child.try_wait()
+    }
+
+    /// The environment variable that starts
+    /// [`helper_stub_for_the_parent_death_test`] in a child process.
+    const PARENT_DEATH_DIR: &str = "PENT_TEST_PARENT_DEATH_DIR";
+
+    /// Without a PID namespace, the death of pent ends the command and its
+    /// orphans: the parent-death signal of the stub is `SIGTERM`, and the
+    /// stub ends the tree before it exits. A `SIGKILL` there would end the
+    /// stub at once, and the orphans would live on.
+    ///
+    /// The parent-death signal comes when the process of pent dies, so a
+    /// child process of the test plays pent
+    /// ([`helper_stub_for_the_parent_death_test`]), and the test kills it.
+    #[test]
+    #[serial]
+    fn the_death_of_pent_ends_the_orphans_without_a_pid_namespace() -> TestResult {
+        if check_available().is_err() || check_user_namespaces().is_err() {
+            eprintln!("skip: no Landlock or no user namespaces");
+            return Ok(());
+        }
+        for with_areas in [false, true] {
+            let tmp = tempfile::tempdir()?;
+            let dir = std::fs::canonicalize(tmp.path())?;
+            let mut pent = std::process::Command::new(std::env::current_exe()?)
+                .args([
+                    "--exact",
+                    "linux::tests::helper_stub_for_the_parent_death_test",
+                    "--ignored",
+                    "--nocapture",
+                    "--test-threads=1",
+                ])
+                .env(PARENT_DEATH_DIR, &dir)
+                // The session of the helper lives in `dir`, so the end of
+                // the test removes it.
+                .env("TMPDIR", &dir)
+                .env("PENT_TEST_WITH_AREAS", if with_areas { "1" } else { "0" })
+                .stdout(std::process::Stdio::null())
+                .spawn()?;
+            let what = format!("FUSE areas: {with_areas}");
+            let ready = wait_for_file(&dir.join("ready"), std::time::Duration::from_secs(20));
+            pent.kill()?;
+            pent.wait()?;
+            if !ready {
+                return Err(format!("{what}: the helper never got ready").into());
+            }
+            let ws = PathBuf::from(std::fs::read_to_string(dir.join("ready"))?);
+            let command: libc::pid_t = std::fs::read_to_string(ws.join("cmd"))?.trim().parse()?;
+            assert!(
+                quiet_for(&ws.join("beat"), std::time::Duration::from_secs(2)),
+                "{what}: a background process still wrote its file after the death of pent"
+            );
+            // SAFETY: kill(2) with signal 0 only asks whether the process is
+            // there.
+            let alive = unsafe { libc::kill(command, 0) } == 0;
+            assert!(!alive, "{what}: the command lives after the death of pent");
+        }
+        Ok(())
+    }
+
+    /// The part of pent in [`the_death_of_pent_ends_the_orphans_without_a_pid_namespace`].
+    /// It runs only in the child process of that test.
+    #[test]
+    #[ignore = "a helper process of another test"]
+    fn helper_stub_for_the_parent_death_test() -> TestResult {
+        let Some(dir) = std::env::var_os(PARENT_DEATH_DIR) else {
+            return Ok(());
+        };
+        let dir = PathBuf::from(dir);
+        let with_areas = std::env::var("PENT_TEST_WITH_AREAS").is_ok_and(|v| v == "1");
+        TEST_NO_PID_NAMESPACE.with(|flag| flag.set(true));
+        let session = StubSession::new(with_areas)?;
+        let ws = session.ws.clone();
+        let script = "echo $$ > \"$T/cmd\"; trap '' TERM; sh \"$T/beat.sh\" & \
+             while true; do sleep 0.1; done";
+        let spawned = session.spawn(script)?;
+        let _files = spawned.files;
+        let _child = spawned.child;
+        if wait_for_file(&ws.join("beat"), std::time::Duration::from_secs(10))
+            && wait_for_file(&ws.join("cmd"), std::time::Duration::from_secs(10))
+        {
+            std::fs::write(dir.join("ready"), ws.to_string_lossy().as_bytes())?;
+        }
+        // The test kills this process. The session must live until then.
+        std::thread::sleep(std::time::Duration::from_secs(60));
+        drop(session);
         Ok(())
     }
 

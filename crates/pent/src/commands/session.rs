@@ -394,21 +394,43 @@ pub(crate) fn exit_like_child(status: std::process::ExitStatus) -> ! {
 
 // ── Cleanup ──────────────────────────────────────────────────────────────────
 
+/// The time that the child has to end after the request of
+/// [`SessionCleanup`], before pent sends `SIGKILL`.
+const END_GRACE: Duration = Duration::from_secs(2);
+
 /// Stops the child when the session ends early.
 ///
 /// Call [`SessionCleanup::finish`] after the child exits. If the value drops
 /// before `finish` (for example on an error or during a panic), the drop
-/// kills the child.
+/// ends the child: it asks the child to end (`pent_sandbox::request_end`),
+/// and it sends `SIGKILL` only when the child is still there after
+/// [`END_GRACE`]. The request lets the stub of the sandbox kill the command
+/// and end its orphans before it exits; a `SIGKILL` at once would end the
+/// stub first, and the orphans would live on.
 pub(crate) struct SessionCleanup {
     /// The child PID while the child can still run.
     running_child: Option<u32>,
+    /// A pidfd of the child: it becomes readable when the child exits.
+    /// `None` when the kernel gives none.
+    pidfd: Option<std::os::fd::OwnedFd>,
+    /// The time between the request and the `SIGKILL`.
+    grace: Duration,
 }
 
 impl SessionCleanup {
-    /// Track the child `child_pid`.
-    pub const fn new(child_pid: u32) -> Self {
+    /// Track the child `child_pid`. Call it before anything can reap the
+    /// child, so that the pidfd names the child.
+    pub fn new(child_pid: u32) -> Self {
+        Self::with_grace(child_pid, END_GRACE)
+    }
+
+    /// Track the child `child_pid`, with `grace` between the request and
+    /// the `SIGKILL`.
+    fn with_grace(child_pid: u32, grace: Duration) -> Self {
         Self {
             running_child: Some(child_pid),
+            pidfd: open_pidfd(child_pid),
+            grace,
         }
     }
 
@@ -420,8 +442,73 @@ impl SessionCleanup {
 
 impl Drop for SessionCleanup {
     fn drop(&mut self) {
-        if let Some(pid) = self.running_child.take() {
+        let Some(pid) = self.running_child.take() else {
+            return;
+        };
+        if let Err(error) = pent_sandbox::request_end(pid) {
+            // ESRCH: the child is already gone.
+            tracing::debug!(pid, %error, "could not ask the child to end");
+        }
+        if !exits_within(self.pidfd.as_ref(), pid, self.grace) {
             send_signal(pid, libc::SIGKILL);
+        }
+    }
+}
+
+/// A pidfd of the process `pid`, or `None` when the kernel gives none.
+fn open_pidfd(pid: u32) -> Option<std::os::fd::OwnedFd> {
+    use std::os::fd::FromRawFd as _;
+    let pid = libc::pid_t::try_from(pid).ok()?;
+    // SAFETY: pidfd_open(2) takes integers.
+    let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
+    let fd = libc::c_int::try_from(fd).ok().filter(|fd| *fd >= 0)?;
+    // SAFETY: pidfd_open(2) gave a new descriptor that nothing else owns.
+    Some(unsafe { std::os::fd::OwnedFd::from_raw_fd(fd) })
+}
+
+/// Whether the child `pid` exits (also as a zombie) within `limit`.
+fn exits_within(pidfd: Option<&std::os::fd::OwnedFd>, pid: u32, limit: Duration) -> bool {
+    use std::os::fd::AsRawFd as _;
+    let deadline = std::time::Instant::now() + limit;
+    loop {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        match pidfd {
+            Some(fd) => {
+                let mut poll = libc::pollfd {
+                    fd: fd.as_raw_fd(),
+                    events: libc::POLLIN,
+                    revents: 0,
+                };
+                // Round up, so that the wait is never shorter than `limit`.
+                let ms = libc::c_int::try_from(left.as_nanos().div_ceil(1_000_000))
+                    .unwrap_or(libc::c_int::MAX);
+                // SAFETY: `poll` is one valid entry.
+                let n = unsafe { libc::poll(&raw mut poll, 1, ms) };
+                if n > 0 {
+                    return true;
+                }
+                let failed = n < 0
+                    && std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted;
+                if failed || std::time::Instant::now() >= deadline {
+                    return false;
+                }
+            }
+            None => {
+                // Without a pidfd a zombie still answers, so the wait can
+                // take all of `limit`; the `SIGKILL` then does no harm.
+                let Ok(raw) = libc::pid_t::try_from(pid) else {
+                    return true;
+                };
+                // SAFETY: kill(2) with signal 0 only asks whether the
+                // process is there.
+                if unsafe { libc::kill(raw, 0) } != 0 {
+                    return true;
+                }
+                if left.is_zero() {
+                    return false;
+                }
+                std::thread::sleep(left.min(Duration::from_millis(50)));
+            }
         }
     }
 }
@@ -441,6 +528,78 @@ pub(crate) fn is_broad_workspace(workspace: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Spawn `sh -c script`, or `None` (with a message) when there is no
+    /// `sh`.
+    fn spawn_sh(script: &str) -> Option<std::process::Child> {
+        match std::process::Command::new("sh")
+            .args(["-c", script])
+            .spawn()
+        {
+            Ok(child) => Some(child),
+            Err(error) => {
+                eprintln!("skip: no sh: {error}");
+                None
+            }
+        }
+    }
+
+    /// The drop asks the child to end first: a child that ends on
+    /// `SIGTERM` ends from it, before the grace time passes.
+    #[test]
+    fn the_cleanup_asks_the_child_to_end_first() {
+        use std::os::unix::process::ExitStatusExt as _;
+        let Some(mut child) = spawn_sh("sleep 30") else {
+            return;
+        };
+        let start = std::time::Instant::now();
+        drop(SessionCleanup::with_grace(
+            child.id(),
+            Duration::from_secs(5),
+        ));
+        let took = start.elapsed();
+        let status = child.wait();
+        assert!(
+            matches!(&status, Ok(s) if s.signal() == Some(libc::SIGTERM)),
+            "{status:?}"
+        );
+        assert!(took < Duration::from_secs(4), "the drop took {took:?}");
+    }
+
+    /// A child that ignores `SIGTERM` gets `SIGKILL` after the grace time,
+    /// not before.
+    #[test]
+    fn the_cleanup_kills_a_child_that_stays_after_the_grace() {
+        use std::os::unix::process::ExitStatusExt as _;
+        let Some(mut child) = spawn_sh("trap '' TERM; while :; do sleep 0.05; done") else {
+            return;
+        };
+        // Let the shell set its trap.
+        std::thread::sleep(Duration::from_millis(300));
+        let start = std::time::Instant::now();
+        drop(SessionCleanup::with_grace(
+            child.id(),
+            Duration::from_millis(500),
+        ));
+        let took = start.elapsed();
+        let status = child.wait();
+        assert!(
+            matches!(&status, Ok(s) if s.signal() == Some(libc::SIGKILL)),
+            "{status:?}"
+        );
+        assert!(took >= Duration::from_millis(500), "the drop took {took:?}");
+    }
+
+    /// `finish` keeps the child: the drop sends nothing.
+    #[test]
+    fn a_finished_cleanup_sends_nothing() {
+        let Some(mut child) = spawn_sh("sleep 0.3") else {
+            return;
+        };
+        SessionCleanup::with_grace(child.id(), Duration::from_millis(100)).finish();
+        let status = child.wait();
+        assert!(matches!(&status, Ok(s) if s.success()), "{status:?}");
+    }
 
     #[test]
     fn failed_wait_is_exit_code_one() {
