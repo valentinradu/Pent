@@ -25,6 +25,7 @@ message when the sandbox or `python3` is not available.
 | LS-7 | Medium | The child reads and writes the working directory with no flag and no rule. | Fixed (step 4.2) | `test_the_workspace_is_in_the_base_only_with_the_flag` |
 | LS-8 | High | A flag on a parent of the directories of pent (`-w=~`) lets the child read and change its rules and `pent.toml`. | Fixed (review of step 4.2) | `test_a_flag_over_a_parent_does_not_open_the_files_of_pent` |
 | LS-6 | Medium | The child reads and runs the programs of each directory of `PATH`, also `~/.local/bin`, `~/.cargo/bin` and a directory below `/tmp`. | Fixed (step 4.1) | `test_a_path_dir_outside_the_system_paths_is_not_in_the_base` |
+| LS-9 | High | With `-w` the child changes `.git/config` and `.git/hooks` of the workspace, and `git` on the host runs that code (SEC-5). | Fixed (review of step 10.1) | `containment_doc_claims::the_git_directory_of_the_workspace_runs_no_code_of_the_program`, `git_in_the_sandbox_still_commits_in_the_workspace`, `linux_git::tests::*` |
 
 ### LS-1 — Path Unix socket connect bypasses the file allowlist
 
@@ -320,14 +321,15 @@ namespace of the grandchild, so the probe changes nothing.
 
 Where the answer is `ProcIsolation::Shared`, pent runs the command without
 the PID namespace and without the private `proc`, and it never fails the
-run. `pent run` and `pent check` each print the same four
-lines:
+run. `pent run` and `pent check` each print the same five
+lines (the fifth since SEC-8 of `docs/audit/security-10.1.md`):
 
 ```
 ▲ pent cannot give the command a private /proc: the kernel refuses the mount with EPERM
 ▲ a mount hides a part of /proc (/proc/acpi, /proc/kcore), as a container runtime does
 ▲ thus the command keeps the PID namespace of this host and sees each process of it
 ▲ the command reads /proc/<pid>/cmdline of a neighbour, and a command line can hold a token
+▲ the command can send a signal to each process of this user: pentd, the monitor, the shell
 ```
 
 The warning names the error number (`EPERM`), not the message of the C
@@ -336,7 +338,13 @@ access prints, and a reader of the output must not confuse the two.
 
 **What the user keeps, and what the user loses.** The file rules, the
 network rules, the private temporary directories, the masks and the control
-of each Unix socket hold without the PID namespace. Since step 9.6 the end
+of each Unix socket hold without the PID namespace. The user loses the
+private view of the processes, and the command can send a signal to each
+process of the user: `kill(2)` checks the user ID, not the user namespace,
+so the command can end pentd, `pent monitor` or the shell (SEC-8; the
+evidence: `a_shared_proc_names_what_the_command_can_see`). A full fix
+traps `kill(2)`, `tgkill(2)` and `pidfd_open(2)` in the supervisor; pent
+does not do this yet. Since step 9.6 the end
 of the orphans holds too: the stub, the first fork of the sandbox and the
 parent of the command, is a child subreaper (`PR_SET_CHILD_SUBREAPER`, no
 privilege). Each orphan of the command goes to the stub, and when the
@@ -557,6 +565,49 @@ working directory.
 
 **The evidence.** `test_a_flag_over_a_parent_does_not_open_the_files_of_pent`
 and `test_dot_pent_of_the_cwd_stays_read_only_under_a_write_flag`.
+
+### LS-9 — the git directory of the workspace
+
+**The attack.** `-w` gives the child the whole workspace, also
+`<workspace>/.git/config` (`core.fsmonitor`, `core.hooksPath`, an alias)
+and `<workspace>/.git/hooks`. `git status` or `git commit` of the user on
+the host then runs a command of the child with all the rights of the user
+(SEC-5 in `docs/audit/security-10.1.md`).
+
+**The fix.** `linux_git.rs` finds the nearest repository of the working
+directory and of the workspace (the directory itself or its nearest parent
+with a `.git`). In the mount namespace of the sandbox, before FUSE covers
+an area:
+
+- the git directory, and the common directory of a worktree (from its
+  `.git` file and its `commondir` file), is bound onto itself. A mount
+  point cannot be renamed or removed (`EBUSY`), so the child cannot move
+  the git directory away and put a new one in its place;
+- `config`, `hooks` and `config.worktree` of the repository, and the `.git`
+  file and the `commondir` file of a worktree, are read-only binds onto
+  themselves, wherever the common directory is. A path that a private
+  tmpfs hides is not there for the child and gets no mount.
+
+A repository with a `HEAD` and no `hooks` or no `config` gets an empty one
+before the mounts, as `git init` makes them. `git add`, `git commit`,
+`git fetch` and the other commands that write the objects, the refs and
+the index still work; `git config` and `git remote add` fail.
+
+**The limits.** A `.git` that is a symbolic link can be replaced: a mount
+point is never a link. A missing `commondir` can be made in the git
+directory of a main repository, and then `git` reads the config of
+another directory. The config and the hooks of a submodule
+(`.git/modules`) stay writable. A repository that the child makes during
+the run (`git init`) has no protection: the user must not run `git` in a
+repository that a sandboxed program made.
+
+**The evidence.** `the_git_directory_of_the_workspace_runs_no_code_of_the_program`
+(the config, the hook, a move and a removal of the git directory),
+`git_in_the_sandbox_still_commits_in_the_workspace` (a real `git add` and
+`git commit` in the sandbox, and `git config` fails), and
+`linux_git::tests::a_repository_pins_its_git_directory_and_keeps_config_and_hooks`,
+`a_worktree_protects_the_common_directory_of_its_repository`,
+`a_bad_git_file_adds_no_directory`.
 
 ### The CPU files and the limits of the cgroup
 

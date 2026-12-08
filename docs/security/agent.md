@@ -64,6 +64,7 @@ and it can read each refusal of its run. It wants to:
 | AG-8 | `agent.sock` accepts only a peer with the user ID of `pent run` (`SO_PEERCRED`), through the same check as `pentd.sock` (`daemon::is_same_user`, since step 7.9). | `server::tests::only_the_same_user_may_talk_to_pentd` (the shared check on a real socket pair, with the own and another user ID) |
 | AG-9 | The end of the run removes the socket and its directory, also on the normal exit, which does not return (`exit_like_child`). | `pentd::the_agent_can_deny_and_skip_but_never_allow`, `agent::tests::an_idle_connection_frees_its_place_and_the_drop_removes_the_socket` |
 | AG-10 | A deny of the agent does not wait for the write of the rule of another answer: it writes no rule, so a slow disk cannot make the agent get "no reply in time" for a deny that pentd applies later. | No test: a matter of timing. |
+| AG-11 | The `agent.sock` of another run is in the pent class (CL-13 in [rules.md](rules.md), SEC-7): a connection of the program to it gets the refusal of the base, with no question, and no rule or answer opens it. The socket of the run itself is on the list of the sandbox, which the supervisor checks before the decider, so the agent of the run reaches it as before. | `class::tests::the_agent_socket_of_another_run_is_in_the_pent_class`; the socket of the run: `pentd::the_agent_can_deny_and_skip_but_never_allow` |
 
 ## Limits
 

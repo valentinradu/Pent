@@ -137,6 +137,15 @@ pub(crate) struct Model {
     /// The groups of the open questions, in the order of their first
     /// question (see [`Model::refresh_groups`]).
     groups: Vec<Group>,
+    /// True when the selection changed with no key of the human: the
+    /// selected question went and another one took its place, the first
+    /// question came when nothing was selected, or pentd sent the selected
+    /// question again with other content. The next answer key then does
+    /// not answer (SEC-1).
+    unconfirmed: bool,
+    /// The group of the selection at the last key of the human. A group
+    /// answer goes only when the group is still the same (SEC-1).
+    seen_group: Option<Group>,
 }
 
 impl Default for Model {
@@ -160,6 +169,8 @@ impl Default for Model {
             home: None,
             groups: Vec::new(),
             status: None,
+            unconfirmed: false,
+            seen_group: None,
         }
     }
 }
@@ -360,12 +371,18 @@ impl Model {
             Message::Question(question) => {
                 let id = question.id;
                 match self.questions.iter_mut().find(|q| q.id == id) {
-                    Some(old) => *old = question,
+                    Some(old) => {
+                        if *old != question && self.selected == Some(id) {
+                            self.unconfirmed = true;
+                        }
+                        *old = question;
+                    }
                     None => self.questions.push(question),
                 }
                 self.refresh_groups();
                 if self.selected.is_none() {
                     self.selected = Some(id);
+                    self.unconfirmed = true;
                 }
             }
             Message::Verdict(verdict) => {
@@ -445,8 +462,58 @@ impl Model {
     }
 
     /// A key on the questions tab.
+    ///
+    /// An answer key acts only on what the human chose (SEC-1). After the
+    /// selection changed with no key of the human, the first answer key
+    /// only shows that, and a move key, Enter or the same answer key again
+    /// confirms. A group answer goes only when the group of the selection
+    /// is the one of the last key of the human. A human who moved to a
+    /// question answers it at once.
     fn question_key(&mut self, key: Key) -> Vec<Action> {
+        let actions = self.question_key_inner(key);
+        self.seen_group = self.selected_group().cloned();
+        actions
+    }
+
+    /// Return true if an answer key may answer now. Else the key shows why
+    /// not, and the same key again answers.
+    fn confirmed(&mut self, group: bool) -> bool {
+        if self.selected.is_none() {
+            return true;
+        }
+        if self.unconfirmed {
+            self.unconfirmed = false;
+            self.status = Some(
+                "the selection changed: check the question, then press the key again".to_string(),
+            );
+            return false;
+        }
+        if group && self.selected_group() != self.seen_group.as_ref() {
+            self.status =
+                Some("the group changed: check the group, then press the key again".to_string());
+            return false;
+        }
+        true
+    }
+
+    /// [`Model::question_key`] without the record of the group.
+    fn question_key_inner(&mut self, key: Key) -> Vec<Action> {
         match key {
+            Key::Up | Key::Char('k') | Key::Down | Key::Char('j') | Key::Enter | Key::Char('i')
+                if self.unconfirmed =>
+            {
+                // A move key or Enter confirms the selection; a move also
+                // moves it, Enter only confirms.
+                self.unconfirmed = false;
+                self.status = None;
+                match key {
+                    Key::Up | Key::Char('k') => self.move_selection(false),
+                    Key::Down | Key::Char('j') => self.move_selection(true),
+                    _ => {}
+                }
+            }
+            Key::Char('a' | 'd' | 'A' | 'D')
+                if !self.confirmed(matches!(key, Key::Char('A' | 'D'))) => {}
             Key::Up | Key::Char('k') => self.move_selection(false),
             Key::Down | Key::Char('j') => self.move_selection(true),
             Key::Left | Key::Char('h') => self.move_width(false),
@@ -513,8 +580,19 @@ impl Model {
             }))
         };
         let actions = match &group.reach {
-            Reach::Width { anchor, width, .. } => vec![answer(*anchor, *width)],
-            Reach::Each => group.members.iter().map(|id| answer(*id, 0)).collect(),
+            Reach::Width {
+                anchor,
+                width,
+                target,
+            } if !self.decides_more(&group, *anchor, target, decision) => {
+                vec![answer(*anchor, *width)]
+            }
+            // A deny of a kind refuses the wider kinds too (RU-2), so the
+            // target of the group can resolve questions that the group does
+            // not show: each question gets its exact target (SEC-9).
+            Reach::Width { .. } | Reach::Each => {
+                group.members.iter().map(|id| answer(*id, 0)).collect()
+            }
         };
         self.status = Some(format!(
             "a group of {}: {} sent",
@@ -522,6 +600,31 @@ impl Model {
             decision.name()
         ));
         actions
+    }
+
+    /// Return true if an answer with `target` to `anchor` and `decision`
+    /// resolves an open question that is not in `group`. The rule is the
+    /// one of pentd (`queue::Resolving`).
+    fn decides_more(
+        &self,
+        group: &Group,
+        anchor: QuestionId,
+        target: &pent_rules::Target,
+        decision: Decision,
+    ) -> bool {
+        let Some(question) = self.questions.iter().find(|q| q.id == anchor) else {
+            return true;
+        };
+        let answer = Resolving::new(
+            &question.ask.key,
+            question.ask.session,
+            target,
+            decision,
+            self.scope,
+        );
+        self.questions
+            .iter()
+            .any(|q| !group.members.contains(&q.id) && answer.resolves(&q.ask))
     }
 
     /// Select the next question, or the previous one.
@@ -559,7 +662,8 @@ impl Model {
     }
 
     /// Remove the question `id`. When it was the selected one, the next
-    /// question on the screen takes its place, or else the one before.
+    /// question on the screen takes its place, or else the one before, and
+    /// the next answer key does not answer it (SEC-1).
     fn remove(&mut self, id: QuestionId) {
         let ordered: Vec<QuestionId> = self.ordered().iter().map(|q| q.id).collect();
         self.questions.retain(|q| q.id != id);
@@ -575,6 +679,7 @@ impl Model {
             .get(place.saturating_add(1))
             .or_else(|| place.checked_sub(1).and_then(|p| ordered.get(p)))
             .copied();
+        self.unconfirmed = self.selected.is_some();
     }
 
     /// A key on the events tab: `f` steps through the sessions, `r` shows
@@ -747,6 +852,8 @@ pub(crate) mod tests {
             read(2, "cargo", "/h/s/c", "/h/s"),
             read(3, "cargo", "/h/r/b", "/h/r"),
         ]);
+        // The human confirms the first selection (SEC-1).
+        m.key(Key::Enter);
         // The group comes first on the screen, then the other question.
         let order: Vec<u64> = m.ordered().iter().map(|q| q.id.0).collect();
         assert_eq!(order, [1, 3, 2]);
@@ -789,6 +896,7 @@ pub(crate) mod tests {
     #[test]
     fn a_program_group_answer_sends_an_exact_answer_for_each_question() {
         let mut m = model_with(vec![port(1, "psql", 5432), port(2, "psql", 6379)]);
+        m.key(Key::Enter);
         let actions = m.key(Key::Char('D'));
         let answers: Vec<(u64, Decision, MenuIndex)> = actions
             .iter()
@@ -809,6 +917,7 @@ pub(crate) mod tests {
     #[test]
     fn an_answer_names_the_selected_width_and_scope() {
         let mut m = model_with(vec![read(1, "cargo", "/h/r/a", "/h/r")]);
+        m.key(Key::Enter);
         assert_eq!(sent(&m.key(Key::Char('a'))).width, MenuIndex(0));
         m.key(Key::Right);
         m.key(Key::Right);
@@ -840,6 +949,7 @@ pub(crate) mod tests {
         q.ask.class = Class::Sensitive(Sensitive::Credential);
         q.ask.menu.truncate(1);
         let mut m = model_with(vec![q]);
+        m.key(Key::Enter);
         m.key(Key::Right);
         m.key(Key::Char('1'));
         assert_eq!(sent(&m.key(Key::Char('a'))).width, MenuIndex(0));
@@ -865,35 +975,142 @@ pub(crate) mod tests {
         assert!(m.selected().is_none());
     }
 
-    /// SEC-1 (`docs/audit/security-10.1.md`): the program can end its own
-    /// question at a time that it chooses (`pent deny` on `agent.sock`).
-    /// The human reads the selected question and presses `a`. When the
-    /// question goes just before the key, the key must not answer another
-    /// question that the human did not read: here a sensitive one.
-    #[test]
-    #[ignore = "OPEN SEC-1: the selection moves to the next question when the selected one goes, and the next key answers it"]
-    fn a_key_after_the_selected_question_goes_answers_no_other_question() {
-        let mut secret = read(2, "claude", "/h/.ssh/id_ed25519", "/h/.ssh");
-        secret.ask.class = Class::Sensitive(Sensitive::Credential);
-        secret.ask.menu.truncate(1);
-        let mut m = model_with(vec![read(1, "claude", "/h/r/a", "/h/r"), secret]);
-        m.key(Key::Char('s'));
-        assert_eq!(m.selected().map(|q| q.id.0), Some(1));
-        // The deny of the agent reaches the monitor as a verdict.
-        m.apply(verdict(1, Scope::Run));
-        let sent: Vec<QuestionId> = m
-            .key(Key::Char('a'))
+    /// The answers that `actions` send, by question.
+    fn answered(actions: &[Action]) -> Vec<QuestionId> {
+        actions
             .iter()
             .filter_map(|a| match a {
                 Action::Send(Message::Answer(answer)) => Some(answer.id),
                 _ => None,
             })
-            .collect();
+            .collect()
+    }
+
+    /// SEC-1 (`docs/audit/security-10.1.md`): the program can end its own
+    /// question at a time that it chooses (`pent deny` on `agent.sock`).
+    /// The human reads the selected question and presses `a`. When the
+    /// question goes just before the key, the key must not answer another
+    /// question that the human did not read: here a sensitive one. The key
+    /// shows that the selection changed, and the same key again answers.
+    #[test]
+    fn a_key_after_the_selected_question_goes_answers_no_other_question() {
+        let mut secret = read(2, "claude", "/h/.ssh/id_ed25519", "/h/.ssh");
+        secret.ask.class = Class::Sensitive(Sensitive::Credential);
+        secret.ask.menu.truncate(1);
+        let mut m = model_with(vec![read(1, "claude", "/h/r/a", "/h/r"), secret]);
+        // The human confirms the first question and sets the scope.
+        m.key(Key::Enter);
+        m.key(Key::Char('s'));
+        assert_eq!(m.selected().map(|q| q.id.0), Some(1));
+        // The deny of the agent reaches the monitor as a verdict.
+        m.apply(verdict(1, Scope::Run));
+        let sent = answered(&m.key(Key::Char('a')));
         assert!(
             !sent.contains(&QuestionId(2)),
             "the key for question 1 allowed question 2 with the scope {:?}",
             m.scope()
         );
+        assert!(
+            m.status()
+                .is_some_and(|s| s.contains("the selection changed")),
+            "{:?}",
+            m.status()
+        );
+        // The human saw question 2 and presses the key again.
+        assert_eq!(answered(&m.key(Key::Char('a'))), [QuestionId(2)]);
+    }
+
+    /// SEC-1: a first question that the monitor selects by itself needs a
+    /// key of the human; a move or Enter confirms it, and a human who moved
+    /// to a question answers it at once.
+    #[test]
+    fn a_selection_that_the_human_did_not_make_needs_a_confirmation() {
+        let mut m = model_with(vec![read(1, "cargo", "/h/r/a", "/h/r")]);
+        assert!(answered(&m.key(Key::Char('d'))).is_empty());
+        assert_eq!(answered(&m.key(Key::Char('d'))), [QuestionId(1)]);
+        // Enter confirms and does not open the details.
+        let mut m = model_with(vec![read(1, "cargo", "/h/r/a", "/h/r")]);
+        m.key(Key::Enter);
+        assert!(!m.details());
+        assert_eq!(answered(&m.key(Key::Char('a'))), [QuestionId(1)]);
+        // A move confirms too, and moves.
+        let mut m = model_with(vec![
+            read(1, "cargo", "/h/r/a", "/h/r"),
+            read(2, "node", "/h/s/b", "/h/s"),
+        ]);
+        m.key(Key::Down);
+        assert_eq!(answered(&m.key(Key::Char('a'))), [QuestionId(2)]);
+        // pentd sends the selected question again with another menu: the
+        // place that the human chose can name another target.
+        let mut m = model_with(vec![read(1, "cargo", "/h/r/a", "/h/r")]);
+        m.key(Key::Enter);
+        m.apply(Message::Question(read(1, "cargo", "/h/r/a", "/h")));
+        assert!(answered(&m.key(Key::Char('a'))).is_empty());
+        // The same question again with the same content changes nothing.
+        let mut m = model_with(vec![read(1, "cargo", "/h/r/a", "/h/r")]);
+        m.key(Key::Enter);
+        m.apply(Message::Question(read(1, "cargo", "/h/r/a", "/h/r")));
+        assert_eq!(answered(&m.key(Key::Char('a'))), [QuestionId(1)]);
+    }
+
+    /// SEC-1: a group answer goes only for the group that the screen showed
+    /// at the last key of the human. A new question in the group changes
+    /// its members, and the key shows that first.
+    #[test]
+    fn a_group_answer_needs_the_group_of_the_last_key() {
+        let mut m = model_with(vec![
+            read(1, "cargo", "/h/r/a", "/h/r"),
+            read(2, "cargo", "/h/r/b", "/h/r"),
+        ]);
+        m.key(Key::Enter);
+        m.apply(Message::Question(read(3, "cargo", "/h/r/c", "/h/r")));
+        assert_eq!(m.selected_group().map(|g| g.members.len()), Some(3));
+        assert!(answered(&m.key(Key::Char('A'))).is_empty());
+        assert!(
+            m.status().is_some_and(|s| s.contains("the group changed")),
+            "{:?}",
+            m.status()
+        );
+        assert_eq!(answered(&m.key(Key::Char('A'))), [QuestionId(1)]);
+        // A single answer does not depend on the group.
+        m.apply(Message::Question(read(4, "cargo", "/h/r/d", "/h/r")));
+        assert_eq!(answered(&m.key(Key::Char('a'))), [QuestionId(1)]);
+    }
+
+    /// SEC-9: a group deny decides only the questions that the group
+    /// shows. A deny of a read also refuses a write (RU-2): when the target
+    /// of the group resolves an open write question, each member gets an
+    /// exact deny.
+    #[test]
+    fn a_group_deny_decides_only_the_questions_of_the_group() {
+        let mut m = model_with(vec![
+            read(1, "cargo", "/h/r/a", "/h/r"),
+            read(2, "cargo", "/h/r/b", "/h/r"),
+        ]);
+        m.key(Key::Enter);
+        // No other question: one deny with the target of the group.
+        let one = m.key(Key::Char('D'));
+        assert_eq!(answered(&one), [QuestionId(1)]);
+        assert_eq!(sent(&one).width, MenuIndex(1));
+        let mut write = read(5, "cargo", "/h/r/e", "/h/r");
+        write.ask.request = Request::File {
+            kind: FileKind::Write,
+            path: path("/h/r/e"),
+        };
+        m.apply(Message::Question(write));
+        m.key(Key::Enter);
+        let each = m.key(Key::Char('D'));
+        assert_eq!(answered(&each), [QuestionId(1), QuestionId(2)]);
+        for action in &each {
+            match action {
+                Action::Send(Message::Answer(a)) => {
+                    assert_eq!((a.decision, a.width), (Decision::Deny, MenuIndex(0)));
+                }
+                other => panic!("not an answer: {other:?}"),
+            }
+        }
+        // An allow of the same group still sends one answer.
+        assert_eq!(answered(&m.key(Key::Char('A'))), [QuestionId(1)]);
     }
 
     #[test]

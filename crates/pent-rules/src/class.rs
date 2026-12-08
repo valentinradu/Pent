@@ -71,6 +71,13 @@ pub const HOME_AGENT_SOCKETS: &[(&str, &str)] = &[
 /// them.
 pub const PENT_HOME_DIRS: &[&str] = &[".config/pent", ".local/state/pent", ".local/share/pent"];
 
+/// The name prefix of the directory of an `agent.sock`. `pent run` makes
+/// `pent-agent-CODE` next to the runtime directory of pentd, or in `/tmp`.
+/// A socket in such a directory is in the pent class: no answer opens the
+/// `agent.sock` of another run. The socket of the run itself is on the list
+/// of the sandbox, which the supervisor checks before the classes.
+pub const AGENT_DIR_PREFIX: &str = "pent-agent-";
+
 /// Why an access is sensitive. The text of the warning comes from here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -127,6 +134,10 @@ pub struct Classifier {
     home: PathBuf,
     guard: Vec<GuardRule>,
     pent: Vec<PathBuf>,
+    /// The directories where `pent run` makes the directory of an
+    /// `agent.sock` ([`AGENT_DIR_PREFIX`]): the parent of each directory of
+    /// pent, and `/tmp`.
+    agent_parents: Vec<PathBuf>,
     /// The ports on localhost in the pent class: the port of the advisor.
     pent_ports: Vec<std::num::NonZeroU16>,
 }
@@ -146,10 +157,17 @@ impl Classifier {
                 pent.push(dir.clone());
             }
         }
+        let mut agent_parents = vec![PathBuf::from("/tmp")];
+        for parent in pent_dirs.iter().filter_map(|d| d.parent()) {
+            if !agent_parents.iter().any(|p| p == parent) {
+                agent_parents.push(parent.to_path_buf());
+            }
+        }
         Self {
             home: home.to_path_buf(),
             guard: guard_rules_with(home, pent_dirs),
             pent,
+            agent_parents,
             pent_ports: Vec::new(),
         }
     }
@@ -182,8 +200,36 @@ impl Classifier {
         }
     }
 
+    /// The class of `access` for its own path or name alone: for a write
+    /// of a directory, without the locations of the guard list below it
+    /// (see [`Classifier::classify`]). A graft or a static grant of a
+    /// subtree checks those locations itself, with its holes or with
+    /// [`Classifier::subtree_holds_guard_for`].
+    #[must_use]
+    pub fn classify_alone(&self, access: &Access<'_>) -> Class {
+        match access {
+            Access::File { kind, path } => self.file_alone(*kind, path.as_path()),
+            _ => self.classify(access),
+        }
+    }
+
     /// The class of a file access.
+    ///
+    /// A write of a directory entry is also its rename and its removal, and
+    /// the FUSE server moves a whole tree with one `renameat2(2)`. Thus a
+    /// write of a path that holds a location of the guard list (or a
+    /// directory of pent) gets the strictest class of those locations
+    /// (SEC-4): a rename of `~/.ssh` out, or of a new tree in as `~/.ssh`,
+    /// is sensitive.
     fn file(&self, kind: FileKind, path: &Path) -> Class {
+        match self.file_alone(kind, path) {
+            Class::Normal if kind == FileKind::Write => self.held_class(path),
+            class => class,
+        }
+    }
+
+    /// The class of a file access for the path alone.
+    fn file_alone(&self, kind: FileKind, path: &Path) -> Class {
         if self.is_pent(path) {
             return Class::Pent;
         }
@@ -193,9 +239,29 @@ impl Classifier {
             .unwrap_or(Class::Normal)
     }
 
+    /// The strictest class of the locations of the guard list for a write
+    /// at `dir` or below it, or [`Class::Normal`] when it holds none.
+    fn held_class(&self, dir: &Path) -> Class {
+        if self.holds_pent_dir(dir) {
+            return Class::Pent;
+        }
+        let checks = guard_checks(FileKind::Write);
+        let mut held = self
+            .guard
+            .iter()
+            .filter(|rule| checks.contains(&rule.access))
+            .filter(|rule| guard_location(&rule.target).is_some_and(|l| l.starts_with(dir)))
+            .map(|rule| rule.class);
+        let first = held.next();
+        if first == Some(Class::Pent) || held.any(|c| c == Class::Pent) {
+            return Class::Pent;
+        }
+        first.unwrap_or(Class::Normal)
+    }
+
     /// The class of a connection to a Unix socket.
     fn unix_socket(&self, path: &Path) -> Class {
-        if self.is_pent(path) {
+        if self.is_pent(path) || self.is_agent_socket(path) {
             return Class::Pent;
         }
         let listed = |list: &[&str]| list.iter().any(|s| path == Path::new(s));
@@ -222,6 +288,22 @@ impl Classifier {
     /// Return true if `path` is a directory of pent or below one.
     fn is_pent(&self, path: &Path) -> bool {
         self.pent.iter().any(|dir| path.starts_with(dir))
+    }
+
+    /// Return true if `path` is in a directory of an `agent.sock`
+    /// ([`AGENT_DIR_PREFIX`]) where `pent run` makes one (SEC-7).
+    fn is_agent_socket(&self, path: &Path) -> bool {
+        let Some(dir) = path.parent() else {
+            return false;
+        };
+        let named = dir
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.starts_with(AGENT_DIR_PREFIX));
+        named
+            && dir
+                .parent()
+                .is_some_and(|parent| self.agent_parents.iter().any(|p| p == parent))
     }
 
     /// The width menu of `access`, from the narrowest target to the widest.
@@ -299,14 +381,18 @@ impl Classifier {
     /// location of the guard list that makes an access of this kind
     /// sensitive, as [`Classifier::classify`] decides one access. Thus a
     /// read rule may cover a directory where the guard stops only a write.
+    ///
+    /// A rule of file names in a directory (`*.pth` in `~/.local/lib`)
+    /// matches a file at any depth below its directory, so a subtree inside
+    /// that directory holds the location too: `write
+    /// ~/.local/lib/python3.13/site-packages/**` can make `evil.pth`.
     #[must_use]
     pub fn subtree_holds_guard_for(&self, dir: &Path, kind: FileKind) -> bool {
         let checks = guard_checks(kind);
         self.guard
             .iter()
             .filter(|rule| checks.contains(&rule.access))
-            .filter_map(|rule| guard_location(&rule.target))
-            .any(|location| location.starts_with(dir))
+            .any(|rule| subtree_covers(&rule.target, dir))
     }
 }
 
@@ -334,11 +420,35 @@ impl Classifier {
         self.pent.iter().any(|p| p.starts_with(dir))
     }
 
+    /// Return true if `dir` is strictly inside the directory of a rule of
+    /// file names (`*.pth` in `~/.local/lib`, the keys in `~/.ssh`) for a
+    /// write. Such a rule matches a file at any depth, so a directory that
+    /// moves into `dir`, or out of it, can carry a matched name to a new
+    /// place with no check of that name. The FUSE server does not move such
+    /// a directory with one `renameat2(2)` (see `docs/security/fuse.md`).
+    #[must_use]
+    pub fn in_name_area(&self, dir: &Path) -> bool {
+        let checks = guard_checks(FileKind::Write);
+        self.guard
+            .iter()
+            .filter(|rule| checks.contains(&rule.access))
+            .any(|rule| match &rule.target {
+                GuardTarget::FilesInDir { dir: names, .. } => {
+                    dir.starts_with(names) && dir != names
+                }
+                _ => false,
+            })
+    }
+
     /// The locations of the guard list below `dir` (or at `dir`) that make
     /// an access of the kind `kind` sensitive, or put it in the pent class.
     /// A graft of `dir` must keep each of them with FUSE.
+    ///
+    /// A rule of file names in a directory above `dir` matches files at any
+    /// depth, also in `dir`: its spot is `dir` itself, so no graft of `dir`
+    /// is safe.
     #[must_use]
-    pub fn guard_spots_in(&self, dir: &Path, kind: FileKind) -> Vec<GuardSpot<'_>> {
+    pub fn guard_spots_in<'a>(&'a self, dir: &'a Path, kind: FileKind) -> Vec<GuardSpot<'a>> {
         let checks = guard_checks(kind);
         self.guard
             .iter()
@@ -346,6 +456,9 @@ impl Classifier {
             .filter_map(|rule| {
                 let (path, subtree) = match &rule.target {
                     GuardTarget::Subtree(p) => (p.as_path(), true),
+                    GuardTarget::FilesInDir { dir: names, .. } if dir.starts_with(names) => {
+                        (dir, true)
+                    }
                     GuardTarget::FilesInDir { dir, .. } => (dir.as_path(), true),
                     GuardTarget::Exact(p) => (p.as_path(), false),
                     GuardTarget::BinaryName(_) => return None,
@@ -381,6 +494,18 @@ const fn guard_checks(kind: FileKind) -> &'static [GuardAccess] {
         FileKind::List | FileKind::Read => &[GuardAccess::Read],
         FileKind::Write => &[GuardAccess::Read, GuardAccess::Write],
         FileKind::Exec => &[GuardAccess::Read, GuardAccess::ExecName],
+    }
+}
+
+/// Return true if a subtree on `dir` covers a path that `target` matches:
+/// the location is at `dir` or below it, or `target` matches file names at
+/// any depth of a directory that holds `dir`.
+fn subtree_covers(target: &GuardTarget, dir: &Path) -> bool {
+    match target {
+        GuardTarget::FilesInDir { dir: names, .. } => {
+            names.starts_with(dir) || dir.starts_with(names)
+        }
+        _ => guard_location(target).is_some_and(|location| location.starts_with(dir)),
     }
 }
 
@@ -894,7 +1019,6 @@ mod tests {
     /// `authorized_keys`, a new git `config`). The class of the entry
     /// itself is normal, so the human sees no warning.
     #[test]
-    #[ignore = "OPEN SEC-4: a write of a directory that holds a guard location is in the normal class"]
     fn a_write_of_a_directory_that_holds_a_guard_location_is_sensitive() {
         for dir in ["/home/u/.ssh", "/home/u/.config/git", "/home/u/.cargo"] {
             assert!(
@@ -902,6 +1026,92 @@ mod tests {
                 "write {dir}: {:?}",
                 file_class(FileKind::Write, dir)
             );
+            // The menu of such a write has only the exact target.
+            let p = path(dir);
+            let write = Access::File {
+                kind: FileKind::Write,
+                path: &p,
+            };
+            assert_eq!(menu(&write).len(), 1, "{dir}");
+            // The path alone stays normal, and a read or a list of it too.
+            assert_eq!(classifier().classify_alone(&write), Class::Normal, "{dir}");
+            assert_eq!(file_class(FileKind::List, dir), Class::Normal, "{dir}");
+        }
+        // A directory that holds a directory of pent: no answer moves it.
+        assert_eq!(file_class(FileKind::Write, "/home/u/.config"), Class::Pent);
+        assert_eq!(file_class(FileKind::Write, "/home/u"), Class::Pent);
+        // A directory with no location below it stays normal.
+        assert_eq!(
+            file_class(FileKind::Write, "/home/u/projects/app"),
+            Class::Normal
+        );
+        assert_eq!(
+            file_class(FileKind::Write, "/home/u/.cargo/registry"),
+            Class::Normal
+        );
+    }
+
+    /// A rule of file names matches at any depth of its directory, so a
+    /// subtree inside that directory holds the location for a static grant
+    /// and for a graft, and a directory there moves no matched name.
+    #[test]
+    fn a_subtree_inside_a_directory_of_file_names_holds_its_location() {
+        let c = classifier();
+        let site = Path::new("/home/u/.local/lib/python3.13/site-packages");
+        assert!(c.subtree_holds_guard_for(site, FileKind::Write));
+        assert!(!c.subtree_holds_guard_for(site, FileKind::Read));
+        let spots = c.guard_spots_in(site, FileKind::Write);
+        assert!(
+            spots.iter().any(|s| s.path == site && s.subtree),
+            "{spots:?}"
+        );
+        assert!(c.in_name_area(site));
+        assert!(c.in_name_area(Path::new("/home/u/.ssh/old")));
+        // The directory of the rule itself is not inside it: the class of
+        // its write holds the location.
+        assert!(!c.in_name_area(Path::new("/home/u/.local/lib")));
+        assert!(!c.in_name_area(Path::new("/home/u/projects/app")));
+        // The menu still offers the subtree: the chain checks each file of
+        // it, and `evil.pth` gets its own sensitive class.
+        let p = path("/home/u/.local/lib/python3.13/site-packages/pkg/mod.py");
+        let write = Access::File {
+            kind: FileKind::Write,
+            path: &p,
+        };
+        assert!(
+            menu(&write)
+                .contains(&"Write /home/u/.local/lib/python3.13/site-packages/**".to_string()),
+            "{:?}",
+            menu(&write)
+        );
+        assert_eq!(
+            file_class(
+                FileKind::Write,
+                "/home/u/.local/lib/python3.13/site-packages/evil.pth"
+            ),
+            Class::Sensitive(Sensitive::Persistence)
+        );
+    }
+
+    /// SEC-7: the `agent.sock` of another run is in the pent class. Only a
+    /// directory with the prefix next to a directory of pent or in `/tmp`
+    /// counts.
+    #[test]
+    fn the_agent_socket_of_another_run_is_in_the_pent_class() {
+        for s in [
+            "/run/user/1000/pent-agent-123456/agent.sock",
+            "/tmp/pent-agent-777777/agent.sock",
+        ] {
+            assert_eq!(socket_class(s), Class::Pent, "{s}");
+            let p = path(s);
+            assert!(classifier().widths(&Access::UnixSocket(&p)).is_empty());
+        }
+        for s in [
+            "/home/u/src/pent-agent-1/agent.sock",
+            "/run/user/1000/pent-agents/agent.sock",
+            "/run/user/1000/pent-agent-1/sub/agent.sock",
+        ] {
+            assert_eq!(socket_class(s), Class::Normal, "{s}");
         }
     }
 }

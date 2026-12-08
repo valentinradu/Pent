@@ -40,8 +40,8 @@ pub mod text;
 pub use agent::{AgentDenial, AgentFailure, AgentReply, AgentRequest, AGENT_PROTOCOL_VERSION};
 pub use authority::{parse_authority, Authority, AuthorityError, AuthorityHost};
 pub use class::{
-    exact_target, Class, Classifier, GuardSpot, Sensitive, ESCAPE_SOCKETS, HOME_AGENT_SOCKETS,
-    PENT_HOME_DIRS, RESOLVER_SOCKETS,
+    exact_target, Class, Classifier, GuardSpot, Sensitive, AGENT_DIR_PREFIX, ESCAPE_SOCKETS,
+    HOME_AGENT_SOCKETS, PENT_HOME_DIRS, RESOLVER_SOCKETS,
 };
 pub use context::{
     Context, ContextTooLong, Earlier, ProcessFacts, MAX_ARGS, MAX_CHAIN, MAX_CONTEXT_LEN,

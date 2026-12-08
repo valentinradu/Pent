@@ -59,6 +59,9 @@ mod linux_fuse;
 mod linux_graft;
 
 #[cfg(target_os = "linux")]
+mod linux_git;
+
+#[cfg(target_os = "linux")]
 mod linux_procfacts;
 
 pub use config::{system_default_paths, AccessDecider, FuseAreas, SandboxConfig};

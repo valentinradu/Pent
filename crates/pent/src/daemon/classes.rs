@@ -149,6 +149,30 @@ impl Classes {
 }
 
 impl Classes {
+    /// The class of `request` for its own path alone, in each form: for a
+    /// write of a directory, without the locations of the guard list below
+    /// it (`Classifier::classify_alone`). The strictest class wins.
+    pub(crate) fn decide_alone(&self, request: &Request) -> Class {
+        let resolved = resolved_request(request);
+        let forms: Vec<&Request> = std::iter::once(request).chain(resolved.as_ref()).collect();
+        self.views
+            .iter()
+            .flat_map(|view| forms.iter().map(|r| view.classify_alone(&r.as_access())))
+            .max_by_key(strictness)
+            .unwrap_or(Class::Normal)
+    }
+
+    /// Return true if `dir`, or `dir` with its links resolved, is inside a
+    /// directory whose rule of the guard list matches file names at any
+    /// depth, in one form of the home directory
+    /// (`Classifier::in_name_area`).
+    pub(crate) fn in_name_area(&self, dir: &Path) -> bool {
+        let real = resolve(dir);
+        self.views
+            .iter()
+            .any(|view| view.in_name_area(dir) || view.in_name_area(&real))
+    }
+
     /// Return true if the access `request` is in the pent class, for a
     /// path with no link in it: the path of a FUSE request is made of real
     /// names below a canonical area. The views already hold the home and

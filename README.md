@@ -48,7 +48,8 @@ asks less.
 
 **Sensitive paths** (keys, tokens, shell start files) and strong sockets
 (Docker, `ssh-agent`) always go to you, with a warning. The files of pent are
-never visible to the program.
+never visible to the program. The config and the hooks of the git directory of the
+workspace stay read-only, because `git` on your machine runs them.
 
 ## Agents
 

@@ -1685,6 +1685,14 @@ cat "$H/graft/file"
             path.starts_with(&self.pent)
         }
 
+        fn normal_write(&self, path: &Path) -> bool {
+            !path.starts_with(&self.pent)
+        }
+
+        fn moves_guard(&self, _dir: &Path) -> bool {
+            false
+        }
+
         fn graft_plan(&self, target: &pent_rules::Target) -> Option<Vec<PathBuf>> {
             std::thread::sleep(self.graft_delay);
             let pent_rules::Target::File {

@@ -502,7 +502,7 @@ impl Decider {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         for set in [&self.flags, &self.rules, &answers.rules] {
-            match file_held_back(set, *kind, width, Some(classes), Path::is_dir) {
+            match file_held_back(set, *kind, width, Some(classes), PathKind::of) {
                 None | Some(HeldBack::Sensitive) => {}
                 Some(_) => return None,
             }
@@ -514,7 +514,9 @@ impl Decider {
                 kind: given,
                 path: base.clone(),
             };
-            if classes.decide(&request).0 != Class::Normal {
+            // The base alone: a sensitive place below it becomes a hole, and
+            // the mount of a graft cannot move (`EBUSY`).
+            if classes.decide_alone(&request) != Class::Normal {
                 return None;
             }
             holes.extend(classes.graft_holes(base.as_path(), given)?);
@@ -570,6 +572,29 @@ impl Decider {
         self.classes
             .as_ref()
             .is_some_and(|c| c.is_pent_unlinked(&request))
+    }
+
+    /// Return true if a write of `path` is in the normal class: then a
+    /// temporary sibling at `path` may take the answer of its target (see
+    /// `pent_sandbox::AccessDecider::normal_write`). Without the classes
+    /// of the user no path is normal.
+    pub(crate) fn normal_write(&self, path: &Path) -> bool {
+        let Ok(path) = RulePath::new(path.to_path_buf()) else {
+            return false;
+        };
+        let request = Request::File {
+            kind: FileKind::Write,
+            path,
+        };
+        self.class(&request) == Some(Class::Normal)
+    }
+
+    /// Return true if a directory at `dir` can carry a name of the guard
+    /// list that its class does not show (see
+    /// `pent_sandbox::AccessDecider::moves_guard`). Without the classes of
+    /// the user each directory can.
+    pub(crate) fn moves_guard(&self, dir: &Path) -> bool {
+        self.classes.as_ref().is_none_or(|c| c.in_name_area(dir))
     }
 
     /// The class of `request`, or `None` when the home directory is not
@@ -674,6 +699,14 @@ impl pent_sandbox::AccessDecider for SandboxDecider {
 
     fn hidden(&self, path: &Path) -> bool {
         self.decider.hidden(path)
+    }
+
+    fn normal_write(&self, path: &Path) -> bool {
+        self.decider.normal_write(path)
+    }
+
+    fn moves_guard(&self, dir: &Path) -> bool {
+        self.decider.moves_guard(dir)
     }
 
     fn graft_plan(&self, target: &Target) -> Option<Vec<PathBuf>> {
@@ -911,6 +944,10 @@ pub(crate) enum HeldBack {
     Hole,
     /// The rule names one directory, and Landlock gives a whole tree.
     Directory,
+    /// The rule names one path that is missing at the start. The FUSE
+    /// server would give a missing path its tree (SEC-3), so the chain
+    /// answers the rule; Landlock skips a missing path anyway.
+    Missing,
     /// The rule names a file of pent.
     PentFiles,
     /// The rule names the port of the advisor.
@@ -929,6 +966,7 @@ impl HeldBack {
         match self {
             Self::Hole => "a deny rule is inside it",
             Self::Directory => "it names one directory, and the sandbox gives only whole trees",
+            Self::Missing => "it names one path that is missing at the start",
             Self::PentFiles => "it names the files of pent",
             Self::PentPort => "it names the port of the advisor",
             Self::PathForm => {
@@ -956,7 +994,7 @@ pub(crate) fn flag_warnings(flags: &RuleSet, classes: &Classes) -> Vec<String> {
         // One line for each path: `-w` gives four kinds on one path.
         let text = base.as_path().to_string_lossy();
         let shown = pent_rules::safe(&text);
-        let line = match file_held_back(flags, *kind, width, Some(classes), Path::is_dir) {
+        let line = match file_held_back(flags, *kind, width, Some(classes), PathKind::of) {
             Some(HeldBack::Sensitive) => {
                 format!("a flag gives {shown} for this run, and a sensitive location is inside it")
             }
@@ -972,14 +1010,37 @@ pub(crate) fn flag_warnings(flags: &RuleSet, classes: &Classes) -> Vec<String> {
     lines
 }
 
+/// What a path is now, for the grants of an exact rule.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PathKind {
+    /// Nothing is at the path.
+    Missing,
+    /// A directory, also through a link.
+    Directory,
+    /// A file that is not a directory.
+    File,
+}
+
+impl PathKind {
+    /// What `path` is now. A link counts as its target; a broken link is
+    /// missing.
+    pub(crate) fn of(path: &Path) -> Self {
+        match std::fs::metadata(path) {
+            Ok(meta) if meta.is_dir() => Self::Directory,
+            Ok(_) => Self::File,
+            Err(_) => Self::Missing,
+        }
+    }
+}
+
 impl Grants {
     /// The grants of `rules`. `classes` holds the classes of the user, or
     /// `None` when the home directory is not known: then no subtree goes
-    /// into Landlock. `is_dir` tells if a path is a directory now.
+    /// into Landlock. `kind_of` tells what a path is now.
     pub(crate) fn of(
         rules: &RuleSet,
         classes: Option<&Classes>,
-        is_dir: impl Fn(&Path) -> bool,
+        kind_of: impl Fn(&Path) -> PathKind,
     ) -> Self {
         let mut grants = Self::default();
         for rule in rules.rules.iter().filter(|r| r.decision == Decision::Allow) {
@@ -989,7 +1050,7 @@ impl Grants {
             }
             match &rule.target {
                 Target::File { kind, width } => {
-                    if let Some(why) = file_held_back(rules, *kind, width, classes, &is_dir) {
+                    if let Some(why) = file_held_back(rules, *kind, width, classes, &kind_of) {
                         grants.held_back.push((rule.target.clone(), why));
                         continue;
                     }
@@ -1061,12 +1122,18 @@ const fn static_kinds(kind: FileKind) -> &'static [FileKind] {
 
 /// Why a whole file rule of the kind `kind` on `width` cannot go into
 /// Landlock, or `None` when it can.
+///
+/// An exact rule goes in only for a file that exists at the start: the
+/// FUSE server gives a rule on a directory or on a missing path the tree
+/// below it, and only a file is a leaf (SEC-3). The class of a subtree is
+/// the class of its base alone; [`Classes::subtree_holds_guard`] checks the
+/// locations below it.
 fn file_held_back(
     rules: &RuleSet,
     kind: FileKind,
     width: &PathWidth,
     classes: Option<&Classes>,
-    is_dir: impl Fn(&Path) -> bool,
+    kind_of: impl Fn(&Path) -> PathKind,
 ) -> Option<HeldBack> {
     let (PathWidth::Exact(base) | PathWidth::Subtree(base)) = width;
     let path = base.as_path();
@@ -1089,11 +1156,10 @@ fn file_held_back(
             return Some(HeldBack::Hole);
         }
         let class = classes.map(|c| {
-            c.decide(&Request::File {
+            c.decide_alone(&Request::File {
                 kind: given,
                 path: base.clone(),
             })
-            .0
         });
         match class {
             Some(Class::Pent) => return Some(HeldBack::PentFiles),
@@ -1104,7 +1170,14 @@ fn file_held_back(
             _ => {}
         }
     }
-    (!subtree && is_dir(path)).then_some(HeldBack::Directory)
+    if subtree {
+        return None;
+    }
+    match kind_of(path) {
+        PathKind::Directory => Some(HeldBack::Directory),
+        PathKind::Missing => Some(HeldBack::Missing),
+        PathKind::File => None,
+    }
 }
 
 /// Add the text of `path` to `list` when it is not there. The caller
@@ -1268,23 +1341,31 @@ mod tests {
     }
 
     /// SEC-3 (`docs/audit/security-10.1.md`): `SandboxPaths` keeps no
-    /// width, and the FUSE server reads each path of it as a tree
-    /// (`AccessPolicy::for_fuse` keeps a missing path, and
+    /// width, and the FUSE server reads a path of it that is not a file as
+    /// a tree (`AccessPolicy::for_fuse` keeps a missing path, and
     /// `rights_in_area` adds the rights of each parent). An exact rule on a
-    /// path that is not a directory at the start (missing, or a file that
-    /// the program can replace with a directory) thus gives each path below
-    /// it, with no class check. `~/.config/git` holds `config` and `hooks`,
-    /// which run code outside the sandbox (the guard list).
+    /// missing path thus stays out of the static list, and the chain
+    /// answers it for that path only. A rule on a file goes in: the FUSE
+    /// server gives it only its own path
+    /// (`linux::tests::a_rule_on_a_file_gives_nothing_below_its_path_in_an_area`).
+    /// A subtree on a missing path keeps its tree. `~/.config/git` holds
+    /// `config` and `hooks`, which run code outside the sandbox.
     #[test]
-    #[ignore = "OPEN SEC-3: an exact rule on a path that is not a directory becomes a tree in a FUSE area"]
     fn an_exact_rule_on_a_missing_directory_gives_no_tree() {
-        let rules = set(vec![file(
-            FileKind::Write,
-            PathWidth::Exact(path("/home/u/.config/git")),
-            Decision::Allow,
-        )]);
+        let rules = set(vec![
+            file(
+                FileKind::Write,
+                PathWidth::Exact(path("/home/u/.config/git")),
+                Decision::Allow,
+            ),
+            file(
+                FileKind::Write,
+                PathWidth::Subtree(path("/home/u/made")),
+                Decision::Allow,
+            ),
+        ]);
         // The directory does not exist at the start of the run.
-        let grants = Grants::of(&rules, classes().as_ref(), |_| false);
+        let grants = Grants::of(&rules, classes().as_ref(), |_| PathKind::Missing);
         assert!(
             !grants
                 .paths
@@ -1292,6 +1373,93 @@ mod tests {
                 .contains(&"/home/u/.config/git".to_string()),
             "the exact rule went into the static list as a tree: {:?}",
             grants.paths.read_write
+        );
+        assert!(grants
+            .held_back
+            .iter()
+            .any(|(t, why)| t.to_string() == "write /home/u/.config/git"
+                && *why == HeldBack::Missing));
+        assert_eq!(grants.paths.read_write, vec!["/home/u/made"]);
+        // The chain answers the exact rule for the path itself, and for no
+        // path below it.
+        let decider = Decider::new(set(vec![]), rules, classes(), None);
+        let write = |p: &str| Request::File {
+            kind: FileKind::Write,
+            path: path(p),
+        };
+        assert_eq!(
+            decider
+                .known(&write("/home/u/.config/git"))
+                .map(DecidedBy::decision),
+            Some(Decision::Allow)
+        );
+        assert_eq!(decider.known(&write("/home/u/.config/git/config")), None);
+        // A file at the start goes into the static list.
+        let file_rule = set(vec![file(
+            FileKind::Write,
+            PathWidth::Exact(path("/home/u/notes.txt")),
+            Decision::Allow,
+        )]);
+        let grants = Grants::of(&file_rule, classes().as_ref(), |_| PathKind::File);
+        assert_eq!(grants.paths.read_write, vec!["/home/u/notes.txt"]);
+    }
+
+    /// SEC-2: a temporary sibling takes the answer of its target only when
+    /// a write of its own path is in the normal class. SEC-4: a directory
+    /// moves into or out of a place of the guard list that matches file
+    /// names at any depth only file by file.
+    #[test]
+    fn the_sandbox_sees_the_class_of_a_sibling_and_of_a_moved_directory() {
+        let decider = Decider::new(set(vec![]), set(vec![]), classes(), None);
+        let site = "/home/u/.local/lib/python3.13/site-packages";
+        assert!(decider.normal_write(&Path::new(site).join("evil")));
+        assert!(decider.normal_write(&Path::new(site).join("evil.tmp")));
+        for p in [
+            format!("{site}/evil.pth"),
+            "/home/u/.bashrc".to_string(),
+            "/home/u/.config/pent/x".to_string(),
+            "/home/u/.ssh".to_string(),
+        ] {
+            assert!(!decider.normal_write(Path::new(&p)), "{p}");
+        }
+        assert!(decider.moves_guard(Path::new(site)));
+        assert!(decider.moves_guard(Path::new("/home/u/.ssh/keys")));
+        assert!(!decider.moves_guard(Path::new("/home/u/projects/app")));
+        // Without the classes of the user no path is normal, and each
+        // directory can carry a name.
+        let blind = Decider::new(set(vec![]), set(vec![]), None, None);
+        assert!(!blind.normal_write(Path::new("/home/u/projects/app/x")));
+        assert!(blind.moves_guard(Path::new("/home/u/projects/app")));
+    }
+
+    /// SEC-4: the FUSE server checks a rename as a write of the old and of
+    /// the new entry. A write of `~/.ssh` is sensitive: a wide rule does
+    /// not allow it, and the question offers only the exact target.
+    #[test]
+    fn a_rename_of_a_directory_with_a_guard_location_asks_as_sensitive() {
+        let wide = set(vec![file(
+            FileKind::Write,
+            PathWidth::Subtree(path("/home/u/x")),
+            Decision::Allow,
+        )]);
+        let decider = Decider::new(set(vec![]), wide, classes(), None);
+        let write = |p: &str| Request::File {
+            kind: FileKind::Write,
+            path: path(p),
+        };
+        // The entry of `~/.ssh` is sensitive, for a move out and for a move
+        // in; the other entry of the move (`~/x/keys`) is normal.
+        for entry in ["/home/u/.ssh", "/home/u/.config/git", "/home/u/.cargo"] {
+            let (class, menu) = classes().unwrap().decide(&write(entry));
+            assert!(matches!(class, Class::Sensitive(_)), "{entry}: {class:?}");
+            assert_eq!(menu.len(), 1, "{entry}: {menu:?}");
+            assert_eq!(decider.known(&write(entry)), None, "{entry}");
+        }
+        assert_eq!(
+            decider
+                .known(&write("/home/u/x/keys"))
+                .map(DecidedBy::decision),
+            Some(Decision::Allow)
         );
     }
 
@@ -1374,7 +1542,13 @@ mod tests {
             rule(Target::Localhost(port), Decision::Allow),
         ]);
         let classes = classes();
-        let grants = Grants::of(&rules, classes.as_ref(), |p| p == Path::new("/srv/data"));
+        let grants = Grants::of(&rules, classes.as_ref(), |p| {
+            if p == Path::new("/srv/data") {
+                PathKind::Directory
+            } else {
+                PathKind::File
+            }
+        });
         assert_eq!(
             grants.paths.read,
             vec![
@@ -1414,7 +1588,7 @@ mod tests {
         );
         // Without the classes, no subtree goes into Landlock; an exact rule
         // does.
-        let blind = Grants::of(&rules, None, |_| false);
+        let blind = Grants::of(&rules, None, |_| PathKind::File);
         assert_eq!(
             blind.paths.read,
             vec!["/srv/data", "/home/u/.ssh/id_ed25519"]
@@ -1452,7 +1626,7 @@ mod tests {
             ),
         ]);
         let classes = classes();
-        let grants = Grants::of(&rules, classes.as_ref(), |_| false);
+        let grants = Grants::of(&rules, classes.as_ref(), |_| PathKind::File);
         assert_eq!(grants.paths.read, vec!["/opt/tool"]);
         assert_eq!(grants.paths.execute, vec!["/opt/tool"]);
         assert!(grants.paths.read_write.is_empty());
@@ -1475,7 +1649,7 @@ mod tests {
             PathWidth::Exact(RulePath::new(latin).unwrap()),
             Decision::Allow,
         )]);
-        let grants = Grants::of(&rules, classes.as_ref(), |_| false);
+        let grants = Grants::of(&rules, classes.as_ref(), |_| PathKind::File);
         assert!(grants.paths.read.is_empty());
         assert_eq!(grants.held_back.len(), 1);
         assert_eq!(
@@ -1499,7 +1673,7 @@ mod tests {
             rule(Target::UnixSocket(socket.clone()), Decision::Allow),
             rule(Target::UnixSocket(other), Decision::Allow),
         ]);
-        let grants = Grants::of(&rules, classes.as_ref(), |_| false);
+        let grants = Grants::of(&rules, classes.as_ref(), |_| PathKind::File);
         assert_eq!(grants.unix_sockets, vec![PathBuf::from("/run/x.sock")]);
         assert_eq!(
             grants.held_back,
@@ -1548,7 +1722,7 @@ mod tests {
         let advisor = std::num::NonZeroU16::new(8012).unwrap();
         let classes = Some(Classes::new(Path::new("/home/u"), &[]).with_pent_ports(&[advisor]));
         let allow = || set(vec![rule(Target::Localhost(advisor), Decision::Allow)]);
-        let grants = Grants::of(&allow(), classes.as_ref(), |_| false);
+        let grants = Grants::of(&allow(), classes.as_ref(), |_| PathKind::File);
         assert!(grants.ports.is_empty());
         assert_eq!(
             grants.held_back.first().map(|h| h.1),

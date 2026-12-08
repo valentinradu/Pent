@@ -78,6 +78,14 @@ The reports hold the full list. Each finding that is open has a test in the
 tree that states the secure behaviour and fails, so `--include-ignored`
 names every one of them. No finding is open today; one note stays open: the DNS server does not forward the EDNS record of the client (the second half of FUZZ-2, fuzzing.md).
 
+The audit of the new surface as one system
+([docs/audit/security-10.1.md](../audit/security-10.1.md)) found ten
+findings, SEC-1 to SEC-10. SEC-1 to SEC-5 and SEC-7 to SEC-9 are fixed,
+each with a test. SEC-6 and SEC-10 are accepted risks, with the reason in
+that report. Of SEC-8 only the warning is fixed: without the PID namespace
+the command can still send a signal to each process of the user, and the
+warning says so.
+
 Each one has a fix, and the test that found it stays as a regression test.
 The reports hold the detail.
 

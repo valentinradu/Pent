@@ -133,7 +133,11 @@ pub(crate) async fn run(args: RunArgs, cwd: PathBuf) -> Result<(), CliError> {
         run_home.as_deref(),
         &settings.advisor,
     );
-    let grants = Grants::of(&rules, classes.as_ref(), Path::is_dir);
+    let grants = Grants::of(
+        &rules,
+        classes.as_ref(),
+        crate::commands::decide::PathKind::of,
+    );
     let flag_ports = open_flag_ports(&args.localhost, classes.as_ref());
     // The flag layer takes the workspace as the user wrote it, and the
     // canonical form too (see `FlagLists::rules`).
@@ -184,7 +188,12 @@ pub(crate) async fn run(args: RunArgs, cwd: PathBuf) -> Result<(), CliError> {
         }
         _ => false,
     };
-    for (target, why) in grants.held_back.iter().filter(|(t, _)| !in_area(t)) {
+    // A missing path needs no warning outside an area: Landlock skips it,
+    // as it did before such a rule was held back.
+    let warned = |(t, why): &&(pent_rules::Target, crate::commands::decide::HeldBack)| {
+        !in_area(t) && *why != crate::commands::decide::HeldBack::Missing
+    };
+    for (target, why) in grants.held_back.iter().filter(warned) {
         ui::warn(format!(
             "this run does not apply the rule \"{}\": {}",
             pent_rules::safe(&target.to_string()),

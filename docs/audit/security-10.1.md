@@ -31,22 +31,29 @@ cargo test -p pent-rules --lib class::tests::a_write_of_a_directory_that_holds_a
 cargo test -p pent --test containment_doc_claims the_git_directory_of_the_workspace_runs_no_code_of_the_program -- --include-ignored
 ```
 
-This step changes no production code. The fixes come in a later commit.
+This step changed no production code. The commit after `5e79191` ("fix:
+the findings of the audit of step 10.1") fixes SEC-1 to SEC-5 and SEC-7
+to SEC-9, removes each `#[ignore]` of the tests above, and adds a test for
+each fix of a finding of the severity Low or Informational. The commands
+above now run the tests with no `--include-ignored`. SEC-6 and SEC-10 stay
+as accepted risks; their sections give the reason. The section "The state
+of the findings" below gives each fix and its test.
 
 ## The findings
 
 | ID | Severity | Finding | Parts | Test | Result |
 |---|---|---|---|---|---|
-| SEC-1 | Medium | When the selected question goes, `pent monitor` selects the next one, and the next key answers it. The agent can end its own question at a time that it chooses. | `agent.sock`, pentd (the verdicts to the watchers), `pent monitor` | `monitor::model::tests::a_key_after_the_selected_question_goes_answers_no_other_question` | **Open** |
-| SEC-2 | High | A temporary sibling takes the answer of its target, and the class of the sibling's own path never counts: `evil.pth` in the Python user site gets the answer of `evil`. | the FUSE server (KC-5), the guard list, the chain of deciders | `linux_fuse::tests::a_sibling_in_the_guard_list_does_not_take_the_answer_of_its_target` | **Open** |
-| SEC-3 | High | An exact rule on a path that is not a directory at the start becomes a tree in a FUSE area: each path below it gets all rights, with no class check. | the rules (`Grants::of`), `SandboxPaths`, the policy of the FUSE server, the guard list | `commands::decide::tests::an_exact_rule_on_a_missing_directory_gives_no_tree` | **Open** |
-| SEC-4 | Medium | A write of a directory entry is in the normal class, also when the directory holds a guard location. A rename then moves the location out of the guard list, or a new tree into it. | the FUSE server (`rename`), the classes | `class::tests::a_write_of_a_directory_that_holds_a_guard_location_is_sensitive` | **Open** |
-| SEC-5 | High | `-w` lets the program change `<workspace>/.git/config` and `<workspace>/.git/hooks`, which `git` runs on the host at the next command of the user. | the flags (`-w`), the sandbox (the read-only `.pent`), the guard list | `containment_doc_claims::the_git_directory_of_the_workspace_runs_no_code_of_the_program` | **Open** |
-| SEC-6 | Low | The program can plant a `.git` in a parent directory in one run. Later runs below it then share one workspace for `remember here`. | the workspace of a run (`run.rs`), the file grants, the rules | No test: two runs and a human answer; the monitor shows the workspace (QU-18). | **Open** |
-| SEC-7 | Low | The `agent.sock` of another run is not in the pent class. After one human answer, the program can read the refusals of that run and deny or skip its questions. | `agent.sock`, the Unix supervisor, the classes | No test: it needs a human answer, and AG-4 keeps the effect inside the other run. | **Open** |
-| SEC-8 | Low | Without the PID namespace (a container), the program can send a signal to each process of the user: pentd, `pent monitor`, the shell. The warning of the run does not say so. | the stub and the PID namespace, pentd | No test: the host of the audit gives the PID namespace. | **Open** |
-| SEC-9 | Informational | A group deny (`D`) uses the target that the group found for an allow. A deny of a kind refuses the wider kinds too (RU-2), so it also resolves open write and exec questions that the group does not show. | `pent monitor` (groups), the queue | No test: the effect is a refusal, the safe side. | **Open** |
-| SEC-10 | Informational | The program of a question and its context can come from two processes: the first ask that reaches pentd names the program, and the first caller that reads `/proc` gives the context. | the chain of deciders (`context_of`), the queue (QU-10) | No test: both values are untrusted text, and the screen says so. | **Open** |
+| SEC-1 | Medium | When the selected question goes, `pent monitor` selects the next one, and the next key answers it. The agent can end its own question at a time that it chooses. | `agent.sock`, pentd (the verdicts to the watchers), `pent monitor` | `monitor::model::tests::a_key_after_the_selected_question_goes_answers_no_other_question`, `a_selection_that_the_human_did_not_make_needs_a_confirmation`, `a_group_answer_needs_the_group_of_the_last_key` | **Fixed** |
+| SEC-2 | High | A temporary sibling takes the answer of its target, and the class of the sibling's own path never counts: `evil.pth` in the Python user site gets the answer of `evil`. | the FUSE server (KC-5), the guard list, the chain of deciders | `linux_fuse::tests::a_sibling_in_the_guard_list_does_not_take_the_answer_of_its_target`, `class::tests::a_subtree_inside_a_directory_of_file_names_holds_its_location` | **Fixed** |
+| SEC-3 | High | An exact rule on a path that is not a directory at the start becomes a tree in a FUSE area: each path below it gets all rights, with no class check. | the rules (`Grants::of`), `SandboxPaths`, the policy of the FUSE server, the guard list | `commands::decide::tests::an_exact_rule_on_a_missing_directory_gives_no_tree`, `linux::tests::a_rule_on_a_file_gives_nothing_below_its_path_in_an_area` | **Fixed** |
+| SEC-4 | Medium | A write of a directory entry is in the normal class, also when the directory holds a guard location. A rename then moves the location out of the guard list, or a new tree into it. | the FUSE server (`rename`), the classes | `class::tests::a_write_of_a_directory_that_holds_a_guard_location_is_sensitive`, `decide::tests::a_rename_of_a_directory_with_a_guard_location_asks_as_sensitive`, `linux_fuse::tests::a_directory_moves_no_name_of_the_guard_list` | **Fixed** |
+| SEC-5 | High | `-w` lets the program change `<workspace>/.git/config` and `<workspace>/.git/hooks`, which `git` runs on the host at the next command of the user. | the flags (`-w`), the sandbox (the read-only `.pent`), the guard list | `containment_doc_claims::the_git_directory_of_the_workspace_runs_no_code_of_the_program`, `git_in_the_sandbox_still_commits_in_the_workspace`, `linux_git::tests::*` | **Fixed** |
+| SEC-6 | Low | The program can plant a `.git` in a parent directory in one run. Later runs below it then share one workspace for `remember here`. | the workspace of a run (`run.rs`), the file grants, the rules | No test: two runs and a human answer; the monitor shows the workspace (QU-18). | **Accepted** |
+| SEC-7 | Low | The `agent.sock` of another run is not in the pent class. After one human answer, the program can read the refusals of that run and deny or skip its questions. | `agent.sock`, the Unix supervisor, the classes | `class::tests::the_agent_socket_of_another_run_is_in_the_pent_class` | **Fixed** |
+| SEC-8 | Low | Without the PID namespace (a container), the program can send a signal to each process of the user: pentd, `pent monitor`, the shell. The warning of the run does not say so. | the stub and the PID namespace, pentd | `linux::tests::a_shared_proc_names_what_the_command_can_see` (the warning) | **Fixed** (the warning); the trap of `kill(2)` stays open |
+| SEC-9 | Informational | A group deny (`D`) uses the target that the group found for an allow. A deny of a kind refuses the wider kinds too (RU-2), so it also resolves open write and exec questions that the group does not show. | `pent monitor` (groups), the queue | `monitor::model::tests::a_group_deny_decides_only_the_questions_of_the_group` | **Fixed** |
+| SEC-10 | Informational | The program of a question and its context can come from two processes: the first ask that reaches pentd names the program, and the first caller that reads `/proc` gives the context. | the chain of deciders (`context_of`), the queue (QU-10) | No test: both values are untrusted text, and the screen says so. | **Accepted** |
+| SEC-11 | High | The rest of SEC-5: the program can make `.git/commondir` (git then reads the config of another directory), replace a `.git` that is a symbolic link, change the config and the hooks of a submodule (`.git/modules`), or make a new repository during the run; git on the host then runs code of the program. | the sandbox (the git guard of step 10.1), git | no test yet | Open |
 
 ## SEC-1 — a key of the monitor answers a question that the human did not read (Medium)
 
@@ -328,6 +335,97 @@ another process.
 **The fix.** Send the context with the name of its own process, or let the
 first caller that reads the context also send the ask first.
 
+## The state of the findings
+
+Each fix holds a test that passes with the fix and fails without it.
+Claude took each fix out by hand, ran its test, and saw it fail.
+
+- **SEC-1 (fixed).** `pent monitor` keeps a flag `unconfirmed`. The flag
+  goes up when the selected question goes and another one takes its
+  place, when the first question comes and nothing was selected, and when
+  pentd sends the selected question again with other content. Then the
+  next answer key (`a`, `d`, `A`, `D`) sends nothing and shows "the
+  selection changed"; a move key, Enter or the same answer key again
+  confirms. The model also keeps the group of the selection at the last
+  key of the human. `A` and `D` send nothing when the members or the
+  target of the group changed since that key, and show "the group
+  changed"; the same key again answers. `a` and `d` do not depend on the
+  group. A human who moved to a question answers it at once. MO-9 in
+  `docs/security/pentd.md`.
+- **SEC-2 (fixed).** `AccessDecider::normal_write` gives the class of a
+  write of a path; the default says no. The FUSE server lets a sibling
+  take the answer of its target only when the sibling's own path is in
+  the normal class, for a new stand-in and for a kept one. `evil.pth` and
+  `evil.x.pth` thus ask as themselves. The fix found a second way to the
+  same place: a subtree inside the directory of a rule of file names
+  (`write ~/.local/lib/python3.13/site-packages/**`) did not hold the
+  `*.pth` location for a static grant or a graft, so it gave `evil.pth`
+  with no question. `subtree_holds_guard_for` and `guard_spots_in` now
+  count such a subtree (CL-12 in `rules.md`): the chain checks each file
+  of it. KC-5 in `fuse.md`, RN-35 in `run.md`.
+- **SEC-3 (fixed), both halves.** An exact rule on a path that is missing
+  at the start stays out of `SandboxPaths` (`HeldBack::Missing`), so the
+  chain answers it for that path alone. A rule on a path that is a file at
+  the start gives only its own path in a FUSE area
+  (`AccessPolicy::leaves`), as Landlock gives only the inode: a directory
+  that the program puts in its place gets no right below it. A rule on a
+  directory and a subtree on a missing path keep their trees. The test of
+  the audit holds unchanged; a second test holds the half of the FUSE
+  policy. AR-9 in `fuse.md`, RN-34 in `run.md`.
+- **SEC-4 (fixed), in the form of the test.** A write of a path that
+  holds a location of the guard list gets the strictest class of those
+  locations (`Classifier::classify`): a write of `~/.ssh`,
+  `~/.config/git` or `~/.cargo` is sensitive, and a write of a directory
+  that holds a directory of pent is in the pent class. The FUSE server
+  checks a rename as a write of both entries, so a move of `~/.ssh` out or
+  of a tree in as `~/.ssh` asks with a warning, and only the exact target
+  answers. A static grant and a graft keep the class of the base alone
+  (`classify_alone`): their holes and `subtree_holds_guard_for` already
+  check the locations below, and a mount cannot move. A rule of file
+  names (`*.pth` below `~/.local/lib`, the keys at any depth of `~/.ssh`)
+  does not see a directory that moves with its names: the FUSE server
+  gives `EXDEV` to a rename of a directory from or to a place inside such
+  a directory (`AccessDecider::moves_guard`), so a tool copies each file,
+  and each file asks as itself. CL-11 in `rules.md`, KC-11 and KC-12 in
+  `fuse.md`, RN-36 in `run.md`.
+- **SEC-5 (fixed).** `linux_git.rs` finds the nearest repository of the
+  working directory and of the workspace. The git directory, and the
+  common directory of a worktree, is bound onto itself, so it cannot be
+  moved or removed (`EBUSY`). `config`, `hooks` and `config.worktree`, and
+  the `.git` file and the `commondir` file of a worktree, are read-only
+  binds, also when the common directory is outside the workspace (a bind
+  there is harmless when the run cannot write it). A repository with a
+  `HEAD` gets an empty `hooks` and `config` when they are missing. `git
+  add` and `git commit` work in the sandbox; `git config` fails. The
+  limits (LS-9 in `linux-sandbox.md`): a `.git` that is a link, a new
+  `commondir` in a main repository, the config of a submodule, and a
+  repository that the program makes during the run. The test of the audit
+  also checks that `.git` cannot move.
+- **SEC-6 (accepted).** The workspace of a later run needs a planted
+  `.git` and a human answer for a write in a parent directory, and the
+  monitor shows the workspace of each question before a `remember here`
+  answer (QU-18). A rule of the wrong workspace gives only what a human
+  allowed for a sibling project of the same key.
+- **SEC-7 (fixed).** A Unix socket in a directory `pent-agent-*` next to
+  the runtime directory of pent or in `/tmp` is in the pent class
+  (`AGENT_DIR_PREFIX`), so it gets the refusal of the base with no
+  question. The socket of the run is on the list of the sandbox, which
+  the supervisor checks first. CL-13 in `rules.md`, AG-11 in `agent.md`.
+- **SEC-8 (fixed: the warning).** The warning of a run without the PID
+  namespace has a fifth line: "the command can send a signal to each
+  process of this user: pentd, the monitor, the shell". `pent check`
+  prints the same lines. The trap of `kill(2)`, `tgkill(2)` and
+  `pidfd_open(2)` in the supervisor is not done; `linux-sandbox.md` names
+  it.
+- **SEC-9 (fixed).** Before `D` sends one deny with the target of a
+  group, the monitor checks with `Resolving` and `Decision::Deny` whether
+  the target resolves an open question outside the group. Then each
+  member gets an exact deny. MO-10 in `pentd.md`.
+- **SEC-10 (accepted).** The program and the context of a question are
+  both untrusted text, the screen marks them so (MO-3), and neither one
+  changes the class, the menu or the target of the question. A fix needs
+  a context for each process of a waiting request, for a small gain.
+
 ## The attacks that hold
 
 | Attack | The defense | Test |
@@ -358,7 +456,28 @@ first caller that reads the context also send the ask first.
 - `crates/pent-rules/src/class.rs`: the test of SEC-4.
 - `crates/pent/tests/containment_doc_claims.rs`: the test of SEC-5.
 
-The fix of each finding must add its claim, with the test, to its report
+The fix of each finding adds its claim, with the test, to its report
 (`fuse.md`, `rules.md`, `run.md`, `pentd.md`, `agent.md`,
-`linux-sandbox.md`), remove the `#[ignore]`, and update
-`docs/security/README.md`, which says today that no finding is open.
+`linux-sandbox.md`, `containment.md`), and `docs/security/README.md` gives
+the state of the audit.
+
+## SEC-11 — the rest of SEC-5 (High, open)
+
+**State: open.** The fix of SEC-5 makes `config`, `hooks` and
+`config.worktree` of the repository of the workspace read-only, and it
+pins the git directory, so the program cannot move it. Four ways stay, and
+each one makes git on the host run code of the program:
+
+- The program makes the file `.git/commondir`. git reads it in each
+  repository, so the config of the directory that it names counts.
+- A `.git` that is a symbolic link can be replaced.
+- The config and the hooks of a submodule (`.git/modules/NAME`) stay
+  writable.
+- A repository that the program makes during the run has no guard.
+
+A full fix is hard, because git must still write its objects, its refs
+and its index inside `.git`. A fix needs a decision of the user: for
+example a guard of each file of `.git` that git reads as a setting (a
+list), a run of git on the host with `GIT_CONFIG_NOSYSTEM` and
+`core.hooksPath` checks, or a warning after each run that names the
+settings files of each repository that the run changed.

@@ -2593,7 +2593,10 @@ mod monitor {
         screen.expect_screen(SIZE, "Questions (1)", WAIT)?;
         screen.expect_screen(SIZE, &format!("  {id}  read /home/u/reg/a"), WAIT)?;
         screen.expect_screen(SIZE, "(•) 0 read /home/u/reg/a", WAIT)?;
-        // The wider place of the menu, the scope `remember`, then allow.
+        // The monitor selected the question by itself: Enter confirms it
+        // (MO-9). Then the wider place of the menu, the scope `remember`,
+        // then allow.
+        screen.send("\r")?;
         screen.send("ls")?;
         screen.expect_screen(SIZE, "(•) 1 read /home/u/reg/**", WAIT)?;
         screen.expect_screen(SIZE, "scope   this run  [remember]", WAIT)?;

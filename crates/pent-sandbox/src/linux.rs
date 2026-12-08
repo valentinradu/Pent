@@ -22,7 +22,8 @@
 //! The private mount namespace gives the child its own `/tmp`, `/var/tmp`,
 //! `/dev/shm` and `/run`, hides the Unix sockets that Landlock cannot
 //! control, puts a random identifier over `/etc/machine-id`, and makes
-//! `<workspace>/.pent` read-only.
+//! `<workspace>/.pent` and the config and the hooks of the git directory
+//! read-only (see `linux_git.rs`).
 //!
 //! The PID namespace holds a private `proc` mount, so the child sees only
 //! the processes of the sandbox, and no background process of the sandbox
@@ -364,6 +365,13 @@ impl RuleSink for PreparedRuleset {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct AccessPolicy {
     rules: Vec<(PathBuf, u64)>,
+    /// The paths of the rules that were not a directory at the start: a
+    /// regular file, or another file that is not a directory. Landlock binds
+    /// such a rule to the inode of the file, so it gives nothing below the
+    /// path, also when the program puts a directory in its place. The FUSE
+    /// server checks paths, so it gives such a rule only to its own path
+    /// (SEC-3).
+    leaves: Vec<PathBuf>,
     /// Keep a rule for a path that does not exist. Landlock skips such a
     /// rule, but the FUSE server applies it to the path (see
     /// [`AccessPolicy::for_fuse`]).
@@ -377,7 +385,13 @@ impl RuleSink for AccessPolicy {
         if forms.real().is_none() && !self.keep_missing {
             return;
         }
+        let leaf = forms
+            .real()
+            .is_some_and(|real| std::fs::metadata(real).is_ok_and(|m| !m.is_dir()));
         for form in forms.into_paths() {
+            if leaf && !self.leaves.contains(&form) {
+                self.leaves.push(form.clone());
+            }
             self.rules.push((form, access));
         }
     }
@@ -427,10 +441,14 @@ impl AccessPolicy {
     /// lookup needs no right: a listing asks instead, and an explicit
     /// `list` rule still decides through the rules of the chain, with no
     /// question.
+    ///
+    /// A rule on a path that was not a directory at the start gives only
+    /// that path, as Landlock gives only the inode of the file (SEC-3).
     pub(crate) fn rights_in_area(&self, path: &Path, skip: &[PathBuf]) -> u64 {
         self.rules
             .iter()
             .filter(|(p, _)| path.starts_with(p) && !skip.contains(p))
+            .filter(|(p, _)| path == p.as_path() || !self.leaves.contains(p))
             .filter(|(_, a)| *a != access::TRAVERSAL)
             .fold(0, |acc, (_, a)| acc | a)
     }
@@ -632,6 +650,11 @@ impl ProcIsolation {
         lines.push(
             "the command reads /proc/<pid>/cmdline of a neighbour, and a command line can hold \
              a token"
+                .to_string(),
+        );
+        lines.push(
+            "the command can send a signal to each process of this user: pentd, the monitor, \
+             the shell"
                 .to_string(),
         );
         lines
@@ -2509,7 +2532,11 @@ struct MountPlan {
     /// The mounts that restore what the session needs inside the private
     /// tmpfs mounts, and the `resolv.conf` of the proxy.
     private_binds: Vec<PrivateBind>,
-    /// Paths to bind-mount read-only onto themselves (`<workspace>/.pent`).
+    /// Directories to bind-mount onto themselves, so that no rename and no
+    /// removal replaces them: the git directories of [`crate::linux_git`].
+    pins: Vec<CString>,
+    /// Paths to bind-mount read-only onto themselves (`<workspace>/.pent`,
+    /// the config and the hooks of a git directory).
     readonly: Vec<CString>,
     /// Directories to hide with an empty tmpfs. Only a directory that no
     /// private tmpfs already hides is in this list.
@@ -3282,6 +3309,27 @@ impl MountPlan {
         // the proxy among them).
         self.apply_private_dirs()?;
 
+        // The pins first: a bind of a directory onto itself takes the
+        // mounts below it along, but a later pin would cover the read-only
+        // mounts inside it.
+        for dir in &self.pins {
+            // SAFETY: mount(2) with NUL-terminated strings that the parent
+            // prepared.
+            // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+            let ret = unsafe {
+                libc::mount(
+                    dir.as_ptr(),
+                    dir.as_ptr(),
+                    std::ptr::null(),
+                    libc::MS_BIND | libc::MS_REC,
+                    std::ptr::null(),
+                )
+            };
+            if ret != 0 {
+                return Err(last_err(b"pent: cannot pin a git directory\n"));
+            }
+        }
+
         for path in &self.readonly {
             bind_readonly(path, path, libc::MS_REC)?;
         }
@@ -3820,6 +3868,24 @@ pub(crate) fn spawn_linux(
         mounts
             .readonly
             .extend(dot_pents.iter().filter_map(|p| to_cstring(p)));
+        // The git directory of the working directory and of the workspace
+        // (SEC-5): `git` on the host runs its config and its hooks. A path
+        // that a private tmpfs hides is not there for the child.
+        let git_from: Vec<&Path> = std::iter::once(config.cwd.as_path())
+            .chain(config.workspace.as_deref())
+            .collect();
+        let git = crate::linux_git::GitGuard::of(&git_from);
+        let shown = |p: &&PathBuf| !private.hides(p);
+        mounts
+            .pins
+            .extend(git.pins.iter().filter(shown).filter_map(|p| to_cstring(p)));
+        mounts.readonly.extend(
+            git.readonly
+                .iter()
+                .filter(shown)
+                .filter(|p| !dot_pents.contains(p))
+                .filter_map(|p| to_cstring(p)),
+        );
         mounts
             .mask_dirs
             .extend(mask_dirs.iter().filter_map(|p| to_cstring(p)));
@@ -4261,6 +4327,11 @@ mod tests {
         assert!(
             text.contains("/proc/<pid>/cmdline"),
             "the warning must name the file that leaks:\n{text}"
+        );
+        // SEC-8: the program can signal pentd, the monitor and the shell.
+        assert!(
+            text.contains("send a signal to each process of this user") && text.contains("pentd"),
+            "the warning must name the signals to the processes of the user:\n{text}"
         );
         // Each line is short enough for one warning of the terminal.
         for line in &lines {
@@ -5879,6 +5950,31 @@ mod tests {
         assert!(allows(Path::new("/var"), access::READ_DIR));
         assert!(!allows(Path::new("/var/x"), access::READ_FILE));
         assert!(!allows(Path::new("/var/x"), access::EXECUTE));
+        Ok(())
+    }
+    /// SEC-3: in a FUSE area a rule on a path that is a file at the start
+    /// gives only that path, as Landlock gives only the inode of the file.
+    /// A directory that the program puts in its place gets no rights below
+    /// it. A rule on a directory and a rule on a missing path (a subtree
+    /// that the program may make) keep their trees.
+    #[test]
+    fn a_rule_on_a_file_gives_nothing_below_its_path_in_an_area() -> TestResult {
+        let tmp = tempfile::tempdir()?;
+        let base = std::fs::canonicalize(tmp.path())?;
+        let (file, dir, missing) = (base.join("f"), base.join("d"), base.join("m"));
+        std::fs::write(&file, "")?;
+        std::fs::create_dir(&dir)?;
+        let policy = AccessPolicy::for_fuse()
+            .with_rule(&file, access::ALL)
+            .with_rule(&dir, access::ALL)
+            .with_rule(&missing, access::ALL);
+        // The program puts a directory where the file was.
+        std::fs::remove_file(&file)?;
+        std::fs::create_dir(&file)?;
+        assert_eq!(policy.rights_in_area(&file, &[]), access::ALL);
+        assert_eq!(policy.rights_in_area(&file.join("config"), &[]), 0);
+        assert_eq!(policy.rights_in_area(&dir.join("x/y"), &[]), access::ALL);
+        assert_eq!(policy.rights_in_area(&missing.join("x"), &[]), access::ALL);
         Ok(())
     }
 }

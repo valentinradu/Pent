@@ -144,6 +144,27 @@ pub trait AccessDecider: Send + Sync + std::fmt::Debug {
         false
     }
 
+    /// Return true if a write of `path` is in the normal class. The FUSE
+    /// server lets a temporary sibling take the answer of its target only
+    /// then: a sibling in the guard list (`evil.pth` next to `evil`) or in
+    /// the pent class asks as itself. The default knows no class, so no
+    /// sibling takes an answer.
+    fn normal_write(&self, path: &std::path::Path) -> bool {
+        let _ = path; // The default knows no class, so it needs no path.
+        false
+    }
+
+    /// Return true if a directory at `dir` can carry a name of the guard
+    /// list that its own class does not show: `dir` is inside a directory
+    /// whose rule matches file names at any depth (`*.pth` in
+    /// `~/.local/lib`). The FUSE server gives `EXDEV` to a rename of a
+    /// directory from or to such a place, so a tool copies each file, and
+    /// each one asks as itself. The default knows no class and says true.
+    fn moves_guard(&self, dir: &std::path::Path) -> bool {
+        let _ = dir; // The default knows no class, so it needs no path.
+        true
+    }
+
     /// The plan of a graft of `target`: `None` for no graft, or the holes
     /// of the graft, as absolute paths below the width. A graft gives each
     /// path below it with no question, so the width must hold no file of

@@ -1116,10 +1116,24 @@ impl Tree {
         }
         // A temporary sibling gets the answer of its target. Only a name
         // that the program makes in this run becomes one, so a file of the
-        // host never takes the answer of another name.
-        let known = lock(&self.stand_ins).get(&path).cloned();
+        // host never takes the answer of another name. A sibling whose own
+        // path is not in the normal class (a name of the guard list, such
+        // as `evil.pth`) never takes the answer of its target (SEC-2).
+        let normal = || {
+            policy
+                .shared
+                .decider
+                .as_ref()
+                .is_some_and(|d| d.normal_write(&path))
+        };
+        let known = lock(&self.stand_ins)
+            .get(&path)
+            .cloned()
+            .filter(|_| normal());
         let new = match (&known, op, child) {
-            (None, pent_rules::FsOp::Create, Some(name)) => self.sibling_target(ino, name),
+            (None, pent_rules::FsOp::Create, Some(name)) if normal() => {
+                self.sibling_target(ino, name)
+            }
             _ => None,
         };
         let subject = known
@@ -1916,6 +1930,23 @@ impl Tree {
                 .unwrap_or_else(|| from_path.clone());
             let before = stand_ins.get(&to_path).cloned();
             drop(stand_ins);
+            // A directory that moves into or out of a place where a rule of
+            // the guard list matches file names at any depth would carry
+            // such a name with no check of it (SEC-4). `EXDEV` makes a tool
+            // copy each file, and each one asks as itself.
+            let is_dir = |st: &libc::stat| st.st_mode & libc::S_IFMT == libc::S_IFDIR;
+            let moves_dir = is_dir(&source) || target.as_ref().is_some_and(is_dir);
+            // Without a decider the static grants decide alone, as Landlock
+            // does, and Landlock knows no class.
+            let carries = |p: &Path| {
+                self.policy
+                    .as_ref()
+                    .and_then(|policy| policy.shared.decider.as_ref())
+                    .is_some_and(|d| d.moves_guard(p))
+            };
+            if moves_dir && (carries(&from_path) || carries(&to_path)) {
+                return Err(Errno::EXDEV);
+            }
             paths = Some((from_path, to_path, answer, before));
             let (make, remove) = entry_rights(source.st_mode);
             let (mut on_from, mut on_to) = (remove, make);
@@ -3120,18 +3151,55 @@ pub(crate) mod tests {
         Ok(())
     }
 
-    /// A tree of the area `area` with the grants `grants`, no decider and
-    /// no mount: a test calls its operations directly.
+    /// A decider that knows no rule and refuses each question, and that
+    /// puts each path in the normal class.
+    #[derive(Debug)]
+    struct AllNormal;
+
+    impl crate::AccessDecider for AllNormal {
+        fn known(&self, _request: &pent_rules::Request) -> Option<pent_rules::Decision> {
+            None
+        }
+
+        fn decide(
+            &self,
+            _caller: &crate::Caller,
+            _request: pent_rules::Request,
+            _deadline: std::time::Duration,
+        ) -> pent_rules::Decision {
+            pent_rules::Decision::Deny
+        }
+
+        fn normal_write(&self, _path: &Path) -> bool {
+            true
+        }
+
+        fn moves_guard(&self, _dir: &Path) -> bool {
+            false
+        }
+    }
+
+    /// A tree of the area `area` with the grants `grants`, the decider
+    /// [`AllNormal`] and no mount: a test calls its operations directly.
     fn policy_tree(
         area: &Path,
         grants: crate::linux::AccessPolicy,
+    ) -> Result<Tree, Box<dyn std::error::Error>> {
+        policy_tree_with(area, grants, Arc::new(AllNormal))
+    }
+
+    /// [`policy_tree`] with the decider `decider`.
+    fn policy_tree_with(
+        area: &Path,
+        grants: crate::linux::AccessPolicy,
+        decider: Arc<dyn crate::AccessDecider>,
     ) -> Result<Tree, Box<dyn std::error::Error>> {
         let policy = AreaPolicy {
             area: area.to_path_buf(),
             grants: Arc::new(grants),
             private_above: Vec::new(),
             shared: Arc::new(FileContext {
-                decider: None,
+                decider: Some(decider),
                 events: None,
                 proc_dir: None,
                 grafter: Arc::new(crate::linux_graft::Grafter::for_test()?),
@@ -3287,7 +3355,8 @@ pub(crate) mod tests {
 
     /// A decider that allows only the file `allowed`, as an exact rule or
     /// an exact answer for one normal file does, and that keeps each path
-    /// that it decides.
+    /// that it decides. A name that ends with `.pth` is not in the normal
+    /// class, as in the guard list of the Python user site.
     #[derive(Debug)]
     struct OneFile {
         allowed: PathBuf,
@@ -3316,6 +3385,10 @@ pub(crate) mod tests {
             // No answer for any other path: the deadline gives a deny.
             self.known(&request).unwrap_or(pent_rules::Decision::Deny)
         }
+
+        fn normal_write(&self, path: &Path) -> bool {
+            !path.as_os_str().as_bytes().ends_with(b".pth")
+        }
     }
 
     /// SEC-2 (`docs/audit/security-10.1.md`): a temporary sibling takes
@@ -3323,9 +3396,9 @@ pub(crate) mod tests {
     /// path never counts. `*.pth` in the Python user site runs code at the
     /// start of each Python process (a persistence location of the guard
     /// list). With an answer for the normal file `evil`, the program makes
-    /// `evil.pth` with no question, by a create or by a rename.
+    /// `evil.pth` with no question, by a create or by a rename. A sibling
+    /// in the normal class (`evil.tmp`) still takes the answer.
     #[test]
-    #[ignore = "OPEN SEC-2: a sibling name of the guard list takes the answer of its normal target"]
     fn a_sibling_in_the_guard_list_does_not_take_the_answer_of_its_target() -> TestResult {
         let tmp = tempfile::tempdir()?;
         let area = std::fs::canonicalize(tmp.path())?;
@@ -3378,6 +3451,94 @@ pub(crate) mod tests {
             renamed.is_err() && !site.join("evil.x.pth").exists(),
             "the rename to evil.x.pth took the answer of evil; the decider saw {asked:?}"
         );
+        // Each name asks as itself.
+        for name in ["evil.pth", "evil.x.pth"] {
+            assert!(asked.contains(&site.join(name)), "{name}: {asked:?}");
+        }
+        // The control: a normal sibling takes the answer of its target.
+        let tmp_made = tree.create(Caller(0), dir, OsStr::new("evil.tmp"), 0o644, 0, flags);
+        assert!(
+            tmp_made.is_ok() && site.join("evil.tmp").exists(),
+            "a normal sibling did not take the answer, so the test proves nothing"
+        );
+        Ok(())
+    }
+
+    /// A decider that allows each access, and whose names below `names`
+    /// match a rule of file names at any depth (as `*.pth` in
+    /// `~/.local/lib`).
+    #[derive(Debug)]
+    struct NameArea {
+        names: PathBuf,
+    }
+
+    impl crate::AccessDecider for NameArea {
+        fn known(&self, _request: &pent_rules::Request) -> Option<pent_rules::Decision> {
+            Some(pent_rules::Decision::Allow)
+        }
+
+        fn decide(
+            &self,
+            _caller: &crate::Caller,
+            _request: pent_rules::Request,
+            _deadline: std::time::Duration,
+        ) -> pent_rules::Decision {
+            pent_rules::Decision::Allow
+        }
+
+        fn normal_write(&self, _path: &Path) -> bool {
+            true
+        }
+
+        fn moves_guard(&self, dir: &Path) -> bool {
+            dir.starts_with(&self.names) && dir != self.names
+        }
+    }
+
+    /// SEC-4: a directory never moves into or out of a place where a rule
+    /// of the guard list matches file names at any depth. The rename gets
+    /// `EXDEV`, so a tool copies each file, and each file asks as itself.
+    /// A file and a directory elsewhere still move.
+    #[test]
+    fn a_directory_moves_no_name_of_the_guard_list() -> TestResult {
+        let tmp = tempfile::tempdir()?;
+        let area = std::fs::canonicalize(tmp.path())?;
+        let names = area.join("lib");
+        std::fs::create_dir_all(names.join("old"))?;
+        std::fs::create_dir_all(area.join("work/t"))?;
+        std::fs::write(area.join("work/t/evil.pth"), "")?;
+        std::fs::write(area.join("work/f"), "")?;
+        let tree = policy_tree_with(
+            &area,
+            crate::linux::AccessPolicy::for_fuse(),
+            Arc::new(NameArea {
+                names: names.clone(),
+            }),
+        )?;
+        let node = |parent: INodeNo, name: &str| match tree.lookup(parent, OsStr::new(name)) {
+            Ok(Lookup::Found(attr, _)) => Ok(attr.ino),
+            Ok(_) => Err(format!("{name} is missing")),
+            Err(e) => Err(format!("the lookup of {name}: {e:?}")),
+        };
+        let (lib, work) = (node(INodeNo::ROOT, "lib")?, node(INodeNo::ROOT, "work")?);
+        let rename = |from: INodeNo, a: &str, to: INodeNo, b: &str| {
+            tree.rename(
+                Caller(0),
+                from,
+                OsStr::new(a),
+                to,
+                OsStr::new(b),
+                RenameFlags::empty(),
+            )
+        };
+        let exdev = |r: Result<(), Errno>| matches!(r, Err(e) if e == Errno::EXDEV);
+        assert!(exdev(rename(work, "t", lib, "site")), "a tree moved in");
+        assert!(exdev(rename(lib, "old", work, "old")), "a tree moved out");
+        assert!(!names.join("site").exists() && names.join("old").exists());
+        // The controls: a file moves in, and a tree moves elsewhere.
+        rename(work, "f", lib, "f").map_err(|e| format!("the file: {e:?}"))?;
+        rename(work, "t", work, "u").map_err(|e| format!("the tree: {e:?}"))?;
+        assert!(names.join("f").exists() && area.join("work/u/evil.pth").exists());
         Ok(())
     }
 

@@ -163,7 +163,7 @@ fn new_dir(parent: &Path) -> std::io::Result<PathBuf> {
     let mut tries = 0_u32;
     loop {
         let code = pent_rules::SessionId(crate::daemon::random::fresh(|_| false));
-        let dir = parent.join(format!("pent-agent-{code}"));
+        let dir = parent.join(format!("{}{code}", pent_rules::AGENT_DIR_PREFIX));
         match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
             Ok(()) => return Ok(dir),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && tries < 8 => {
