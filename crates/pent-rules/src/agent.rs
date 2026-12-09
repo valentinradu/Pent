@@ -29,8 +29,9 @@ pub enum AgentRequest {
     /// Send each refusal of the run that is new or came again at or after
     /// the mark, then [`AgentReply::NewEnd`] with the next mark. The client
     /// keeps its own mark, so two clients do not move the mark of each
-    /// other. The mark 0 gives each refusal of the list.
-    NewDenials(Mark),
+    /// other. No mark, or a mark of another run, gives each refusal of the
+    /// list.
+    NewDenials(Option<Mark>),
     /// Deny one open question of the run, for this run and for the exact
     /// target.
     Deny(QuestionId),
@@ -40,16 +41,39 @@ pub enum AgentRequest {
 
 /// A place in the order of the refusals of a run, for
 /// [`AgentRequest::NewDenials`]. Only `pent run` makes a new mark; a client
-/// sends back the mark of its last reply.
-#[derive(
-    Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
-)]
-#[serde(transparent)]
-pub struct Mark(pub u64);
+/// sends back the mark of its last reply. The mark holds a random code of
+/// its run, so a mark of an earlier run never hides a refusal.
+///
+/// Its text is `RUN.PLACE`, for example `9f2c41d07a3b6e85.42`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Mark {
+    /// The random code of the run.
+    pub run: u64,
+    /// The place after the last refusal of the reply.
+    pub place: u64,
+}
 
 impl std::fmt::Display for Mark {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}", self.0)
+        write!(f, "{:016x}.{}", self.run, self.place)
+    }
+}
+
+/// A text that is not a [`Mark`].
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("not a mark of pent denials --new (RUN.PLACE)")]
+pub struct MarkError;
+
+impl std::str::FromStr for Mark {
+    type Err = MarkError;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        let (run, place) = text.split_once('.').ok_or(MarkError)?;
+        Ok(Self {
+            run: u64::from_str_radix(run, 16).map_err(|_| MarkError)?,
+            place: place.parse().map_err(|_| MarkError)?,
+        })
     }
 }
 
@@ -182,14 +206,39 @@ mod tests {
         text.parse().unwrap_or_else(|e| panic!("{e}"))
     }
 
+    /// The text of a mark in a mark file goes back to the same mark, and
+    /// other text is no mark.
+    #[test]
+    fn a_mark_goes_through_its_text() {
+        for mark in [
+            Mark { run: 0, place: 0 },
+            Mark {
+                run: u64::MAX,
+                place: u64::MAX,
+            },
+            Mark {
+                run: 0x9f2c,
+                place: 42,
+            },
+        ] {
+            assert_eq!(mark.to_string().parse(), Ok(mark));
+        }
+        for text in ["", "42", "x.1", "1.x", "1.2.3", "-1.2", "1.-2"] {
+            assert_eq!(text.parse::<Mark>(), Err(MarkError), "{text}");
+        }
+    }
+
     #[test]
     fn each_request_and_reply_goes_through_one_line() {
         let reason = AgentReason::try_from("the build needs it".to_string())
             .unwrap_or_else(|e| panic!("{e}"));
         let requests = [
             AgentRequest::Denials,
-            AgentRequest::NewDenials(Mark(0)),
-            AgentRequest::NewDenials(Mark(u64::MAX)),
+            AgentRequest::NewDenials(None),
+            AgentRequest::NewDenials(Some(Mark {
+                run: u64::MAX,
+                place: 3,
+            })),
             AgentRequest::Deny(id("k3m9tx")),
             AgentRequest::Skip(Skip {
                 id: id("k3m9tx"),
@@ -217,7 +266,7 @@ mod tests {
             AgentReply::Denial(denial),
             AgentReply::End { dropped: 2 },
             AgentReply::NewEnd {
-                mark: Mark(7),
+                mark: Mark { run: 1, place: 7 },
                 lost: true,
             },
             AgentReply::Done,

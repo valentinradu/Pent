@@ -21,8 +21,9 @@ pub(crate) fn fresh(taken: impl Fn(u64) -> bool) -> u64 {
     }
 }
 
-/// One random `u64`.
-fn draw() -> u64 {
+/// One random `u64`, for example the code of a run in a mark of
+/// `pent denials --new`.
+pub(crate) fn draw() -> u64 {
     let mut bytes = [0_u8; 8];
     // SAFETY: `getrandom` writes at most `bytes.len()` bytes into the
     // buffer, which is valid and has that size.

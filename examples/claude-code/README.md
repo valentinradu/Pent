@@ -12,10 +12,12 @@ or that came again, after the mark in the file, and then writes the new
 mark. The hook keeps one mark file for each session of Claude Code in
 `/tmp`, which is private to the run. So another call of
 `pent denials --new` with another file does not take refusals from the
-hook. When there is a new refusal, the hook prints JSON with
+hook. A lock on the file stops two hooks that run at the same time from
+a report of the same lines. When `pent denials --new` fails, the model
+gets its lines and its error. When there is a new refusal, the hook prints JSON with
 `hookSpecificOutput.additionalContext`.
 Claude Code gives that text to the model next to the result of the tool.
-The tool call does not fail and is not blocked. With no new refusal, or
+The hook does not stop the tool call, and the call does not fail. With no new refusal, or
 outside `pent run`, the hook prints nothing.
 
 The plain output of a `PostToolUse` hook does not reach the model, so the

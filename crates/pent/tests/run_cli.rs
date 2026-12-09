@@ -206,3 +206,27 @@ fn test_config_init_show_and_old_keys() -> TestResult {
     );
     Ok(())
 }
+
+/// AG-12: `pent denials --new` works only inside the sandbox of pent run,
+/// and outside it makes no mark file.
+#[test]
+fn denials_new_fails_outside_the_sandbox() -> TestResult {
+    let xdg = Xdg::new()?;
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("hook.mark");
+    let mut cmd = Command::new(PENT);
+    xdg.apply(&mut cmd)
+        .env_remove("PENT_AGENT_SOCK")
+        .args(["denials", "--new"])
+        .arg(&file)
+        .stdin(Stdio::null());
+    let out = cmd.output()?;
+    expect_failure(&out);
+    assert!(
+        stderr(&out).contains("works only inside the sandbox of pent run"),
+        "{}",
+        stderr(&out)
+    );
+    assert!(!file.exists(), "pent made a mark file outside the sandbox");
+    Ok(())
+}

@@ -21,7 +21,9 @@ case $sid in
 esac
 mark="${TMPDIR:-/tmp}/pent-denials-$sid.mark"
 
-new=$(pent denials --new "$mark" 2>&1) || exit 0
+# When pent fails, its lines and its error still go to the model, so a
+# failure is visible and no refusal is lost.
+new=$(pent denials --new "$mark" 2>&1)
 [ -n "$new" ] || exit 0
 
 jq -n --arg denials "$new" '{

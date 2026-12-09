@@ -327,23 +327,115 @@ async fn agent_denials(socket: &std::path::Path) -> Result<(), CliError> {
 }
 
 /// The longest content of a mark file that `pent denials --new` reads.
-const MAX_MARK_LEN: u64 = 32;
+const MAX_MARK_LEN: u64 = 64;
+
+/// How long `pent denials --new` waits for the lock of the mark file.
+const MARK_LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// `pent denials --new MARK_FILE` inside the sandbox: only the refusals at
-/// or after the mark in the file. When the file does not exist, the mark is
-/// 0, so each refusal of the list shows. With no new refusal it prints
-/// nothing, so a hook after each tool call adds no line. The new mark goes
-/// into the file only after all lines are written, so a reader that stops
-/// early gets the same lines on the next call.
+/// or after the mark in the file. A new or empty file gives each refusal
+/// of the list. With no new refusal it prints nothing, so a hook after each
+/// tool call adds no line.
+///
+/// The command holds a lock on the file from the read of the mark to the
+/// write of the new mark, so two calls at the same time do not show the
+/// same lines and do not move the mark back. It opens no link.
 async fn agent_new_denials(
     socket: &std::path::Path,
     file: &std::path::Path,
 ) -> Result<(), CliError> {
-    use std::io::Write as _;
-    let mark = read_mark(file);
-    let mut out = std::io::stdout().lock();
+    let mut marks = open_mark_file(file)?;
+    lock_mark_file(&marks, file).await?;
+    let mark = read_mark(&mut marks, file);
+    let replies = crate::agent::call(socket, &AgentRequest::NewDenials(mark)).await?;
+    report_new(&mut std::io::stdout().lock(), replies, &mut marks)
+    // The lock goes when `marks` closes.
+}
+
+/// Open or make the mark file, with the mode 0600. A link or a file that
+/// is not a regular file is an error.
+fn open_mark_file(file: &std::path::Path) -> Result<std::fs::File, CliError> {
+    use std::os::unix::fs::OpenOptionsExt as _;
+    let marks = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(file)
+        .map_err(|e| mark_error(file, &e))?;
+    if !marks.metadata()?.is_file() {
+        return Err(mark_error(file, &"not a regular file"));
+    }
+    Ok(marks)
+}
+
+/// Take the lock of the mark file. Another call that holds it longer than
+/// [`MARK_LOCK_WAIT`] makes this call fail.
+async fn lock_mark_file(marks: &std::fs::File, file: &std::path::Path) -> Result<(), CliError> {
+    let start = std::time::Instant::now();
+    loop {
+        match marks.try_lock() {
+            Ok(()) => return Ok(()),
+            Err(std::fs::TryLockError::WouldBlock) if start.elapsed() < MARK_LOCK_WAIT => {
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+            Err(std::fs::TryLockError::WouldBlock) => {
+                return Err(mark_error(file, &"another call holds its lock"));
+            }
+            Err(std::fs::TryLockError::Error(e)) => return Err(mark_error(file, &e)),
+        }
+    }
+}
+
+fn mark_error(file: &std::path::Path, e: &dyn std::fmt::Display) -> CliError {
+    CliError::Other(format!(
+        "the mark file {}: {e}",
+        safe(&file.display().to_string())
+    ))
+}
+
+/// The mark in the file. An empty file has no mark. Text that is no mark
+/// also gives no mark, with a warning: the reply then shows old refusals
+/// again, but it loses none.
+fn read_mark(marks: &mut std::fs::File, file: &std::path::Path) -> Option<pent_rules::Mark> {
+    use std::io::Read as _;
+    let mut text = String::new();
+    if let Err(e) = marks.take(MAX_MARK_LEN).read_to_string(&mut text) {
+        ui::warn(format!(
+            "{}: each refusal of the run shows",
+            mark_error(file, &e)
+        ));
+        return None;
+    }
+    let text = text.trim();
+    if text.is_empty() {
+        return None;
+    }
+    match text.parse() {
+        Ok(mark) => Some(mark),
+        Err(e) => {
+            ui::warn(format!(
+                "{}: each refusal of the run shows",
+                mark_error(file, &e)
+            ));
+            None
+        }
+    }
+}
+
+/// Write the refusals of the replies to `out`, then the new mark into
+/// `marks`. The mark changes only after all lines are written, so a reader
+/// that stops early gets the same lines on the next call.
+fn report_new(
+    out: &mut impl std::io::Write,
+    replies: Vec<AgentReply>,
+    marks: &mut std::fs::File,
+) -> Result<(), CliError> {
+    use std::io::{Seek as _, Write as _};
     let mut next = None;
-    for reply in crate::agent::call(socket, &AgentRequest::NewDenials(mark)).await? {
+    for reply in replies {
         match reply {
             AgentReply::Denial(denial) => writeln!(out, "{}", agent_denial_text(&denial))?,
             AgentReply::NewEnd { mark, lost } => {
@@ -355,57 +447,17 @@ async fn agent_new_denials(
                 }
                 next = Some(mark);
             }
-            AgentReply::End { .. } | AgentReply::Done | AgentReply::Failed(_) => {}
+            AgentReply::Failed(failure) => return Err(CliError::Other(failure.to_string())),
+            AgentReply::End { .. } | AgentReply::Done => {}
         }
     }
     out.flush()?;
     let Some(next) = next else {
         return Err(CliError::Other("agent.sock gave no mark".to_string()));
     };
-    write_mark(file, next)?;
-    Ok(())
-}
-
-/// The mark in `file`, or 0 when the file does not exist or holds no mark.
-/// A mark of 0 shows old refusals again, but loses none.
-fn read_mark(file: &std::path::Path) -> pent_rules::Mark {
-    use std::io::Read as _;
-    let mut text = String::new();
-    match std::fs::File::open(file).and_then(|f| f.take(MAX_MARK_LEN).read_to_string(&mut text)) {
-        Ok(_) => text
-            .trim()
-            .parse()
-            .map(pent_rules::Mark)
-            .unwrap_or_else(|_| {
-                ui::warn(format!(
-                    "{} holds no mark: each refusal of the run shows",
-                    safe(&file.display().to_string())
-                ));
-                pent_rules::Mark::default()
-            }),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => pent_rules::Mark::default(),
-        Err(e) => {
-            ui::warn(format!(
-                "cannot read {}: {e}: each refusal of the run shows",
-                safe(&file.display().to_string())
-            ));
-            pent_rules::Mark::default()
-        }
-    }
-}
-
-/// Write `mark` into `file` through a new file and a rename, so a reader
-/// never sees half a mark.
-fn write_mark(file: &std::path::Path, mark: pent_rules::Mark) -> Result<(), CliError> {
-    let mut name = file.as_os_str().to_owned();
-    name.push(format!(".{}.new", std::process::id()));
-    let new = std::path::PathBuf::from(name);
-    std::fs::write(&new, format!("{mark}\n"))?;
-    if let Err(e) = std::fs::rename(&new, file) {
-        // The rename failed, so the new file is of no use.
-        let _ = std::fs::remove_file(&new);
-        return Err(e.into());
-    }
+    marks.set_len(0)?;
+    marks.rewind()?;
+    writeln!(marks, "{next}")?;
     Ok(())
 }
 
@@ -515,6 +567,104 @@ mod tests {
 
     fn path(p: &str) -> RulePath {
         RulePath::new(p).unwrap()
+    }
+
+    /// A writer that fails, as stdout when the reader of the hook stopped.
+    struct Broken;
+
+    impl std::io::Write for Broken {
+        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+            Err(std::io::ErrorKind::BrokenPipe.into())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Err(std::io::ErrorKind::BrokenPipe.into())
+        }
+    }
+
+    fn new_replies(place: u64) -> Vec<AgentReply> {
+        vec![
+            AgentReply::Denial(pent_rules::AgentDenial {
+                program: "cat".to_string(),
+                request: Request::File {
+                    kind: FileKind::Read,
+                    path: path("/home/u/.aws/credentials"),
+                },
+                decided_by: DecidedBy::Rule(pent_rules::Decision::Deny),
+                last: Timestamp(5),
+                count: 1,
+            }),
+            AgentReply::NewEnd {
+                mark: pent_rules::Mark { run: 7, place },
+                lost: false,
+            },
+        ]
+    }
+
+    /// AG-12: `pent denials --new` writes the new mark only after it wrote
+    /// all lines. When the write of the lines fails, the mark stays, so the
+    /// next call shows the same lines.
+    #[test]
+    fn the_mark_moves_only_after_the_lines_are_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("hook.mark");
+        let mut marks = open_mark_file(&file).unwrap();
+        assert_eq!(read_mark(&mut marks, &file), None, "a new file has no mark");
+        assert!(report_new(&mut Broken, new_replies(3), &mut marks).is_err());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "");
+        let mut out = Vec::new();
+        report_new(&mut out, new_replies(3), &mut marks).unwrap();
+        assert!(String::from_utf8_lossy(&out).contains("read /home/u/.aws/credentials"));
+        let mark = pent_rules::Mark { run: 7, place: 3 };
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), format!("{mark}\n"));
+        // A shorter mark replaces the longer text completely.
+        let mut marks = open_mark_file(&file).unwrap();
+        assert_eq!(read_mark(&mut marks, &file), Some(mark));
+        report_new(&mut Vec::new(), new_replies(1_000_000), &mut marks).unwrap();
+        report_new(&mut Vec::new(), new_replies(4), &mut marks).unwrap();
+        let mut marks = open_mark_file(&file).unwrap();
+        assert_eq!(
+            read_mark(&mut marks, &file),
+            Some(pent_rules::Mark { run: 7, place: 4 })
+        );
+        // A failure of pentd is an error, and the mark stays.
+        let failed = vec![AgentReply::Failed(pent_rules::AgentFailure::NoReply)];
+        assert!(report_new(&mut Vec::new(), failed, &mut marks).is_err());
+        let mut marks = open_mark_file(&file).unwrap();
+        assert_eq!(
+            read_mark(&mut marks, &file),
+            Some(pent_rules::Mark { run: 7, place: 4 })
+        );
+    }
+
+    /// The mark file is never a link, and a second call waits for the lock
+    /// of the first.
+    #[test]
+    fn the_mark_file_is_no_link_and_has_one_user_at_a_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("important");
+        std::fs::write(&target, "keep").unwrap();
+        let link = dir.path().join("hook.mark");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        assert!(open_mark_file(&link).is_err());
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "keep");
+        assert!(
+            open_mark_file(dir.path()).is_err(),
+            "a directory is no mark file"
+        );
+
+        let file = dir.path().join("other.mark");
+        let first = open_mark_file(&file).unwrap();
+        first.lock().unwrap();
+        let second = open_mark_file(&file).unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        let start = std::time::Instant::now();
+        assert!(runtime.block_on(lock_mark_file(&second, &file)).is_err());
+        assert!(start.elapsed() >= MARK_LOCK_WAIT);
+        drop(first);
+        assert!(runtime.block_on(lock_mark_file(&second, &file)).is_ok());
     }
 
     fn question(class: Class) -> Question {

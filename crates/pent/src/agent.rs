@@ -58,8 +58,9 @@ struct Entry {
 /// program is one entry with a count. When the list is full, the entry
 /// with the oldest last refusal leaves it, and its count adds to
 /// `dropped`.
-#[derive(Default)]
 pub(crate) struct DenialLog {
+    /// The random code of the run in each [`Mark`].
+    run: u64,
     /// The entries by access, then by program: a repeated refusal finds its
     /// entry with no copy of the access or of the program.
     entries: HashMap<Request, HashMap<String, Entry>>,
@@ -72,6 +73,20 @@ pub(crate) struct DenialLog {
     /// list. The oldest entry leaves first, so a request with a mark above
     /// this place lost nothing.
     last_dropped: Option<u64>,
+}
+
+impl Default for DenialLog {
+    fn default() -> Self {
+        Self {
+            run: crate::daemon::random::draw(),
+            entries: HashMap::new(),
+            order: BTreeMap::new(),
+            len: 0,
+            next: 0,
+            dropped: 0,
+            last_dropped: None,
+        }
+    }
 }
 
 impl DenialLog {
@@ -148,10 +163,17 @@ impl DenialLog {
     /// first, the mark for the next call, and true when an entry with a
     /// refusal at or after `mark` left the list. An entry keeps its full
     /// count. The log keeps no mark: each client keeps its own.
-    pub(crate) fn since(&self, mark: Mark) -> (Vec<AgentDenial>, Mark, bool) {
+    ///
+    /// No mark, a mark of another run, or a place that this run did not
+    /// reach yet starts at the first place: the reply then shows old
+    /// refusals again, but it never hides a refusal.
+    pub(crate) fn since(&self, mark: Option<Mark>) -> (Vec<AgentDenial>, Mark, bool) {
+        let start = mark
+            .filter(|m| m.run == self.run && m.place <= self.next)
+            .map_or(0, |m| m.place);
         let denials = self
             .order
-            .range(mark.0..)
+            .range(start..)
             .filter_map(|(_, (program, request))| {
                 self.entries
                     .get(request)
@@ -159,8 +181,12 @@ impl DenialLog {
             })
             .map(|e| e.denial.clone())
             .collect();
-        let lost = self.last_dropped.is_some_and(|seq| seq >= mark.0);
-        (denials, Mark(self.next), lost)
+        let lost = self.last_dropped.is_some_and(|seq| seq >= start);
+        let next = Mark {
+            run: self.run,
+            place: self.next,
+        };
+        (denials, next, lost)
     }
 }
 
@@ -357,7 +383,12 @@ pub(crate) async fn call(
             .await
             .map_err(|e| failed(&e))?
         else {
-            return Err(failed(&"the connection ended before the reply"));
+            // pent run closes the connection on a request that it cannot
+            // decode, for example from a pent binary of another version.
+            return Err(failed(
+                &"the connection ended before the reply: pent run did not accept the \
+                  request (the pent binary and pent run can have different versions)",
+            ));
         };
         let reply = AgentReply::decode_line(&text).map_err(|e| failed(&e))?;
         let last = matches!(
@@ -484,28 +515,44 @@ mod tests {
         let deny = DecidedBy::Rule(Decision::Deny);
         log.record("cat", &read("/home/u/a"), deny);
         log.record("cat", &read("/home/u/b"), deny);
-        let (new, mark, lost) = log.since(Mark(0));
+        let (new, mark, lost) = log.since(None);
         assert_eq!((new.len(), lost), (2, false));
-        assert_eq!(log.since(mark), (Vec::new(), mark, false), "nothing new");
+        assert_eq!(
+            log.since(Some(mark)),
+            (Vec::new(), mark, false),
+            "nothing new"
+        );
         // A refusal again of an old entry shows it again, with its count.
         log.record("cat", &read("/home/u/a"), deny);
         log.record("cat", &read("/home/u/c"), deny);
-        let (new, next, lost) = log.since(mark);
+        let (new, next, lost) = log.since(Some(mark));
         let seen: Vec<(Request, u64)> = new.iter().map(|d| (d.request.clone(), d.count)).collect();
         assert_eq!(seen, [(read("/home/u/a"), 2), (read("/home/u/c"), 1)]);
         assert!(!lost);
         // Another client with the old mark gets the same entries: a call
         // does not move a mark.
-        assert_eq!(log.since(mark).0, new);
-        // A mark that pent run never gave shows nothing.
-        assert_eq!(log.since(Mark(u64::MAX)).0, Vec::new());
+        assert_eq!(log.since(Some(mark)).0, new);
+        // A mark of an earlier run, or a place that this run did not reach,
+        // hides nothing: the reply starts at the first place.
+        let all = log.since(None).0;
+        assert_eq!(all.len(), 3);
+        let other_run = Mark {
+            run: next.run.wrapping_add(1),
+            place: 1,
+        };
+        assert_eq!(log.since(Some(other_run)).0, all);
+        let ahead = Mark {
+            run: next.run,
+            place: next.place.saturating_add(1),
+        };
+        assert_eq!(log.since(Some(ahead)).0, all);
         // An entry that the last call showed and that leaves the list later
         // is no loss for the next call.
         let mark = next;
         for i in 0..MAX_DENIALS {
             log.record("ls", &read(&format!("/home/u/{i}")), deny);
         }
-        let (new, mark, lost) = log.since(mark);
+        let (new, mark, lost) = log.since(Some(mark));
         assert_eq!(
             (new.len(), lost),
             (MAX_DENIALS, false),
@@ -515,7 +562,7 @@ mod tests {
         for i in 0..=MAX_DENIALS {
             log.record("rm", &read(&format!("/home/u/{i}")), deny);
         }
-        let (new, _, lost) = log.since(mark);
+        let (new, _, lost) = log.since(Some(mark));
         assert_eq!((new.len(), lost), (MAX_DENIALS, true));
     }
 

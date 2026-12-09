@@ -38,7 +38,7 @@ pub mod rule_file;
 pub mod text;
 
 pub use agent::{
-    AgentDenial, AgentFailure, AgentReply, AgentRequest, Mark, AGENT_PROTOCOL_VERSION,
+    AgentDenial, AgentFailure, AgentReply, AgentRequest, Mark, MarkError, AGENT_PROTOCOL_VERSION,
 };
 pub use authority::{parse_authority, Authority, AuthorityError, AuthorityHost};
 pub use class::{

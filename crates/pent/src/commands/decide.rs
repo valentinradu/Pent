@@ -222,7 +222,7 @@ impl Decider {
     /// `pent denials --new` (see [`crate::agent::DenialLog::since`]).
     pub(crate) fn agent_new_denials(
         &self,
-        mark: pent_rules::Mark,
+        mark: Option<pent_rules::Mark>,
     ) -> (Vec<pent_rules::AgentDenial>, pent_rules::Mark, bool) {
         self.refusals
             .lock()

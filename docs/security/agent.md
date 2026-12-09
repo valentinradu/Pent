@@ -36,8 +36,12 @@ property.
   the mark for the next request, and it says when an entry with a refusal
   at or after the mark left the list. `pent run` keeps no mark: each client
   keeps its own mark in its own file, so two clients do not take the
-  refusals of each other. `pent denials --new` writes the new mark only
-  after it wrote all lines. The example hook for Claude Code
+  refusals of each other. A mark holds a random code of its run: a mark of
+  another run, or a place that the run did not reach, starts at the first
+  refusal, so a stale file never hides a refusal. `pent denials --new`
+  holds a lock on the file from the read of the mark to the write of the
+  new mark, opens no link, and writes the new mark only after it wrote all
+  lines. The example hook for Claude Code
   (`examples/claude-code`) uses it after each tool call.
 - `deny ID` and `skip ID REASON`: `pent run` relays them to pentd on the
   connection of its session. pentd checks that the question belongs to that
@@ -73,7 +77,7 @@ and it can read each refusal of its run. It wants to:
 | AG-9 | The end of the run removes the socket and its directory, also on the normal exit, which does not return (`exit_like_child`). | `pentd::the_agent_can_deny_and_skip_but_never_allow`, `agent::tests::an_idle_connection_frees_its_place_and_the_drop_removes_the_socket` |
 | AG-10 | A deny of the agent does not wait for the write of the rule of another answer: it writes no rule, so a slow disk cannot make the agent get "no reply in time" for a deny that pentd applies later. | No test: a matter of timing. |
 | AG-11 | The `agent.sock` of another run is in the pent class (CL-13 in [rules.md](rules.md), SEC-7): a connection of the program to it gets the refusal of the base, with no question, and no rule or answer opens it. The socket of the run itself is on the list of the sandbox, which the supervisor checks before the decider, so the agent of the run reaches it as before. | `class::tests::the_agent_socket_of_another_run_is_in_the_pent_class`; the socket of the run: `pentd::the_agent_can_deny_and_skip_but_never_allow` |
-| AG-12 | `pent denials --new MARK_FILE` shows only the refusals at or after the mark in the file, with the full count of each entry, and then writes the new mark into the file. A call with another file does not move the mark. When an entry with a refusal after the mark left the list, the command says so. With nothing new it prints nothing, so a hook after each tool call adds no text. Outside the sandbox the flag fails. | `agent::tests::the_new_refusals_are_the_ones_after_the_mark_of_the_client`, `containment_doc_claims::the_claude_code_hook_reports_each_new_refusal_one_time` (another client runs first with its own file) |
+| AG-12 | `pent denials --new MARK_FILE` shows only the refusals at or after the mark in the file, with the full count of each entry, and then writes the new mark into the file. A call with another file does not move the mark. A mark of another run, or a place that the run did not reach, hides nothing. When an entry with a refusal after the mark left the list, the command says so. The new mark goes into the file only after all lines are written; a failed write or a failure of pentd keeps the old mark. The file is never a link, and two calls do not hold it at the same time. With nothing new it prints nothing, so a hook after each tool call adds no text. Outside the sandbox the flag fails and makes no file. | `agent::tests::the_new_refusals_are_the_ones_after_the_mark_of_the_client`, `answer::tests::the_mark_moves_only_after_the_lines_are_written`, `answer::tests::the_mark_file_is_no_link_and_has_one_user_at_a_time`, `run_cli::denials_new_fails_outside_the_sandbox`, `containment_doc_claims::the_claude_code_hook_reports_each_new_refusal_one_time` (another client runs first with its own file) |
 
 ## Limits
 
@@ -86,7 +90,8 @@ and it can read each refusal of its run. It wants to:
   miss a refusal that the agent sees.
 - **The mark file of the hook** is a file in the sandbox. Each program of
   the run can change it, as it can change each other file of the run, and
-  so it can hide a refusal from the hook. A hook that stops after
+  so it can hide a refusal from the hook, or hold its lock so that the hook
+  fails. A hook that stops after
   `pent denials --new` wrote the mark, but before Claude Code read the
   output of the hook, loses those lines. `pent denials` always lists each
   refusal of the run.
