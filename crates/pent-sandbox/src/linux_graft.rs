@@ -530,7 +530,7 @@ pub(crate) fn writable_holes(holes: &[PathBuf]) -> Vec<PathBuf> {
     tops
 }
 
-/// The maximum number of child grafts of one width (step 5.13). Each graft
+/// The maximum number of child grafts of one width. Each graft
 /// is a mount in the session; above the limit, FUSE serves the other
 /// children.
 pub(crate) const MAX_CHILD_GRAFTS: usize = 64;

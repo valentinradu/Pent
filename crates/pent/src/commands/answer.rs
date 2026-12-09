@@ -175,7 +175,7 @@ fn question_text(question: &Question, home: Option<&Path>) -> String {
     text
 }
 
-/// The lines of the facts of a question (`PLAN.md`, step 8.1), with no
+/// The lines of the facts of a question, with no
 /// indent and one fact on each line: the description of a known place, the
 /// process and each parent, the program file, the working directory and
 /// the earlier accesses of the program. `home` is the home directory of the

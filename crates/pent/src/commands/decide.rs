@@ -6,8 +6,7 @@
 //! last a question to pentd. The flags come before the rules: the user gave
 //! them for this run.
 //!
-//! Until each hook asks (steps 3.2 to 3.4 of PLAN.md, and phase 5 for the
-//! files), the rules go into the static layers at the start: Landlock, the
+//! The rules also go into the static layers at the start: Landlock, the
 //! list of the proxy, the list of the Unix sockets and the list of the
 //! ports. A static layer cannot make a hole in a grant, so an allow rule
 //! with a deny rule inside its width does not go into a static layer
@@ -675,7 +674,7 @@ pub(crate) struct SandboxDecider {
 }
 
 /// The variable that shortens the deadline of a file question, in
-/// milliseconds. The tests set it: since step 5.4 a refused file asks, and
+/// milliseconds. The tests set it: a refused file asks, and
 /// a test that only probes a refusal must not wait 120 s for an answer that
 /// nobody gives.
 pub(crate) const FILE_DEADLINE_VAR: &str = "PENT_FILE_DEADLINE_MS";
@@ -846,7 +845,7 @@ fn request_of(event: &WatchEvent, key: &RuleKey) -> Option<(String, Request, Dec
 /// the static layer still gets it.
 pub(crate) struct FlagLists<'a> {
     /// The workspace of `-w`, as the user wrote it: list, read, write and
-    /// exec in its subtree. Exec goes when phase 5 makes exec ask.
+    /// exec in its subtree.
     pub workspace: Option<&'a Path>,
     /// `--read`.
     pub read: &'a [PathBuf],
@@ -1275,7 +1274,7 @@ mod tests {
         assert!(decider.graft_plan(&target("/home/u/src")).is_none());
         assert!(decider.graft_plan(&target("/home/u")).is_none());
         assert!(decider.graft_plan(&target("/home/u/.ssh")).is_none());
-        // The children of a width with a directory of pent (step 5.13):
+        // The children of a width with a directory of pent:
         // pent and a missing credential stay with FUSE, a clean child may
         // be a graft.
         assert!(decider.graft_plan(&target("/home/u/.config")).is_none());

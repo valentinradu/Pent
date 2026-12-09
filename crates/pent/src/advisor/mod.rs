@@ -11,7 +11,7 @@
 //! the parsers are in [`advice`]; the hub (an advice for each question)
 //! knows the advisor only through the trait [`Advisor`], so its tests use a
 //! fake advisor. The advisor never decides: the human answers each question
-//! (`PLAN.md`, the decision of 2026-11-29).
+//! (the decision of 2026-11-29).
 
 pub(crate) mod advice;
 pub(crate) mod http;

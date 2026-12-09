@@ -6,8 +6,53 @@ Pent is below 1.0, so a minor version can break what you have.
 
 ## Unreleased
 
+This release replaces the flow of record, review and trust with questions
+while the program runs. See [docs/design/pent.md](docs/design/pent.md).
+Your profiles of 0.2.x are not used: each program starts from the base.
+
+### Added
+
+- **Questions during the run.** A new access waits, and you answer in
+  `pent monitor` (or `pent allow ID`, `pent deny ID`). Each answer has a
+  width (a file, a directory, a subtree, a domain wildcard) and a scope
+  (this run, `remember`, `remember here`). A question that nobody answers in
+  time fails like a refusal and stays open.
+- **pentd,** one daemon for each user. It holds the questions, the
+  deadlines, the writes to the rules and a notification hook (`[notify]`).
+  `pent run` starts it on demand; `pent daemon` and a systemd user unit
+  also start it.
+- **Files through FUSE and grafts.** FUSE covers the home directory and the
+  other areas outside the base. An answer grafts the real directory, so the
+  program continues at native speed.
+- **Questions for domains, DNS queries, Unix sockets and ports on
+  localhost.**
+- **Three classes of paths.** Sensitive files (keys, tokens, shell start
+  files) and strong sockets go only to you, with a warning. The files of
+  pent are hidden from the program.
+- **`agent.sock` for agents.** In the sandbox, `pent denials` shows the
+  refusals of the run, `pent denials --new MARK_FILE` only the new ones,
+  and `pent skip ID REASON` sends a question to you with a reason. The agent
+  cannot allow. `examples/claude-code` has a hook for Claude Code.
+- **An optional advisor model** behind a local llama.cpp server. It writes
+  one sentence about each question; you decide.
+- **The facts of a question and groups** in `pent monitor`: the place, the
+  process chain, the earlier accesses, and one key for a group of questions.
+- **Profiles** (`pent rules profile`): named sets of rules that keys use.
+- **Rules for one workspace** (`--remember --here`).
+
+### Changed
+
+- **`-w` gives the workspace for one run.** Without it, the workspace is
+  not in the base.
+- **The rules** are one TOML file for each key in
+  `~/.local/state/pent/rules/`. `pent rules list`, `show` and `forget`
+  read and change them.
+
 ### Removed
 
+- **The old flow:** `pent watch`, `pent trust`, `pent untrust`,
+  `pent profile`, the review and `--trace`. The overlay of the files and
+  the trap of `openat` are gone too.
 - **Pent runs on Linux only.** The release has no binary for another
   platform, and the Homebrew tap gets no update. A build for another
   platform stops with the error "pent runs on Linux only".

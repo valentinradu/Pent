@@ -1,8 +1,7 @@
 //! The guard list: each sensitive location that the design names gets the
 //! class of its kind of access (`docs/security/rules.md`).
 //!
-//! These tests were the integration test `tests/guard_list.rs`. The guard
-//! list is internal to the crate since step 9.2, so they are unit tests now.
+//! The guard list is internal to the crate, so these are unit tests.
 //! Run them with `cargo test -p pent-rules --lib guard_list::`.
 //!
 //! A test with `#[ignore = "GAP G-<n>: ..."]` shows a location that the

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The measurement of step 5.7 of PLAN.md: pent run against native speed.
+"""The measurement of pent run against native speed.
 
 Run it with `python3 -I e2e/bench-fuse.py` from the root of the repository,
 on a quiet machine, after `cargo build --release -p pent`. Section 14 of

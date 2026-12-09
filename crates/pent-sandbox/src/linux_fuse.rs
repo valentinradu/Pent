@@ -29,7 +29,7 @@
 //!   map, so the kernel refuses each write in the root until it reads the
 //!   attributes of the root. The process that mounts thus does one `stat`
 //!   of the mount root after the server runs.
-//! - **The policy of an area** (step 5.3). In a sandbox, Landlock gives
+//! - **The policy of an area.** In a sandbox, Landlock gives
 //!   all rights on each FUSE root, and the server checks each access
 //!   instead: it computes the Landlock rights that the grants give at the
 //!   path ([`AreaPolicy`]), and it checks the right that Landlock would
@@ -42,14 +42,14 @@
 //!   lookup, `getattr`, `readlink`, `access` and `statfs` need no right, as
 //!   with Landlock. Each node keeps its parent and its name, so the server
 //!   knows the path of the node, also after a rename.
-//! - **The negative cache** (step 5.5). A lookup of a missing name gets a
+//! - **The negative cache.** A lookup of a missing name gets a
 //!   negative entry with a long validity time ([`NEGATIVE_TTL`]), so a
 //!   repeated probe costs no request. The server watches the real
 //!   directory with inotify, and when a process of the host makes the name,
 //!   it tells the kernel to drop the entry (`FUSE_NOTIFY_INVAL_ENTRY`, or
 //!   the expiry of `FUSE_HAS_EXPIRE_ONLY`, which keeps a mount below the
 //!   entry). A directory that inotify cannot watch gets no negative entry.
-//! - **The cache of a file** (step 5.10). An open in a watched directory
+//! - **The cache of a file.** An open in a watched directory
 //!   keeps the page cache (`FOPEN_KEEP_CACHE`), so a second read makes no
 //!   request. The watch also sees each change of a file there (a write, a
 //!   new mode, a removal, a move away), and the server drops the cache of
@@ -92,7 +92,7 @@ const TTL: Duration = Duration::from_secs(1);
 const NEGATIVE_TTL: Duration = Duration::from_secs(3600);
 
 /// The validity time of an entry in a watched directory: the watch drops
-/// it at each change (step 5.10). The attributes keep [`TTL`]: a write
+/// it at each change. The attributes keep [`TTL`]: a write
 /// through a shared `mmap` makes no event, and a new `mtime` at the next
 /// `GETATTR` drops the page cache (`FUSE_AUTO_INVAL_DATA`).
 const WATCHED_TTL: Duration = Duration::from_secs(3600);
@@ -449,7 +449,7 @@ fn entry_rights(mode: u32) -> (u64, u64) {
 #[cfg(target_env = "gnu")]
 const MMAP_THRESHOLD: libc::c_int = 1024 * 1024;
 
-/// Keep each large allocation in its own mapping (`PLAN.md`, step 9.5).
+/// Keep each large allocation in its own mapping.
 ///
 /// Each reader thread of `fuser` allocates a zeroed buffer of 16 MiB. After
 /// the first free of such a buffer, glibc raises its threshold, and the next

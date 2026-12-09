@@ -322,8 +322,7 @@ mod tests {
     }
 
     /// A wildcard never covers a public suffix or a shared hosting domain
-    /// (`psl`). The proxy took these patterns before step 9.4b; the rules
-    /// never did.
+    /// (`psl`), as in the rules.
     #[test]
     fn a_wildcard_over_a_public_suffix_is_refused() {
         for text in [
@@ -350,8 +349,7 @@ mod tests {
     }
 
     /// A label that starts or ends with `-` is no valid host name. The
-    /// proxy took such a name before step 9.4b, and then the decider
-    /// refused it; now the filter blocks it at once, as the rules do.
+    /// filter blocks it at once, as the rules do.
     #[test]
     fn a_label_with_a_hyphen_at_an_edge_is_refused() {
         let filter = DomainFilter::new(&["**.example.com".to_string()]);
@@ -494,8 +492,7 @@ mod tests {
     }
 
     /// The filter takes a pattern as it is, as the rules do: whitespace is
-    /// a character that a name cannot hold. Before step 9.4b the filter
-    /// removed it at the two ends.
+    /// a character that a name cannot hold.
     #[test]
     fn a_pattern_with_whitespace_is_refused() {
         let filter = DomainFilter::new(&["  example.com  ".to_string()]);
@@ -633,8 +630,8 @@ mod tests {
     // ========================================================================
 
     /// `githubusercontent.com` is a public suffix (each user has a name
-    /// below it), so the filter refuses `*.githubusercontent.com` since
-    /// step 9.4b, as the rules do; the exact names stay possible.
+    /// below it), so the filter refuses `*.githubusercontent.com`, as
+    /// the rules do; the exact names stay possible.
     #[test]
     fn test_github_patterns() {
         let filter = DomainFilter::new(&[
@@ -935,9 +932,8 @@ mod filter_properties {
         );
     }
 
-    /// The catch-all patterns. Before step 9.4b, `*` allowed every name
-    /// of one label and `**` allowed every name. They cover each public
-    /// suffix, so the filter refuses them now, as the rules do, and no
+    /// The catch-all patterns `*` and `**`. They cover each public
+    /// suffix, so the filter refuses them, as the rules do, and no
     /// name gets through them.
     #[test]
     fn the_catch_all_patterns_are_refused() {

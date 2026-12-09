@@ -1,4 +1,4 @@
-//! The descriptions of known places (`PLAN.md`, step 8.1): what a path, a
+//! The descriptions of known places: what a path, a
 //! domain, a socket or a port is, for example "the package cache of cargo"
 //! for `~/.cargo/registry`.
 //!
@@ -83,7 +83,7 @@ const HOME_TOOL_PLACES: &[(&str, &str)] = &[
 
 /// The roots of the places where one tool keeps its own files (a cache, a
 /// toolchain, a package store), below the home directory. A group of
-/// questions (`PLAN.md`, step 8.2) can cover such a root. A root of
+/// questions can cover such a root. A root of
 /// settings is not here: settings can hold a secret.
 const TOOL_ROOTS: &[&str] = &[
     ".cargo/registry",

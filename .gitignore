@@ -12,6 +12,5 @@
 /fuzz/artifacts/
 /fuzz/map/
 mutants.out*/
-# The build folders of the fuzz crates of before step 7.9b, which were in
-# crates/*/fuzz.
+# The old build folders of the fuzz crates, which were in crates/*/fuzz.
 /crates/*/fuzz/

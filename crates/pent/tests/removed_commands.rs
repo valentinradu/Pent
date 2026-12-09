@@ -1,4 +1,4 @@
-//! The commands of the old flow are gone (`PLAN.md`, step 9.1): each one is
+//! The commands of the old flow are gone: each one is
 //! a usage error of the command line, with the status 2, and it touches no
 //! file.
 

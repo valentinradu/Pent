@@ -1,4 +1,4 @@
-//! The context of a question (`PLAN.md`, step 8.1): the facts that tell the
+//! The context of a question: the facts that tell the
 //! human why a program wants an access, with no model.
 //!
 //! `pent run` reads the facts when it asks: the chain of the processes from

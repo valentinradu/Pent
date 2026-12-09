@@ -671,7 +671,7 @@ mod tests {
             "/home/u/.config/pent",
             "/home/u/.config/pent/pent.toml",
             "/home/u/.local/state/pent/rules/claude.toml",
-            // The profiles and their links (step 8.3).
+            // The profiles and their links.
             "/home/u/.local/state/pent/profiles/rust.toml",
             "/home/u/.local/state/pent/profiles/.uses.toml",
             "/home/u/.local/share/pent/models/m.gguf",

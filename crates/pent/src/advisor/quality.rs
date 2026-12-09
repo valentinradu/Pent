@@ -1,4 +1,4 @@
-//! The quality of the annotations (`PLAN.md`, step 7.8).
+//! The quality of the annotations.
 //!
 //! A set of cases, each with a reference description written by hand, and
 //! automatic checks of each annotation. The test
@@ -495,7 +495,7 @@ mod tests {
         cases().into_iter().find(|c| c.name == name).unwrap()
     }
 
-    /// The description of a known place (step 8.1) names the tool or the
+    /// The description of a known place names the tool or the
     /// place of its case, as the reference does: the fact that the human
     /// sees before the note of the model agrees with the reference.
     #[test]
@@ -690,7 +690,7 @@ mod tests {
         pent_rules::safe(text).replace('|', "\\|")
     }
 
-    /// The measurement of step 7.8: each case against the server of
+    /// The measurement: each case against the server of
     /// `PENT_TEST_ADVISOR_SERVER` (with `PENT_TEST_ADVISOR_MODEL` and
     /// `PENT_TEST_ADVISOR_KEY_FILE`), a table with the reference, the
     /// annotation, the checks and the time, and an empty column for the

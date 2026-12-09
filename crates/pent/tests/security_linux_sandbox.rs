@@ -877,7 +877,7 @@ fn wait_for(path: &Path) {
 }
 
 // ============================================================================
-// The base (step 4.1)
+// The base
 // ============================================================================
 
 /// LS-4: `/dev/shm` is an empty private tmpfs. The child does not see the
@@ -1142,7 +1142,7 @@ fn test_a_path_dir_outside_the_system_paths_is_not_in_the_base() -> TestResult {
 }
 
 // ============================================================================
-// The workspace flag (step 4.2)
+// The workspace flag
 // ============================================================================
 
 /// LS-7: without `-w` the workspace is not in the base: the child cannot

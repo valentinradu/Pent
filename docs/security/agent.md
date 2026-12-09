@@ -1,9 +1,8 @@
 # agent.sock
 
-Status: the branch `next`, step 6.1 of `PLAN.md` (2026-11-27). This report
-lists the security properties of `agent.sock`, the one channel of the agent
-in the sandbox (`docs/design/pent.md`, section 9), and the test of each
-property.
+This report lists the security properties of `agent.sock`, the one
+channel of the agent in the sandbox (`docs/design/pent.md`, section 9),
+with the test of each property.
 
 ## Scope
 
@@ -22,10 +21,11 @@ property.
 - `pent run` makes the socket in a new directory with the mode 0700 next
   to the runtime directory of pentd
   (`$XDG_RUNTIME_DIR/pent-agent-CODE/agent.sock`), or in `/tmp` when that
-  path is too long for a socket. The directory is not in the pent class.
-  Both places are private directories of the sandbox, so the program does
-  not see the file. The socket is on the list of the supervisor, which
-  connects to it from the host. `PENT_AGENT_SOCK` names it.
+  path is too long for a socket. Both places are private directories of
+  the sandbox, so the program does not see the file. The socket is on the
+  list of the supervisor, which connects to it from the host.
+  `PENT_AGENT_SOCK` names it. A Unix socket in a directory of another run
+  is in the pent class (AG-11).
 - The socket lives as long as the run, also when pentd restarts.
 - `denials`: `pent run` answers from its own list of the refusals of the
   run. The same access of the same program is one entry, with a count. The
@@ -72,8 +72,8 @@ and it can read each refusal of its run. It wants to:
 | AG-4 | The agent of a session can deny or skip only an open question of that session. A question of another session, or a code that does not exist, gives `unknown_question`, so the agent learns nothing of another run. A client of `pentd.sock` that is not a session cannot send `AgentDeny` or `Skip` (`not_permitted`). | `hub::tests::the_agent_of_a_session_denies_only_its_own_questions` |
 | AG-5 | A skip keeps the question open for the human, with the reason. The reason has 1 to 512 bytes, and each screen shows it through `safe` and marks it as untrusted: `pent monitor` and `pent questions`. In `pent questions --json`, each skip is a line with the tag `skip`, so a script cannot take it for a question. | `hub::tests::a_skip_of_the_agent_reaches_each_watcher`, `agent::tests::a_reason_is_not_empty_and_has_a_limit`, `view::tests::a_skip_of_the_agent_shows_its_reason_as_untrusted_text`, `pentd::the_agent_can_deny_and_skip_but_never_allow` |
 | AG-6 | The list of refusals is only information: no decision reads it. A list far past its limit changes no decision, and the reply counts the refusals that left it. | `decide::tests::a_full_list_of_refusals_changes_no_decision`, `agent::tests::a_full_list_drops_the_oldest_entry_and_counts_its_refusals`, `agent::tests::the_same_refusal_is_one_entry_with_a_count` |
-| AG-7 | The program cannot make `pent run` grow or block the agent: at most 16 connections at one time (a later one closes at once), a connection that waits 30 s for its next request closes, a connection that does not read a reply in 30 s closes, at most 1024 entries in the list, and a line of at most 64 KiB. Both ends of `agent.sock` and both ends of `pentd.sock` read a line through one bounded reader (`daemon::read_line`, since step 7.9), so no peer makes a reader keep an endless line, and a line that the end of the stream cuts (no `\n`) does nothing. After an error of `accept(2)`, the loop waits 100 ms, so a lasting error does not make it busy. | `agent::tests::an_idle_connection_frees_its_place_and_the_drop_removes_the_socket`, `agent::tests::a_peer_that_does_not_read_frees_its_place`; the bounded reader: `daemon::tests::the_reader_stops_a_line_with_no_newline_at_the_limit`; the list: `agent::tests::a_full_list_drops_the_oldest_entry_and_counts_its_refusals`; the pause: no test |
-| AG-8 | `agent.sock` accepts only a peer with the user ID of `pent run` (`SO_PEERCRED`), through the same check as `pentd.sock` (`daemon::is_same_user`, since step 7.9). | `server::tests::only_the_same_user_may_talk_to_pentd` (the shared check on a real socket pair, with the own and another user ID) |
+| AG-7 | The program cannot make `pent run` grow or block the agent: at most 16 connections at one time (a later one closes at once), a connection that waits 30 s for its next request closes, a connection that does not read a reply in 30 s closes, at most 1024 entries in the list, and a line of at most 64 KiB. Both ends of `agent.sock` and both ends of `pentd.sock` read a line through one bounded reader (`daemon::read_line`), so no peer makes a reader keep an endless line, and a line that the end of the stream cuts (no `\n`) does nothing. After an error of `accept(2)`, the loop waits 100 ms, so a lasting error does not make it busy. | `agent::tests::an_idle_connection_frees_its_place_and_the_drop_removes_the_socket`, `agent::tests::a_peer_that_does_not_read_frees_its_place`; the bounded reader: `daemon::tests::the_reader_stops_a_line_with_no_newline_at_the_limit`; the list: `agent::tests::a_full_list_drops_the_oldest_entry_and_counts_its_refusals`; the pause: no test |
+| AG-8 | `agent.sock` accepts only a peer with the user ID of `pent run` (`SO_PEERCRED`), through the same check as `pentd.sock` (`daemon::is_same_user`). | `server::tests::only_the_same_user_may_talk_to_pentd` (the shared check on a real socket pair, with the own and another user ID) |
 | AG-9 | The end of the run removes the socket and its directory, also on the normal exit, which does not return (`exit_like_child`). | `pentd::the_agent_can_deny_and_skip_but_never_allow`, `agent::tests::an_idle_connection_frees_its_place_and_the_drop_removes_the_socket` |
 | AG-10 | A deny of the agent does not wait for the write of the rule of another answer: it writes no rule, so a slow disk cannot make the agent get "no reply in time" for a deny that pentd applies later. | No test: a matter of timing. |
 | AG-11 | The `agent.sock` of another run is in the pent class (CL-13 in [rules.md](rules.md), SEC-7): a connection of the program to it gets the refusal of the base, with no question, and no rule or answer opens it. The socket of the run itself is on the list of the sandbox, which the supervisor checks before the decider, so the agent of the run reaches it as before. | `class::tests::the_agent_socket_of_another_run_is_in_the_pent_class`; the socket of the run: `pentd::the_agent_can_deny_and_skip_but_never_allow` |

@@ -14,8 +14,8 @@
 //!
 //! | File | Table | Compares |
 //! |---|---|---|
-//! | `differential_profile_kernel.rs` | [`FS_CASES`] | the profile against the kernel |
-//! | `differential_network.rs` | [`NET_CASES`] | the DNS answer, the proxy and the profile |
+//! | `differential_profile_kernel.rs` | [`FS_CASES`] | the rules of the key against the kernel |
+//! | `differential_network.rs` | [`NET_CASES`] | the DNS answer, the proxy and the rules |
 //!
 //! A row with `open = Some("DIFF-n")` states a disagreement that pent has
 //! today. The normal test skips such a row, and one `#[ignore]` test for

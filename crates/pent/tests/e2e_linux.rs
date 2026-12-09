@@ -136,7 +136,7 @@ mod linux {
     fn install_agent_rules(env: &TestEnv, agent: &str) -> Result<Vec<String>, BoxError> {
         let access = agent_access(&env.home, agent)?;
         let mut targets: Vec<&str> = access.targets.iter().map(String::as_str).collect();
-        // A name with no rule asks a question (step 3.2). The network tests
+        // A name with no rule asks a question. The network tests
         // refuse this name with a rule, so they do not wait for the
         // deadline.
         targets.push("deny domain blocked-domain.invalid");
@@ -422,7 +422,7 @@ mod linux {
             return Ok(());
         }
         let env = TestEnv::new()?;
-        // A name with no rule asks a question (step 3.2); the deny rule
+        // A name with no rule asks a question; the deny rule
         // refuses example.org at once.
         env.install_rules("net", &["domain example.com", "deny domain example.org"])?;
         let run = |args: &[String]| {
@@ -436,7 +436,7 @@ mod linux {
 
         let out = run(&curl_args(&["https://example.org"]))?;
         assert!(!out.status.success(), "example.org must be denied");
-        // Since step 5.4 a refused file in an area is a denial too: curl
+        // A refused file in an area is a denial too: curl
         // can read `~/.ssh/known_hosts` of the user of the host. So the
         // count depends on the host, and the test looks for the domain.
         assert!(stderr(&out).contains("pent denials"), "{}", stderr(&out));

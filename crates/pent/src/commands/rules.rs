@@ -1,5 +1,5 @@
 //! `pent rules list`, `pent rules show KEY`, `pent rules forget KEY
-//! [RULE]`, and `pent rules profile` (`PLAN.md`, step 8.3).
+//! [RULE]`, and `pent rules profile`.
 //!
 //! A profile is a named set of rules in its own store. A key uses a profile
 //! through a link, and each run of the key adds the rules of its profiles to
@@ -189,9 +189,8 @@ fn list(store: &RuleStore) -> Result<(), CliError> {
 }
 
 /// The rules of `key` for a run in the workspace `workspace`: its own
-/// rules, then the rules of each profile that it uses (`PLAN.md`, step
-/// 8.3), in the order of the links, each only when it holds in the
-/// workspace (`Rule::holds_in`, step 8.4). Also each profile with the
+/// rules, then the rules of each profile that it uses, in the order of the
+/// links, each only when it holds in the workspace (`Rule::holds_in`). Also each profile with the
 /// number of its rules, for the status. A profile with no file adds
 /// nothing.
 ///

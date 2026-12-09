@@ -36,7 +36,7 @@ const LINKS_LOCK: &str = ".uses.lock";
 /// The version of the file of the links.
 const LINKS_VERSION: u32 = 1;
 
-/// The profiles that each key uses (`PLAN.md`, step 8.3). At the start,
+/// The profiles that each key uses. At the start,
 /// `pent run` adds the rules of each profile of its key to the rules of
 /// the key, so a change of a profile reaches each key that uses it.
 ///
@@ -289,8 +289,7 @@ impl PentDirs {
         self.state.join("rules")
     }
 
-    /// The directory of the profiles: `<state>/profiles` (`PLAN.md`, step
-    /// 8.3).
+    /// The directory of the profiles: `<state>/profiles`.
     #[must_use]
     pub fn profiles_dir(&self) -> PathBuf {
         self.state.join("profiles")

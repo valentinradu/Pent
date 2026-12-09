@@ -49,7 +49,7 @@ printf 'CODE=%s\n' "$code"
 
     /// Write one domain rule for each domain of `domains` in the rule file
     /// of the key `p`. When no rule covers the name `host`, add a deny rule
-    /// for it: since step 3.2 a name with no rule asks a question, and the
+    /// for it: a name with no rule asks a question, and the
     /// table holds the decisions of the rules. `pentd.rs` tests the
     /// question.
     fn install_domain_rules(env: &TestEnv, domains: &[&str], host: &str) -> TestResult {

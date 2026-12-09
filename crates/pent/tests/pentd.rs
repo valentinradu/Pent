@@ -470,7 +470,7 @@ fn pent_denials_shows_the_refusals_of_a_real_run() -> TestResult {
     env.install_rules("sh", &["deny domain bad.example"])?;
     // `--allow` starts the proxy. The rule refuses the name, so no query
     // goes upstream, and the test needs no network. A name with no rule
-    // asks a question since step 3.3, so `good.example` is the flag.
+    // asks a question, so `good.example` is the flag.
     let script = "getent hosts bad.example; true".to_string();
     let out = env
         .command(&[
@@ -1027,7 +1027,7 @@ fn an_allow_of_a_link_does_not_open_its_target() -> TestResult {
 }
 
 /// A file in the home directory that no rule gives asks through the FUSE
-/// server (step 5.4). An "allow" serves the read. The question of a key
+/// server. An "allow" serves the read. The question of a key
 /// in `~/.ssh` has the sensitive class, and its "deny" gives `EACCES`.
 #[test]
 fn a_file_in_the_home_asks_and_the_answer_decides() -> TestResult {
@@ -2977,7 +2977,7 @@ PY
 echo "$b" > "$T/b-code"
 "#;
 
-/// `agent.sock` (step 6.1): the agent reads the refusals of its run,
+/// `agent.sock`: the agent reads the refusals of its run,
 /// denies one question for this run and sends another up to the human. No
 /// line on the socket allows, `pent allow` fails in the sandbox, and the
 /// program cannot reach `pentd.sock`.
@@ -3065,7 +3065,7 @@ fn the_agent_can_deny_and_skip_but_never_allow() -> TestResult {
     Ok(())
 }
 
-/// The advisor through a llama.cpp server (step 7.1b). With
+/// The advisor through a llama.cpp server. With
 /// `PENT_TEST_ADVISOR_SERVER` (and `PENT_TEST_ADVISOR_MODEL`, and
 /// `PENT_TEST_ADVISOR_KEY_FILE` when the server has a key) the tests ask that
 /// server. Else they ask a fake server in the test, which gives fixed

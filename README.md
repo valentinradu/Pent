@@ -6,10 +6,6 @@
 Run a program with almost no access. When it needs more, pent asks you
 while it runs, and it remembers your answer.
 
-> **Status:** this README describes the new design
-> ([docs/design/pent.md](docs/design/pent.md)). Version 0.2.x still uses the
-> old flow. On the branch `next`, step 9.1 removed the old flow.
-
 ## Quick start
 
 ```bash
@@ -30,12 +26,13 @@ asks less.
 - **A new access waits for an answer.** The program does not see a
   difference, except the time.
 - **The answers come from a chain:** your rules, then you in
-  `pent monitor`. An optional local model only advises; you decide. A question that nobody answers in time fails
-  like a refusal, and it stays open for the next run.
+  `pent monitor`. An optional local model only advises; you decide. A
+  question that nobody answers in time fails like a refusal, and it stays
+  open for the next run.
 - **Each answer has a width:** one file, a directory, a subtree, or a domain
   such as `*.example.com`.
-- **Pent never lies to the program.** It allows, refuses or asks. It does not
-  write to the terminal of the program.
+- **Pent never lies to the program.** It allows, refuses or asks. It does
+  not write to the terminal of the program.
 - **No root, no containers.** Pent uses Linux namespaces, Landlock, FUSE and
   a proxy for the network.
 
@@ -48,8 +45,9 @@ asks less.
 
 **Sensitive paths** (keys, tokens, shell start files) and strong sockets
 (Docker, `ssh-agent`) always go to you, with a warning. The files of pent are
-never visible to the program. With `-w` the program writes the whole workspace,
-also `.git` and the build files: review its work before you run a tool on it.
+never visible to the program. With `-w` the program writes the whole
+workspace, also `.git` and the build files: review its work before you run a
+tool on it.
 
 ## Agents
 
@@ -86,6 +84,7 @@ command = ["sh", "-c", "notify-send -A open=Open pent \"$PENT_PENDING programs n
 |---|---|
 | `pent run [-w[=DIR]] -- CMD` | Run a command. `--read`, `--write`, `--allow DOMAIN` and the other flags answer in advance for one run. |
 | `pent monitor` | Answer the questions, with the advice of the advisor. |
+| `pent questions`, `pent allow ID`, `pent deny ID` | Answer from a script. |
 | `pent rules list` / `show KEY` / `forget KEY` | Read and change your rules. |
 | `pent daemon` | Run pentd in the foreground (it also starts on demand, or as a systemd user unit). |
 | `pent check` | Show what your kernel gives. |
@@ -113,8 +112,9 @@ sudo apt update && sudo apt install pent
 ## Security
 
 Pent is a guard rail, not a guarantee. For a program that you believe is
-hostile, use a VM. [docs/security](docs/security/) holds the audit of the
-current code.
+hostile, use a VM. [docs/design/pent.md](docs/design/pent.md) is the
+design, and [docs/security](docs/security/) holds the claims and their
+tests.
 
 ## License
 

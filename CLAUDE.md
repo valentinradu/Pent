@@ -2,25 +2,24 @@
 
 Pent runs a program with almost no access. When the program needs more,
 pent asks while it runs, and it keeps each answer as a rule for the next
-run. Pent runs on Linux only, and it needs no root and no capability.
-License: MIT.
+run. Linux only, no root, no capability. License: MIT.
 
-- **The design:** `docs/design/pent.md`. It is the target for all work.
-- **The state of the code:** version 0.2.x still does the old flow
-  (`pent watch` → `pent trust` → `pent run`). On `next`, the old flow is
-  removed since step 9.1 of `PLAN.md`. The work replaces the old code part
-  by part. When a part lands, update
-  `docs/security/` and `docs/testing/` with it, so that each claim keeps a
-  true test.
+- **The design:** `docs/design/pent.md`.
+- **The claims and their tests:** `docs/security/`; the fuzz, mutation and
+  other test records: `docs/testing/`. When the code changes, change these
+  documents with it, so that each claim keeps a true test.
 - **Do not add code for another platform.**
+- **No program is special.** Do not add a guard for git or another tool.
+  Only the files of pent and the guard list outside the workspace are
+  special.
 
 ## Crates
 
 ```
 pent          the CLI: run, monitor, allow, deny, skip, questions, denials,
               rules, config, check, daemon (pentd)
-pent-rules    events, the rules, the rule files, the classes, the protocol,
-              the guard list, psl
+pent-rules    the rules, the rule files, the classes, the guard list, the
+              protocols of pentd.sock and agent.sock, psl
 pent-settings pent.toml (PentConfig), the rule store
 pent-sandbox  namespaces, Landlock, FUSE, the seccomp supervisor
 pent-proxy    DNS server, SOCKS5 and HTTP CONNECT proxy
@@ -48,8 +47,8 @@ All code must obey these rules before a commit.
 - **Errors.** Use a `thiserror` enum for each domain, never `String`, in a
   public API. Handle each `Result` and `Option`. Use `?`. A `let _ =` needs
   a comment that says why.
-- **No panic in library code** (`pent-settings`, `pent-sandbox`,
-  `pent-proxy`). No `unwrap()`, `expect()`, `todo!()`, `unimplemented!()` or
+- **No panic in library code** (`pent-rules`, `pent-settings`,
+  `pent-sandbox`, `pent-proxy`). No `unwrap()`, `expect()`, `todo!()`, `unimplemented!()` or
   `unreachable!()`, except in tests, and except `expect()` on a hardcoded
   literal with a comment that says why it cannot fail. Use `.get(i)`, not
   `slice[i]`. Use `checked_*`, `saturating_*` or `wrapping_*` arithmetic.
@@ -72,11 +71,18 @@ interface in ASD-STE100 (Simplified Technical English).
 
 ## Linux invariants of the current code
 
-Keep these facts true. `docs/security/linux-sandbox.md` and
-`docs/security/network.md` have the details and the tests.
+Keep these facts true. `docs/security/linux-sandbox.md`,
+`docs/security/fuse.md` and `docs/security/network.md` have the details and
+the tests.
 
 - **No privilege.** Pent needs only unprivileged user namespaces. Never add
   a step that needs `CAP_NET_ADMIN` or `setcap`.
+- **The files** (`linux_fuse.rs`, `linux_graft.rs`). FUSE covers each area
+  outside the base, and Landlock has one rule on each FUSE root. An answer
+  grafts the real directory over the FUSE directory. A width that holds a
+  sensitive location or a directory of pent is never one graft. The files of
+  pent are hidden (`ENOENT`). The program runs in a nested user namespace,
+  so it cannot remove a graft or a FUSE mount.
 - **The proxy network.** The child unshares a user and a network namespace
   and brings up `lo`. In `pre_exec` it makes the proxy listeners
   (`127.0.0.1:3128` for SOCKS5 and HTTP CONNECT, `[::1]:3128` when IPv6

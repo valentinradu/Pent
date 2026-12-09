@@ -985,8 +985,8 @@ fn add_ruleset_rules(
     read_files: &[PathBuf],
     resolv_target: Option<&Path>,
 ) {
-    // The workspace of `pent run -w`. Without the flag it is not in the
-    // base. It keeps exec until phase 5, where exec asks.
+    // The workspace of `pent run -w`: each right, also exec, for this run.
+    // Without the flag it is not in the base.
     if let Some(workspace) = &config.workspace {
         ruleset.add_rule(workspace, access::ALL);
     }
@@ -3664,7 +3664,7 @@ pub(crate) fn spawn_linux(
 
     let enforce = !config.no_enforcement;
 
-    // The FUSE areas (step 5.3). Landlock gives all rights on each FUSE
+    // The FUSE areas. Landlock gives all rights on each FUSE
     // root, and the FUSE server applies the grants instead. The server
     // writes each file in place.
     let areas: Vec<PathBuf> = if enforce {

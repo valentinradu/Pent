@@ -71,11 +71,9 @@ mod fs_table {
     ///
     /// A static layer cannot give a subtree that covers a location of the
     /// guard list: a credential, a file that runs code later, or a file of
-    /// pent. Before step 5.4 `pent run` then did not apply the rule, and it
-    /// warned; `~` was such a rule. Since step 5.4 the files of the table
-    /// are in a FUSE area, where the chain of deciders applies each file
-    /// rule with the limits of the classes, so no row of the table is held
-    /// back. `a_rule_on_the_whole_home_directory_gives_no_sensitive_file`
+    /// pent. The files of the table are in a FUSE area, where the chain of
+    /// deciders applies each file rule with the limits of the classes, so
+    /// no row of the table is held back. `a_rule_on_the_whole_home_directory_gives_no_sensitive_file`
     /// proves the limits.
     const HELD_BACK_ROWS: &[(&str, Verdict)] = &[];
 
@@ -639,9 +637,7 @@ printf 'rc=%s\n' "$?"
     /// `statx` and never `open` for a file that is not there. The test of
     /// the shell (`[ -e ]`) does the same with no `open`.
     ///
-    /// Before step 5.3 the overlay hid the path, the program got `ENOENT`,
-    /// and pent had to record that as a denial. Now FUSE covers the home
-    /// directory, and "see" is free (design, section 5.2): the program
+    /// FUSE covers the home directory, and "see" is free (design, section 5.2): the program
     /// learns the truth, the access is no denial, and pent records none.
     #[test]
     fn diff_1_a_test_of_a_path_gives_the_truth_and_no_denial() -> TestResult {
@@ -733,8 +729,7 @@ printf 'rc=%s\n' "$?"
     }
 
     /// A rule on the whole home directory covers the files of pent and
-    /// the credentials. Before step 5.4 `pent run` did not apply it and
-    /// said so. Now the chain of deciders applies it in the FUSE area of
+    /// the credentials. The chain of deciders applies it in the FUSE area of
     /// the home directory: it gives a normal file, with no warning, and it
     /// does not give a credential inside it, which only an exact rule
     /// gives.
@@ -801,7 +796,7 @@ printf 'rc=%s\n' "$?"
         );
         let exact = format!("read {}", path_text(&dir)?);
         let (got, output) = read_with(&env, &[exact], &file)?;
-        // Since step 5.4 the chain applies the exact rule in the FUSE area
+        // The chain applies the exact rule in the FUSE area
         // of the home directory, so pent gives no warning.
         assert!(
             !output.contains(HELD_BACK),
@@ -817,7 +812,7 @@ printf 'rc=%s\n' "$?"
 
     /// A deny rule inside the width of an allow rule wins. The kernel
     /// cannot make a hole in a grant, so the allow rule goes into no static
-    /// layer; since step 5.4 the chain of deciders applies both rules in
+    /// layer; the chain of deciders applies both rules in
     /// the FUSE area of the home directory: the allow rule gives the other
     /// files, and the denied path stays closed.
     #[test]

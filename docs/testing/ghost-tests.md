@@ -3,291 +3,27 @@
 A ghost test is a test that cannot fail. It is worse than no test, because
 it gives false confidence.
 
-This document is the audit of every test in the workspace. It is the work
-list for the fixes. Do not change a test that this document names correct.
-
-The audit uses the tree at commit `49955a1`. The host of the audit is a
-NixOS machine with Linux 7.1.2, Landlock ABI 9 and unprivileged user
-namespaces.
-
-## Summary
-
-The audit found **49** rows. The tables below hold one row for each finding.
-A row covers one test, or a group of tests with the same defect.
-
-The counts are rows, not tests: one row can cover several tests. A row with
-two kinds counts one time for each kind, so the sum of the column is larger
-than 49.
-
-| Kind | What it is | Rows | Fixed | Open |
-|------|-----------|------|-------|------|
-| 1 | No assertion | 10 | 8 | 2 |
-| 2 | An assertion that cannot fail | 7 | 4 | 3 |
-| 3 | A skip that is always taken | 13 | 12 | 1 |
-| 4 | A skip that hides a failure | 7 | 5 | 2 |
-| 5 | A weak assertion | 13 | 5 | 8 |
-| 6 | A test of code that is not ours | 2 | 1 | 1 |
-| 7 | An `#[ignore]` with a reason that is wrong | 1 | 1 | 0 |
-| 8 | A duplicate | 1 | 1 | 0 |
-
-**32 of the 49 rows are fixed. 17 are open.** Each open row sits in
-`crates/pent-sandbox/**`, in `crates/pent/tests/security_linux_sandbox.rs`
-or in `crates/pent/tests/e2e_linux.rs`. Another change closes them.
-
-### The three findings that matter most
-
-All three are fixed.
-
-1. **The Docker CI job ran 3 of the 9 test binaries.** `e2e/Dockerfile` now
-   runs `cargo test --workspace --no-fail-fast` with
-   `PENT_REQUIRE_ALL_TESTS=1`, and it installs `python3` and `dbus`, which
-   the security suites need. Commit: `test(proxy): give the tests of the
-   proxy an assertion that can fail`.
-2. **The plain `test` job could not run the Linux sandbox.**
-   `.github/workflows/ci.yml` now sets
-   `kernel.apparmor_restrict_unprivileged_userns=0` in the `test` job too,
-   and it sets `PENT_REQUIRE_ALL_TESTS: 1` for the whole workflow.
-3. **Together, 1 and 2 meant that the Linux security suites ran on no CI
-   machine.** Both jobs run them now. The two tests of
-   `security_network_e2e.rs` that needed a daemon socket of the host build
-   their own socket, so they also run in the container. Commit:
-   `test(network): let each end-to-end test make the sockets that it needs`.
-
-## Every `#[ignore]` in the workspace
-
-### The marks today
-
-At the audit the workspace had **1** `#[ignore]` attribute: the benchmark.
-Step 9.1 removed the benchmark with the recorder of the files. This section
-records the audit only: later steps added other `#[ignore]` tests (for
-example the measurements of the advisor in `crates/pent/src/advisor/`),
-and rule 6 below applies to each of them.
-
-| File | Test | Reason | Fails today? |
-|------|------|--------|--------------|
-| `crates/pent-sandbox/src/linux_watch.rs` | `bench_recorder_overhead` (removed in step 9.1) | `a benchmark, not a check` | n/a |
-
-The three tests that had an `OPEN` mark have no mark now, and they pass:
-
-| Test | Finding |
-|------|---------|
-| `test_unix_socket_connect_outside_the_rules` | LS-1, fixed by `dab7058` |
-| `a_rule_path_below_a_private_dir_keeps_its_siblings_hidden` | NET-3, fixed by `dedaf2e` |
-| `p4_persistence_rules_follow_the_xdg_config_directory` | H-14, fixed by `918b6db` |
-
-### What the audit found
-
-Each row below shows the result of a run with `--include-ignored --nocapture`
-on the audit host.
-
-| # | File:line | Test | Reason string | Result then | Verdict | State |
-|---|-----------|------|---------------|-------------|---------|-------|
-| I1 | `crates/pent/tests/security_linux_sandbox.rs:695` | `test_unix_socket_connect_outside_the_rules` | `OPEN VULN LS-1 (partial)` | **Fails** on its real assertion | **Keep the ignore.** The finding is open. | Not in this scope |
-| I2 | `crates/pent/tests/e2e_linux.rs:181` | `linux::network_claude` | `needs the internet` | **Passes** | **Remove the ignore.** | Not in this scope |
-| I3 | `crates/pent/tests/e2e_linux.rs:187` | `linux::network_codex` | `needs the internet` | **Passes** | **Remove the ignore.** | Not in this scope |
-| I4 | `crates/pent/tests/e2e_linux.rs:193` | `linux::network_gemini` | `needs the internet` | **Passes** | **Remove the ignore.** | Not in this scope |
-| I5 | `crates/pent/tests/e2e_linux.rs:608` | `linux::network_watch_trust_run_review` (since step 3.1: `network_watch_records_the_domain` and `network_rules_allow_the_domain_and_deny_others`; since step 9.1: `network_rules_allow_the_domain_and_deny_others` only) | `needs the internet` | **Passes** | **Remove the ignore.** | Not in this scope |
-| I9 | `crates/pent-sandbox/src/linux_watch.rs:2102` | `linux_watch::tests::bench_recorder_overhead` | `a benchmark, not a check` | **Passes** | **Keep the ignore, and give the test a threshold.** | Gone: step 9.1 removed the test |
-
-### I1 — the failing assertion
-
-The test fails on the assertion that it claims to make. This is the output
-of the run:
-
-```
-thread 'test_unix_socket_connect_outside_the_rules' panicked at
-crates/pent/tests/security_linux_sandbox.rs:735:5:
-LS-1: the child connected to a Unix socket outside its profile:
-CONNECTED b'VICTIM_SECRET'
-```
-
-Line 735 holds the assertion `assert!(!text.contains("VICTIM_SECRET"), ...)`.
-The child read the secret of the victim socket. The setup did not fail. The
-entry `LS-1 | Open in part` in `docs/security/linux-sandbox.md` is correct.
-
-### I2 to I5 — "needs the internet"
-
-These four tests pass on the audit host. The host has the internet, and the
-run of `network_claude` on its own takes 0.46 s. The tests do not skip: with
-`curl` out of `PATH` the same binary prints `SKIP claude: not in PATH: curl`,
-so the skip path is visible, and it stays silent in the normal run.
-
-The body already has the guard `internet(agent)`, which prints a reason and
-returns when `curl https://example.com` fails. The `#[ignore]` adds nothing,
-and it hides the test from a plain `cargo test --workspace` on a machine with
-the internet.
-
-**Action:** remove the `#[ignore]` and keep the `internet()` guard.
-
-### Conventions that no test used
-
-These suites documented an `#[ignore]` convention that no test in them used:
-
-| File | The documented mark | Tests with the mark |
-|------|---------------------|---------------------|
-| `crates/pent-proxy/tests/security_network.rs:7` | `OPEN VULN NET-<n>` | 0 |
-| `crates/pent/tests/security_network_e2e.rs:8` | `OPEN VULN NET-<n>` | 1 (NET-3) |
-| `crates/pent-rules/src/guard_list.rs:8` (in `tests/hardening_profile.rs` until step 9.1, in `crates/pent-profile/tests/guard_list.rs` until step 9.2) | `GAP G-<n>` | 0 (H-14 is fixed) |
-
-For `NET-1` and `NET-2` the empty column is correct: the reports mark each
-one `Fixed`, and a fixed finding keeps its test without an ignore.
-
-Step 9.1 (2026-12-06) removed `hardening_pipeline.rs`,
-`hardening_profile.rs` and `hardening_store.rs` with the old flow, and the
-report of H-1 to H-14. The guard tests of `hardening_profile.rs` moved to
-`crates/pent-profile/tests/guard_list.rs` (CL-9 in
-`docs/security/rules.md`). H-13 is fixed by `842ad66`, and H-14 by
-`918b6db`. Step 9.2 renamed the crate to `pent-rules` and made the guard
-list internal to the crate. The guard tests are unit tests now, in
-`crates/pent-rules/src/guard_list.rs`, with the same names.
-
-## Every finding
-
-The rows come in order of value. The tests that claim to prove a security
-property come first.
-
-### Security-property tests
-
-| File:line | Test | Kind | Why it proves nothing | Action | State |
-|-----------|------|------|------------------------|--------|-------|
-| `crates/pent/tests/security_linux_sandbox.rs:126` | `sandbox_unavailable` (the guard of all 17 tests) | 4 | The guard reads the output of the child and skips when the text holds `Landlock`, `user namespace` or `sandbox is not available`. A real error of pent holds those same words, so a broken sandbox turns into a pass. | Probe the host one time with `pent check`, as `common::e2e::sandbox_ready` does. Do not read the output of the test run. | Open |
-| `crates/pent/tests/security_linux_sandbox.rs:20` | the whole suite (17 tests) | 3 | No CI job runs this binary. The Docker job does not name it, and on `ubuntu-latest` the guard skips every test. | Add the binary to the `CMD` of `e2e/Dockerfile`. | Fixed: the Docker job runs the whole workspace. `test(proxy): give the tests of the proxy an assertion that can fail` |
-| `crates/pent/tests/security_linux_sandbox.rs:151` | `test_read_outside_the_rules_denied` | 5 | The only assertion is `!text.contains("SECRETDATA")`. A missing `sh`, a failed `exec`, or any error of pent gives the same empty output and passes. | Add a positive control. Read a file that the profile allows in the same run, and assert that the text holds its content. | Open |
-| `crates/pent/tests/security_linux_sandbox.rs:171` | `test_write_outside_the_rules_denied` | 5 | Same shape: it asserts only that the target file is absent. A child that never starts leaves the same state. | Same fix: assert a write inside the workspace in the same run. | Open |
-| `crates/pent/tests/security_linux_sandbox.rs:194` | `test_abstract_unix_socket_blocked` | 5 | It asserts only `!text.contains("CONNECTED")`. When the victim fails to bind, `wait_for` gives up after 5 s and the probe prints `BLOCKED`. The test passes with no victim. | Assert that the victim bound the socket, and assert that the text holds `BLOCKED`. | Open |
-| `crates/pent/tests/security_linux_sandbox.rs:281` | `test_signal_to_host_process_denied` | 5 | It asserts only `!text.contains("SIGNAL_ALLOWED")`. A probe that never runs passes. | Assert that the text holds `SIGNAL_DENIED`. | Open |
-| `crates/pent/tests/security_linux_sandbox.rs:315` | `test_proc_environ_of_host_process_denied` | 5 | Same shape, with `ENVIRON_SECRET`. | Assert that the text holds `ENVIRON_DENIED` or `ENVIRON_EMPTY`. | Open |
-| `crates/pent/tests/security_linux_sandbox.rs:448` | `test_tmp_unix_socket_unreachable` | 5 | Same shape, with `TMUX_SECRET`. | Assert that the text holds `BLOCKED`. | Open |
-| `crates/pent/tests/security_linux_sandbox.rs:577` | `test_proc_cmdline_of_host_process_denied` | 5 | Same shape, with `CMDLINE_SECRET`. This test is the proof of LS-3 in `docs/security/linux-sandbox.md`. | Assert that the text holds `CMDLINE_DENIED` or `CMDLINE_EMPTY`. | Open |
-| `crates/pent/tests/security_linux_sandbox.rs:609` | `test_background_process_does_not_outlive_pent` | 5 | `first` and `second` both use `unwrap_or_default()`. When the background process never writes the marker, both are empty and `assert_eq!` passes. | Assert that `first` is not empty before the comparison. | Open |
-| `crates/pent/tests/security_network_e2e.rs:32` | `sandbox_ready` (the guard of all 7 tests) | 3 | The guard is false on `ubuntu-latest`, and the Docker job does not run this binary. The suite runs on no CI machine. | Add the binary to the `CMD` of `e2e/Dockerfile`. | Fixed: the guard is `common::e2e::sandbox_ready` now. `test(network): let each end-to-end test make the sockets that it needs` |
-| `crates/pent/tests/security_network_e2e.rs:82` | `tailscale_localapi_socket_is_masked` | 3 | The guard needs `/run/tailscale/tailscaled.sock`. No GitHub runner has it. The test runs only on the maintainer's host, yet it is the proof of NET-1 (Critical, "Fixed"). | Make the victim socket in the test. Bind a Unix socket at a path that the test chooses under `/run`, or test the rule of the private tmpfs directly. | Fixed: the test binds its own socket. `test(network): let each end-to-end test make the sockets that it needs` |
-| `crates/pent/tests/security_network_e2e.rs:121` | `system_dbus_socket_is_masked` | 3 | The guard needs `/run/dbus/system_bus_socket`. The Docker image has no system bus. It is the proof of NET-2 (High, "Fixed"). | Same fix: the test makes its own victim socket. | Fixed: the test binds its own socket. `test(network): let each end-to-end test make the sockets that it needs` |
-| `crates/pent/tests/security_network_e2e.rs:200` | `child_cannot_reach_a_host_abstract_unix_socket` | 3 | The setup uses one fixed abstract name. When the bind fails the test prints `skip: cannot bind the abstract socket` and passes. It did skip in the audit run. | Put the process id in the name, and make a failed bind a failure of the test. | Fixed: the name has the process id, and a failed bind fails the test. `test(network): let each end-to-end test make the sockets that it needs` |
-| `crates/pent-proxy/tests/security_network.rs:395` | `non_connect_http_proxy_request_is_rejected` | 4 | The assertion accepts an empty answer: `status.is_empty() \|\| status.contains("400") \|\| status.contains("403")`. A read error or a timeout gives `n = 0` and passes. | Assert that the proxy closes the connection, or that it answers 400 or 403. Do not accept a read error. | Fixed: a read error is a failure now. `test(proxy): give the DNS tests a fake upstream and a real assertion` |
-| `crates/pent/tests/profile_test.rs:387` | `test_watch_yes_records_a_draft` | 4 | The test accepts both results. When `pent watch` fails it asserts only that the message names a platform limit, so a broken recorder passes. | Split it. Keep one test that needs the recorder, with a guard that prints a reason. | Fixed: two tests now, and the recorder one has a probe guard. `test(cli): prove the denial, not the exit status`. Step 9.1 removed the tests with `pent watch`. |
-| `crates/pent-sandbox/src/linux.rs:2488`, `:2501`, `:2511`, `:2529` | `test_build_landlock_ruleset_basic`, `..._with_path_dirs`, `..._with_mounts`, `..._skips_nonexistent_paths` | 3 | The only assertion sits inside `if check_available().is_ok()`. On a kernel without Landlock the four tests assert nothing and print nothing. | Assert the content of the ruleset, which needs no kernel. Print a reason when the test skips. | Open |
-
-### The rest
-
-| File:line | Test | Kind | Why it proves nothing | Action | State |
-|-----------|------|------|------------------------|--------|-------|
-| `crates/pent-sandbox/src/linux.rs:2466` | `test_check_available_returns_result` | 1 | The body is `let result = check_available(); let _ = result;`. The comment says "Just ensure it doesn't panic". | Delete it. `test_build_landlock_ruleset_*` already calls `check_available`. | Open |
-| `crates/pent-sandbox/src/lib.rs:516` | `test_check_availability` | 1 | The body is `let _result = check_availability();`. The comment says "We don't assert success/failure". | Delete it. | Open |
-| `crates/pent-proxy/src/server.rs:808` | `test_proxy_handle_is_running_false_after_shutdown` | 1 | No assertion. The comment says "Cannot check is_running after shutdown since handle is consumed". | Delete it, or make `shutdown` give the state back and assert it. | Fixed: the test proves that the port is closed. `test(proxy): give the tests of the proxy an assertion that can fail` |
-| `crates/pent-proxy/src/server.rs:1387` | `test_shutdown_already_stopped` | 1, 8 | No assertion, and the body is the same as `test_proxy_handle_is_running_false_after_shutdown` with other port numbers. | Delete it. | Fixed: the copy is gone. `test(proxy): give the tests of the proxy an assertion that can fail` |
-| `crates/pent-proxy/src/proxy.rs:2361` | `test_connection_rapid_open_close` | 1 | No assertion. The body opens and drops 10 streams and ends with `let _ = handle.await;`. | Assert the connection count after the loop. | Fixed: the proxy must still answer a greeting. `test(proxy): give the tests of the proxy an assertion that can fail` |
-| `crates/pent-proxy/src/proxy.rs:2392` | `test_connection_zero_byte_data` | 1 | No assertion. The comment says "should not crash". | Assert that the proxy still accepts a new connection after the write. | Fixed: same. `test(proxy): give the tests of the proxy an assertion that can fail` |
-| `crates/pent-proxy/src/proxy.rs:2423` | `test_connection_half_close` | 1 | No assertion. | Assert that the proxy closes its side. | Fixed: same. `test(proxy): give the tests of the proxy an assertion that can fail` |
-| `crates/pent-proxy/src/proxy.rs:2465` | `test_connection_counter_safe_with_arc` | 1 | The doc comment lists three things to verify. The body verifies none of them. | Assert the connection count before and after the abort. | Fixed: the test asserts the count at each step. `test(proxy): give the DNS tests a fake upstream and a real assertion` |
-| `crates/pent-proxy/src/proxy.rs:1931` | `test_relay_client_closes_first` | 4 | The only assertion lives in a spawned task. The test ends with `let _ = server_handle.await;`, which drops the `JoinError`, so a panic in the task cannot fail the test. | Replace `let _ = server_handle.await;` with an assertion that the join result is `Ok`. | Fixed: the test joins the task. `test(proxy): give the DNS tests a fake upstream and a real assertion` |
-| `crates/pent-proxy/src/proxy.rs:1983` | `test_relay_destination_closes_first` | 4 | Same shape. | Same fix. | Fixed: the test joins the task. `test(proxy): give the DNS tests a fake upstream and a real assertion` |
-| `crates/pent-proxy/src/proxy.rs:1736` | `test_socks5_request_parsing_domain` (the test starts at 1723) | 2 | The assertion is `assert!(result.is_ok() \|\| result.is_err())`. It is a tautology. | Assert the exact result of the parse of a domain request. | Fixed: the test asserts the parsed request. `test(proxy): give the tests of the proxy an assertion that can fail` |
-| `crates/pent-proxy/src/dns.rs:1062` | `test_dns_server_new_with_valid_config` | 2 | `DnsServer::new` (`dns.rs:538`) always returns `Ok`. The assertion cannot fail. | Assert the fields of the server, or delete the test. | Fixed: the test asserts the fields of the server. `test(proxy): give the DNS tests a fake upstream and a real assertion` |
-| `crates/pent-proxy/src/dns.rs:1071` | `test_dns_server_new_with_empty_upstream` | 2 | Same reason. | Assert that `upstreams` is empty. | Fixed: the test asserts that the upstream list is empty. `test(proxy): give the DNS tests a fake upstream and a real assertion` |
-| `crates/pent-proxy/src/proxy.rs:1412` | `test_tcp_proxy_new_with_valid_config` | 2 | `TcpProxy::new` (`proxy.rs:342`) always returns `Ok`. | Delete it. `test_tcp_proxy_new_initializes_connection_count` already covers the constructor. | Fixed: the test is gone. `test(proxy): give the DNS tests a fake upstream and a real assertion` |
-| `crates/pent-sandbox/src/linux.rs:2457` | `test_min_landlock_abi` | 2 | It asserts that the constant `MIN_LANDLOCK_ABI` equals the literal 3. It copies the code into the test. | Delete it. | Open |
-| `crates/pent-sandbox/src/env.rs:115`, `:120` | `test_safe_env_vars_includes_path`, `test_safe_env_vars_includes_home` | 2 | Each asserts that a constant list holds a constant string. | Keep one test for the whole list, with `assert_eq!` on the sorted content. | Open |
-| `crates/pent-sandbox/src/env.rs:125`, `:130` | `test_safe_env_prefixes_includes_lc`, `test_safe_env_prefixes_includes_xdg` | 2 | Same reason. | Same fix. | Open |
-| `crates/pent-proxy/src/dns.rs:1508` | `test_dns_server_binds_to_port` | 1 | No assertion. `connect` on a UDP socket sets the peer address; it never touches the server, so it proves no bind. | Send a query and assert the answer. | Fixed: the test sends a query and asserts the answer. `test(proxy): give the tests of the proxy an assertion that can fail` |
-| `crates/pent-proxy/src/dns.rs:1547` | `test_dns_server_handles_concurrent_queries` | 1 | No assertion. Each task discards the result of the receive with `let _ = timeout(...)`. | Count the answers and assert that all 10 arrive. | Fixed: the test counts the answers, and a slow query must not block them. `test(proxy): give the DNS tests a fake upstream and a real assertion` |
-| `crates/pent-proxy/src/dns.rs:1446` | `test_dns_query_unsupported_record_type` | 4 | `Err(DnsResolution) => return` treats a resolver failure as a pass, and `Ok(_) => {}` asserts nothing. | Assert the RCODE of the answer for an MX query. | Fixed: the test asserts the RCODE and the answer count. `test(proxy): give the DNS tests a fake upstream and a real assertion` |
-| `crates/pent-proxy/src/dns.rs:1147` | `test_dns_query_returns_ipv4_and_ipv6` | 5 | The only assertion is `!response.is_empty()`. A DNS answer always holds a 12-byte header, so the assertion cannot fail. | Assert the answer count and the record type. | Fixed: the test asserts the record type of each answer. `test(proxy): give the DNS tests a fake upstream and a real assertion` |
-| `crates/pent-proxy/src/dns.rs:1100`, `:1117`, `:1131`, `:1161`, `:1262`, `:1276`, `:1375` | `test_dns_query_allowed_domain_exact_match`, `..._wildcard_match`, `..._returns_multiple_ips`, `..._case_insensitive`, `test_dns_resolution_cached_on_success`, `test_dns_cache_respects_ttl`, `test_resolve_upstream_fallback_to_secondary` | 6 | The seven tests resolve the real names `example.com` and `github.com` through the resolver of the host. They test the public DNS and the system resolver, not the allowlist of pent. `filter.rs` already proves the allowlist. | Give them the fake upstream of `tests/security_network.rs`, so they need no internet. | Fixed: the seven tests use the fake upstream of the crate. `test(proxy): give the DNS tests a fake upstream and a real assertion` |
-| `crates/pent/tests/integration_test.rs:910`, `:914`, `:955`, `:959`, `:1199`, `:1203` | `codex_version_exits_quickly`, `gemini_version_exits_quickly`, `codex_proxy_mode_exits_quickly`, `gemini_proxy_mode_exits_quickly`, `pty_codex_interactive_exits_quickly`, `pty_gemini_interactive_exits_quickly` | 3 | No machine that we use installs `codex` or `gemini`. The six tests skip on the audit host, in the Docker image and on `ubuntu-latest`. | Delete them, or install the two programs in `e2e/Dockerfile`. | Fixed: the six tests are gone; no machine installs the two programs. `test(cli): prove the denial, not the exit status` |
-| `crates/pent/tests/integration_test.rs:906`, `:951`, `:1195` | `claude_version_exits_quickly`, `claude_proxy_mode_exits_quickly`, `pty_claude_interactive_exits_quickly` | 3 | The three tests run on the audit host, because it has `claude`. No CI image installs it, so they skip in CI. | Install `claude` in `e2e/Dockerfile`, or delete them. | Kept: `claude` runs on a developer machine, and `skip_optional` names the skip as optional. The six tests of the other two programs are gone. `test(cli): prove the denial, not the exit status` |
-
-## The guards
-
-This section gives each guard and the machines on which it is true. The
-three machines are the **audit host** (NixOS, Linux 7.1.2), the **Docker
-image** of `e2e/Dockerfile` on `ubuntu-latest`, and the GitHub runner
-`ubuntu-latest`.
-
-| Guard | File | Audit host | Docker image | `ubuntu-latest` | What to do | State |
-|-------|------|-----------|--------------|-----------------|------------|-------|
-| `sandbox_unavailable(&out)` | `crates/pent/tests/security_linux_sandbox.rs:126` | false (so the tests run) | n/a (the job does not run this binary) | **true** (no user namespace) | Replace the text match with a one-time probe. | Open |
-| `sandbox_ready()` | `crates/pent/tests/security_network_e2e.rs:32` | true | n/a (the job does not run this binary) | **false** | Add the binary to the Docker `CMD`. | Fixed: the file uses `common::e2e::sandbox_ready`, and the Docker job runs each binary. |
-| `sandbox_ready(test)` | `crates/pent/tests/common/e2e.rs:281` | true | true | **false** | This guard is correct: it probes and it prints a reason. Keep it. | Kept |
-| `recorder_available()` | `crates/pent-sandbox/src/linux_watch.rs:1822` | true | true | **false** | The guard is correct and it prints a reason. The unit tests of `pent-sandbox` do not run in the Docker job, so the five tests that use it run on no CI machine. | Fixed in part: the Docker job runs each unit test now. The guard is not in this scope. |
-| `skip_if_no_bind!()` | `crates/pent-proxy/src/server.rs:683` | true (it binds) | true | true | The macro is true everywhere today, so the 25 tests run. It returns `Ok(())` with no message, so a later change is silent. Make it print a reason. | Fixed: the macro calls `test_support::skip`. `test(proxy): give the tests of the proxy an assertion that can fail` |
-| `get_free_port()`, `tcp_listener_or_skip()`, `udp_bind_or_skip()` | `crates/pent-proxy/src/proxy.rs:1289`, `:1298`, `crates/pent-proxy/src/dns.rs:986` | true | true | true | 24 tests return early with no message when a bind gives `PermissionDenied`. Make the skip print a reason. | Fixed: both helpers call `test_support::skip`. `test(proxy): give the tests of the proxy an assertion that can fail` |
-| `start(...)` of the proxy harness | `crates/pent-proxy/tests/security_network.rs:123` | true | n/a (the job does not run this binary) | true | The 13 security tests return with no message when the proxy cannot start. Make a failed start a failure of the test. | Fixed: `start` returns a `Harness`, and each step must work. `test(proxy): give the DNS tests a fake upstream and a real assertion` |
-| `python3()` | `crates/pent/tests/security_linux_sandbox.rs:134` | true | **false** (the image installs only `curl`, `ca-certificates` and `sudo`) | true | Install `python3` in `e2e/Dockerfile`, or write the probes in `sh`. | Fixed: the image installs `python3`. |
-| `Path::new(TAILSCALE_SOCK).exists()` | `crates/pent/tests/security_network_e2e.rs:87` | true | **false** | **false** | **This guard is true on no machine of our CI.** The test is the proof of NET-1 (Critical). Make the test build its own victim socket. | Fixed: the test builds its own socket, and it probes the socket of the host only when the host has one. |
-| `Path::new(SYSTEM_BUS).exists()` | `crates/pent/tests/security_network_e2e.rs:126` | true | **false** | true | The test is the proof of NET-2 (High). Make the test build its own victim socket. | Fixed: same. |
-| `runtime.is_dir()` for `/run/user/<uid>` | `crates/pent/tests/security_linux_sandbox.rs:252` | true | **false** (no session for `tester`) | true | Make the directory in the test when it is absent. | Open |
-| `UnixListener::bind("\0pent-sec-abstract-victim")` | `crates/pent/tests/security_network_e2e.rs:207` | **false** in the audit run | true | true | The name is fixed, so a second run or a sandbox blocks it. Put the process id in the name, and make a failed bind a failure. | Fixed: the bind goes through `SocketAddrExt::from_abstract_name` with the process id, and a failed bind fails the test. |
-| `internet(test)` | `crates/pent/tests/common/e2e.rs:326` | true | true | true | This guard is correct: it probes and it prints a reason. Keep it. | Kept |
-| `have_tools(test, …)`, `which(name)` | `crates/pent/tests/common/e2e.rs:262`, `:251` | true | true for `sh`, `curl`, `sudo`; false for `python3` | true | The guard is correct: it prints the missing programs. Keep it. | Kept |
-| `detect_binary(name)` for `claude`, `codex`, `gemini` | `crates/pent/tests/integration_test.rs:800` | true for `claude` only | **false** for all three | **false** | 9 tests skip. 6 of them (`codex`, `gemini`) run on no machine at all. | Fixed: the six tests are gone. The three `claude` tests stay with `skip_optional`. |
-| `check_available()` (Landlock) | `crates/pent-sandbox/src/linux.rs:384` | true (ABI 9) | true | true | The guard is true everywhere, but the four `build_landlock_ruleset` tests put their only assertion inside it, so the assertion is invisible on a host without Landlock. | Open |
-| `check_user_namespaces()` | `crates/pent-sandbox/src/linux.rs:397` | true | true | **false** | This is the one guard that makes `ubuntu-latest` useless for the sandbox tests. | Fixed: the `test` job sets the sysctl now. |
-
-### Why `ubuntu-latest` had no user namespace
-
-`.github/workflows/ci.yml` set
-`kernel.apparmor_restrict_unprivileged_userns=0` in the job
-`test-linux-agents` only. The job `test` did not set it. Ubuntu 24.04 ships
-the restriction on, so `check_user_namespaces()` failed, `pent check` exited
-non-zero, and every guard that depends on it was false.
-
-**State: fixed.** The `test` job runs the same `sudo sysctl` step, and the
-workflow sets `PENT_REQUIRE_ALL_TESTS: 1`, so a skip of a sandbox test makes
-the build red.
-
-## Tests that are correct and valuable
-
-Do not change these suites. They assert real behaviour, and they fail when
-the behaviour changes.
-
-- **`crates/pent-proxy/src/filter.rs`** (42 tests). The allowlist, the
-  wildcard rules, the case folding and the Unicode traps. Each test gives an
-  input and asserts the exact answer.
-- **`crates/pent-proxy/tests/security_network.rs`** (13 tests). A fake
-  upstream DNS server, so no test needs the internet. Each test asserts the
-  exact SOCKS5 reply code or the exact RCODE. The three `inherent_*` tests
-  document a limit of the design and assert the current behaviour. One row
-  of the finding table covers the single weak assertion at line 395.
-- **`crates/pent-rules`** (`pent-profile` until step 9.2; 67 unit tests at
-  the audit). The guard list (`tests/guard_list.rs` from step 9.1,
-  `src/guard_list.rs` since step 9.2), the public suffix subset and the
-  control-character escapes. Pure logic, no guards, exact assertions.
-- **`crates/pent-settings`** (44 unit tests at the audit). The atomic write,
-  the symbolic-link traps and the file modes (`private_file.rs` since
-  step 9.1).
-- **`crates/pent/tests/e2e_linux.rs`** (15 tests at the audit, 10 since
-  step 9.1). It runs the real binary with the real sandbox. The guard
-  `ready()` probes the host and prints a reason. Each test asserts the
-  content of the output, not only the exit status.
-- Step 9.1 removed `crates/pent/tests/hardening_pipeline.rs`,
-  `crates/pent/tests/profile_test.rs` and the tests of the summary, the
-  renderers, the profile store and the trust store, with the old flow.
-- **`crates/pent-sandbox/src/linux_watch.rs`** (19 tests at the audit).
-  The supervisor. The guards probe the host and print a reason. Step 9.1
-  removed `linux_overlayfs.rs` (18 tests) and the tests of the recorder of
-  the files; `linux_watch.rs` keeps the tests of the control of the Unix
-  sockets and of the loopback.
-- **`crates/pent-proxy/src/netaddr.rs`** (5), **`inspect.rs`** (7) and
-  **`crates/pent/src/commands/`** (38). Small, pure and exact.
+This file holds the rules against ghost tests, and the audit of each test
+of the workspace on 2026-10-25 (commit `49955a1`, NixOS, Linux 7.1.2,
+Landlock ABI 9). The state of each row is the state on 2026-12-09.
 
 ## The rules to keep
 
 1. **Every test asserts something that can fail.** A test with no `assert`
    is not a test. A tautology such as `assert!(r.is_ok() || r.is_err())` is
    not an assertion.
-2. **A skip prints a reason.** The message names the test and the condition:
-   `SKIP <test>: <reason>`. A silent `return Ok(())` is a ghost.
+2. **A skip prints a reason.** The message names the test and the
+   condition: `SKIP <test>: <reason>`. A silent `return Ok(())` is a ghost.
 3. **A skip becomes a failure when `PENT_REQUIRE_ALL_TESTS` is set.** CI
    sets the variable. A developer does not. Then a guard that goes false by
-   accident breaks the build instead of hiding the test.
+   accident breaks the build and does not hide the test.
 4. **A guard probes the host; it does not read the output of the test.** A
    text match on the output of the program under test turns a real failure
    into a skip.
 5. **A test that proves a security property asserts the secure behaviour.**
-   An exit status is not enough: a missing program gives the same status as a
-   denial. Assert the content, and add a positive control in the same run, so
-   a child that never starts cannot pass.
+   An exit status is not enough: a missing program gives the same status as
+   a denial. Assert the content, and add a positive control in the same
+   run, so a child that never starts cannot pass.
 6. **Every `#[ignore]` has a reason string, and the reason is true.** Run
    the test before you write the reason.
 7. **An `#[ignore = "OPEN ..."]` test must fail today, on its own
@@ -295,8 +31,73 @@ the behaviour changes.
    correct the report in `docs/security/`.
 8. **An ignore for an environment limit names the environment that can run
    the test.** When a CI runner can run it, remove the ignore. When no
-   machine can run it, say so and get the machine or delete the test.
+   machine can run it, say so, and get the machine or delete the test.
 9. **An assertion in a spawned task does not count.** Join the task and
    assert that the join result is `Ok`.
 10. **CI runs every test binary.** A test that no job runs is a ghost, even
     when its body is perfect.
+
+## The state of the audit
+
+The audit found 49 rows (one test, or a group of tests with the same
+defect). 41 rows are fixed. 8 rows are open, all in `pent-sandbox` and in
+`crates/pent/tests/security_linux_sandbox.rs`.
+
+### The open rows
+
+| File | Test or guard | The defect | The fix to make |
+|---|---|---|---|
+| `security_linux_sandbox.rs` | `test_abstract_unix_socket_blocked` | The test does not check that the victim bound the socket. When the bind fails, `wait_for` gives up after 5 s, and the test passes with no victim. | Assert that the victim bound the socket, and that the text holds `BLOCKED`. |
+| `security_linux_sandbox.rs` | `test_background_process_does_not_outlive_pent` | `first` and `second` use `unwrap_or_default()`. When the background process never writes the marker, both are empty, and `assert_eq!` passes. | Assert that `first` is not empty before the comparison. |
+| `security_linux_sandbox.rs` | `test_runtime_dir_masked` (the guard `runtime.is_dir()`) | The test skips when `/run/user/<uid>` is absent, also with `PENT_REQUIRE_ALL_TESTS`. | Make the directory in the test when it is absent. |
+| `security_linux_sandbox.rs` | the guard `python3()` of each Python probe | The skip prints "skip: no python3" but never fails with `PENT_REQUIRE_ALL_TESTS` (rule 3). Seen on 2026-12-09. | Fail the skip when the variable is set. |
+| `pent-sandbox/src/linux.rs` | `test_build_landlock_ruleset_basic`, `..._with_path_dirs`, `..._with_mounts`, `..._skips_nonexistent_paths` (the guard `check_available()`) | The only assertion is inside `if check_available().is_ok()`. On a kernel without Landlock the tests assert nothing and print nothing. | Assert the content of the ruleset, which needs no kernel. Print a reason when the test skips. |
+| `pent-sandbox/src/linux.rs` | `test_min_landlock_abi` | It asserts that the constant `MIN_LANDLOCK_ABI` equals the literal 3: it copies the code into the test. | Delete it. |
+| `pent-sandbox/src/env.rs` | `test_safe_env_vars_includes_path`, `test_safe_env_vars_includes_home` | Each asserts that a constant list holds a constant string. | Keep one test for the whole list, with `assert_eq!` on the sorted content. |
+| `pent-sandbox/src/env.rs` | `test_safe_env_prefixes_includes_lc`, `test_safe_env_prefixes_includes_xdg` | Same defect. | Same fix. |
+
+### The fixed rows
+
+| Defect | The fix |
+|---|---|
+| The Docker CI job ran 3 of the 9 test binaries, and the `test` job had no user namespace (Ubuntu 24.04 restricts it). Thus the Linux security suites ran on no CI machine. | `e2e/Dockerfile` runs `cargo test --workspace --no-fail-fast` with `PENT_REQUIRE_ALL_TESTS=1` and installs `python3` and `dbus`. `.github/workflows/ci.yml` sets `kernel.apparmor_restrict_unprivileged_userns=0` in each sandbox job and `PENT_REQUIRE_ALL_TESTS: 1` for the workflow. |
+| The guard of `security_linux_sandbox.rs` skipped when the output held `Landlock` or `user namespace`, so a broken sandbox skipped all 17 tests. | `sandbox_ready` runs `pent check` one time (commit `1b85367`). |
+| The probes of `security_linux_sandbox.rs` asserted only that a secret is absent, so a child that never started passed. | Each probe prints `PENT_CHILD_RAN` first, and `assert_child_ran` checks it (commit `1b85367`). |
+| The guard of `security_network_e2e.rs` was false in CI; the tests of NET-1 and NET-2 needed a Tailscale or system bus socket of the host; a fixed abstract name made a test skip. | The guard is `common::e2e::sandbox_ready`; each test binds its own victim socket, with the process ID in an abstract name; a failed bind fails the test. |
+| Tests with no assertion, or with an assertion that cannot fail, in `pent-proxy` (`server.rs`, `proxy.rs`, `dns.rs`) and in `pent-sandbox` (`test_check_availability`, `test_check_available_returns_result`). | Each test asserts a result now, or it is deleted. |
+| Two relay tests of `proxy.rs` asserted inside a spawned task. | The tests join the task. |
+| Seven DNS tests resolved real names through the resolver of the host. | They use the fake upstream of the crate. |
+| The skips of `pent-proxy` (`skip_if_no_bind!`, `tcp_listener_or_skip`, `udp_bind_or_skip`, `get_free_port`) and the start of the harness of `tests/security_network.rs` returned with no message. | The skips call `test_support::skip`; a failed start of the harness fails the test. |
+| Four tests of `e2e_linux.rs` had `#[ignore = "needs the internet"]`, but they passed. | No test of `e2e_linux.rs` has an ignore; the guard `internet` probes and prints a reason. |
+| Six tests of `codex` and `gemini` ran on no machine. | They are deleted. The three `claude` tests of `integration_test.rs` stay, with `skip_optional`. |
+
+## The marks `#[ignore]` today
+
+| File | Test | Reason |
+|---|---|---|
+| `crates/pent-sandbox/src/linux.rs` | `helper_stub_for_the_parent_death_test` | a helper process of another test |
+| `crates/pent/src/advisor/quality.rs` | `measure_the_annotations_of_the_environment`, `diagnose_the_model_of_the_environment` | a measurement or a diagnostic against a real server ([advisor-models.md](advisor-models.md)) |
+
+The three `OPEN` tests of the audit pass now, with no mark:
+`test_unix_socket_connect_outside_the_rules` (LS-1),
+`a_rule_path_below_a_private_dir_keeps_its_siblings_hidden` (NET-3) and
+`p4_persistence_rules_follow_the_xdg_config_directory` (H-14, now in
+`crates/pent-rules/src/guard_list.rs`).
+`crates/pent-proxy/tests/security_network.rs`,
+`crates/pent/tests/security_network_e2e.rs`,
+`crates/pent/tests/security_linux_sandbox.rs`,
+`crates/pent/tests/containment_doc_claims.rs` and
+`crates/pent-rules/src/guard_list.rs` document an `OPEN` or `GAP` mark that
+no test uses now: each finding is fixed. In the differential suites, each
+disagreement of a table gets one test with `#[ignore = "OPEN DIFF-<n>: ..."]`
+([differential.md](../security/differential.md)).
+
+## The suites that the audit found correct
+
+The audit found these suites exact, with guards that probe and print a
+reason: `crates/pent-proxy/src/filter.rs`, `netaddr.rs` and `inspect.rs`;
+`crates/pent-proxy/tests/security_network.rs` (a fake upstream DNS server;
+the `inherent_*` tests assert a limit of the design); the guard list and
+the escapes of `crates/pent-rules`; the atomic write and the link traps of
+`crates/pent-settings`; `crates/pent/tests/e2e_linux.rs`; and the tests of
+the supervisor in `crates/pent-sandbox/src/linux_watch.rs`.

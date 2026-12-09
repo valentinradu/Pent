@@ -1,5 +1,5 @@
 //! The facts of the process of an access, for the context of a question
-//! (`PLAN.md`, step 8.1), and the reads of `/proc` that they need.
+//! and the reads of `/proc` that they need.
 //!
 //! pent reads them from `/proc` only when a question is necessary: the chain
 //! of the processes from the program up to the root of the sandbox, and the

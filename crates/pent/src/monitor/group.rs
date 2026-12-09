@@ -1,4 +1,4 @@
-//! The groups of the open questions (`PLAN.md`, step 8.2): one answer
+//! The groups of the open questions: one answer
 //! decides a group.
 //!
 //! Fixed rules make the groups, in this order; no model makes or suggests a
