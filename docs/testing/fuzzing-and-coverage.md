@@ -55,7 +55,51 @@ correct reader failed the target. It builds the statuses 200 to 999 now.
 `http::tests::an_interim_reply_is_skipped` holds the two facts; the target
 did not run after the change.
 
-### The property tests
+#### The long run of step 10.2
+
+On 2026-12-09 each target of `fuzz/` ran for 600 seconds (four times the
+earlier runs), one after the other, with `devkit fuzz` and the stored
+corpus of `~/.fuzz/pent`. The host is a NixOS machine with Linux 7.3.6,
+twelve cores. Builds and tests of pent ran at the same time for a part of
+the run, so the number of inputs is the honest measure, not the time.
+
+| Crate | Target | Inputs | Coverage (edges) | Features | Corpus |
+|-------|--------|-------:|-----------------:|---------:|-------:|
+| `pent` | `advisor_reply` | 32,351,965 | 188 | 573 | 126 |
+| `pent-rules` | `domain_filter` | 11,084,509 | 364 | 1,630 | 546 |
+| `pent-rules` | `hostname` | 124,838,533 | 144 | 378 | 121 |
+| `pent-rules` | `protocol_line` | 159,966,966 | 804 | 2,403 | 1,243 |
+| `pent-rules` | `rule_file` | 40,990,210 | 2,129 | 10,243 | 2,355 |
+| | **Total** | **369,232,183** | | | |
+
+No target found a crash, a leak, a time-out or a broken property. The
+artifacts directory of each target stays empty.
+
+This run makes the stale records above current:
+
+- `protocol_line` ran with `PROTOCOL_VERSION` 2 and each message of
+  `pentd.sock` up to the review of phase 9: the cause `base`, the
+  operation `list`, `AgentDeny`, `Skip`, `Advice` with one note, the
+  `home` and `workspace` of `Hold::Run`, the `context` of `Ask`, and the
+  `workspace` of `Forget`.
+- `hostname` and `domain_filter` ran with the types of step 9.4
+  (`DomainName`, `DomainWidth`) and their stricter properties.
+- `rule_file` ran with the field `workspace` of a rule entry and the scope
+  `remember_here`.
+- `advisor_reply` ran with `parse_reply` as before. `ReplyEnd` keeps only
+  its unit tests in `pent`: the target does not read it.
+
+Two surfaces still have no fuzz target. Step 10.2 names them, but no
+target exists for them:
+
+- `agent.sock` (`AgentRequest`, also the verb `new_denials` of step 10.3).
+  Its decoder is the one of `pentd.sock` (`decode_line` with
+  `deny_unknown_fields`), and AG-1 has a unit test for each refused form.
+- The requests of the FUSE server. The `fuser` crate decodes the kernel
+  messages. Pent sees typed calls (`lookup`, `rename`, ...), and the tests
+  of `linux_fuse.rs` and of `containment_*` run them on real mounts.
+
+## The property tests
 
 The property tests need no nightly toolchain. They run with the normal test
 command, and `PENT_PROPERTY_ROUNDS` sets the number of inputs:

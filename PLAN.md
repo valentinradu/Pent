@@ -1,6 +1,6 @@
 # Plan: the new pent
 
-**Cursor: step 10.2 (the long fuzz run, in progress) and step 10.3 of phase 10.** Steps with `[x]` are done. Work on the branch `next`,
+**Cursor: step 10.4 (the release), the last step of phase 10.** Steps with `[x]` are done. Work on the branch `next`,
 one commit for each step, and move this cursor when a step is done.
 
 **The way of work.** One commit for each step. Then the user runs
@@ -1160,10 +1160,14 @@ phase checks the whole, not the parts.
   A file that the program writes in the workspace is decided when another
   program reads it, if pent runs that program. The threat model in
   `docs/security/README.md` says this.
-- [ ] **10.2 The long fuzz run.** Run each fuzz target of the new code (the
+- [x] **10.2 The long fuzz run.** Run each fuzz target of the new code (the
   rule file, the protocol codec, the FUSE requests, the DNS path) for a
   long time with `devkit fuzz` (step 7.9b), and record the result in
   `docs/testing/`.
+  **Done** (2026-12-09): each of the five targets ran for 600 seconds
+  (369 million inputs in all) with no finding; `docs/testing/` has the
+  record. No target exists for `agent.sock` and for the FUSE requests;
+  the record says why.
 - [x] **10.3 An example hook for Claude Code** (step 6.2 before) in the docs:
   a `PostToolUse` hook that runs `pent denials`.
   - Check in the documentation of Claude Code which output of the hook
