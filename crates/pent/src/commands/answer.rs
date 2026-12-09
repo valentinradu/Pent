@@ -302,10 +302,17 @@ async fn agent_done(
     Err(CliError::Other("agent.sock gave no result".to_string()))
 }
 
-/// `pent denials` inside the sandbox: the refusals of this run.
-async fn agent_denials(socket: &std::path::Path) -> Result<(), CliError> {
+/// `pent denials` inside the sandbox: the refusals of this run, or with
+/// `--new` only the refusals after the last `--new`. With `--new` and no
+/// refusal, it prints nothing, so a hook after each tool call adds no line.
+async fn agent_denials(socket: &std::path::Path, new: bool) -> Result<(), CliError> {
+    let request = if new {
+        AgentRequest::NewDenials
+    } else {
+        AgentRequest::Denials
+    };
     let mut any = false;
-    for reply in crate::agent::call(socket, &AgentRequest::Denials).await? {
+    for reply in crate::agent::call(socket, &request).await? {
         match reply {
             AgentReply::Denial(denial) => {
                 any = true;
@@ -317,7 +324,7 @@ async fn agent_denials(socket: &std::path::Path) -> Result<(), CliError> {
             AgentReply::End { .. } | AgentReply::Done | AgentReply::Failed(_) => {}
         }
     }
-    if !any {
+    if !any && !new {
         ui::status("denials", "none");
     }
     Ok(())
@@ -347,7 +354,12 @@ pub(crate) async fn denials(args: &DenialsArgs) -> Result<(), CliError> {
                 "inside the sandbox of pent run, pent denials shows only this run".to_string(),
             ));
         }
-        return agent_denials(&socket).await;
+        return agent_denials(&socket, args.new).await;
+    }
+    if args.new {
+        return Err(CliError::Other(
+            "pent denials --new works only inside the sandbox of pent run".to_string(),
+        ));
     }
     let session: Option<SessionId> = args.session.as_deref().map(str::parse).transpose()?;
     let request = Message::Denials(session);

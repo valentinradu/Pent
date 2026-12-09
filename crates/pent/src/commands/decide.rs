@@ -218,6 +218,15 @@ impl Decider {
             .list()
     }
 
+    /// The refusals of the run after the last call of this function, for
+    /// `pent denials --new` (see [`crate::agent::DenialLog::take_new`]).
+    pub(crate) fn agent_new_denials(&self) -> (Vec<pent_rules::AgentDenial>, u64) {
+        self.refusals
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take_new()
+    }
+
     /// Relay a deny of the agent to pentd (see [`Session::agent_deny`]).
     pub(crate) async fn agent_deny(&self, id: QuestionId) -> crate::daemon::client::AgentOutcome {
         match &self.session {

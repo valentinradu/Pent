@@ -94,6 +94,11 @@ pub(crate) struct DenialsArgs {
     /// The code of the session, for example k3m9tx. Without it, pent shows
     /// each session
     pub session: Option<String>,
+
+    /// Inside the sandbox of pent run: show only the refusals that are new
+    /// or came again since the last `pent denials --new` of the run
+    #[arg(long)]
+    pub new: bool,
 }
 
 #[derive(Args)]

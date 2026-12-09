@@ -68,6 +68,11 @@ pub(crate) struct DenialLog {
     len: usize,
     next: u64,
     dropped: u64,
+    /// The first place after the last [`DenialLog::take_new`].
+    seen: u64,
+    /// The refusals that left the list after the last
+    /// [`DenialLog::take_new`], of entries that it did not show.
+    dropped_unseen: u64,
 }
 
 impl DenialLog {
@@ -97,6 +102,10 @@ impl DenialLog {
                 if let Some(by_program) = self.entries.get_mut(&old_request) {
                     if let Some(gone) = by_program.remove(&old_program) {
                         self.dropped = self.dropped.saturating_add(gone.denial.count);
+                        if gone.seq >= self.seen {
+                            self.dropped_unseen =
+                                self.dropped_unseen.saturating_add(gone.denial.count);
+                        }
                         self.len = self.len.saturating_sub(1);
                     }
                     if by_program.is_empty() {
@@ -137,6 +146,25 @@ impl DenialLog {
             .map(|e| e.denial.clone())
             .collect();
         (denials, self.dropped)
+    }
+
+    /// The entries with a refusal after the last call, oldest last refusal
+    /// first, and the number of such refusals that left the list. The next
+    /// call starts after this one. An entry keeps its full count.
+    pub(crate) fn take_new(&mut self) -> (Vec<AgentDenial>, u64) {
+        let denials = self
+            .order
+            .range(self.seen..)
+            .filter_map(|(_, (program, request))| {
+                self.entries
+                    .get(request)
+                    .and_then(|by_program| by_program.get(program))
+            })
+            .map(|e| e.denial.clone())
+            .collect();
+        let dropped = std::mem::take(&mut self.dropped_unseen);
+        self.seen = self.next;
+        (denials, dropped)
     }
 }
 
@@ -271,8 +299,12 @@ async fn connection(stream: UnixStream, decider: &Decider, idle: Duration) {
 /// The replies to one request.
 async fn replies(decider: &Decider, request: AgentRequest) -> Vec<AgentReply> {
     match request {
-        AgentRequest::Denials => {
-            let (denials, dropped) = decider.agent_denials();
+        AgentRequest::Denials | AgentRequest::NewDenials => {
+            let (denials, dropped) = if request == AgentRequest::NewDenials {
+                decider.agent_new_denials()
+            } else {
+                decider.agent_denials()
+            };
             let mut replies: Vec<AgentReply> =
                 denials.into_iter().map(AgentReply::Denial).collect();
             replies.push(AgentReply::End { dropped });
@@ -438,6 +470,42 @@ mod tests {
         // Another program is another entry.
         log.record("ls", &read("/home/u/a"), deny);
         assert_eq!(log.list().0.len(), 3);
+    }
+
+    /// `pent denials --new`: only the entries with a refusal after the last
+    /// call, so a hook after each tool call does not repeat old lines.
+    #[test]
+    fn the_new_refusals_are_the_ones_after_the_last_call() {
+        let mut log = DenialLog::default();
+        let deny = DecidedBy::Rule(Decision::Deny);
+        log.record("cat", &read("/home/u/a"), deny);
+        log.record("cat", &read("/home/u/b"), deny);
+        assert_eq!(log.take_new().0.len(), 2);
+        assert_eq!(log.take_new(), (Vec::new(), 0), "nothing new");
+        // A refusal again of an old entry shows it again, with its count.
+        log.record("cat", &read("/home/u/a"), deny);
+        log.record("cat", &read("/home/u/c"), deny);
+        let (new, dropped) = log.take_new();
+        let seen: Vec<(Request, u64)> = new.iter().map(|d| (d.request.clone(), d.count)).collect();
+        assert_eq!(seen, [(read("/home/u/a"), 2), (read("/home/u/c"), 1)]);
+        assert_eq!(dropped, 0);
+        // The full list does not move the mark.
+        log.record("cat", &read("/home/u/d"), deny);
+        assert_eq!(log.list().0.len(), 4);
+        assert_eq!(log.take_new().0.len(), 1);
+        // A new entry that left the list before the call counts as dropped;
+        // an entry that the last call showed does not.
+        for i in 0..MAX_DENIALS {
+            log.record("ls", &read(&format!("/home/u/{i}")), deny);
+        }
+        let (new, dropped) = log.take_new();
+        assert_eq!(new.len(), MAX_DENIALS);
+        assert_eq!(dropped, 0, "the four old entries were shown before");
+        for i in 0..=MAX_DENIALS {
+            log.record("rm", &read(&format!("/home/u/{i}")), deny);
+        }
+        let (new, dropped) = log.take_new();
+        assert_eq!((new.len(), dropped), (MAX_DENIALS, 1));
     }
 
     #[test]

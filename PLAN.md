@@ -1,6 +1,6 @@
 # Plan: the new pent
 
-**Cursor: step 10.2 (the long fuzz run) of phase 10.** Steps with `[x]` are done. Work on the branch `next`,
+**Cursor: step 10.2 (the long fuzz run, in progress) and step 10.3 of phase 10.** Steps with `[x]` are done. Work on the branch `next`,
 one commit for each step, and move this cursor when a step is done.
 
 **The way of work.** One commit for each step. Then the user runs
@@ -1164,7 +1164,7 @@ phase checks the whole, not the parts.
   rule file, the protocol codec, the FUSE requests, the DNS path) for a
   long time with `devkit fuzz` (step 7.9b), and record the result in
   `docs/testing/`.
-- [ ] **10.3 An example hook for Claude Code** (step 6.2 before) in the docs:
+- [x] **10.3 An example hook for Claude Code** (step 6.2 before) in the docs:
   a `PostToolUse` hook that runs `pent denials`.
   - Check in the documentation of Claude Code which output of the hook
     the model gets, and test the hook in a real run with one refused
@@ -1172,6 +1172,12 @@ phase checks the whole, not the parts.
   - Open: `pent denials --new`, which shows only the refusals since the
     last `--new`, so the hook does not repeat old lines after each tool
     call.
+  **Done:** `examples/claude-code` (the hook `pent-denials.sh` and its
+  README) and `pent denials --new` (the verb `new_denials` of
+  `agent.sock`, AG-12). The hook prints `hookSpecificOutput.additionalContext`:
+  the documentation of Claude Code says that plain output of a
+  `PostToolUse` hook does not reach the model. A test runs the hook in a
+  real run with one refused access.
 - [ ] **10.4 The release.** Remove the status note from the README and from
   `CLAUDE.md`, write the CHANGELOG, merge `next` into `main`, and tag 0.3.0.
 

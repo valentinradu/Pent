@@ -31,6 +31,10 @@ property.
   run. The same access of the same program is one entry, with a count. The
   list keeps at most 1024 entries; the oldest entry leaves it first, and the
   reply names the number of refusals that left it.
+- `new_denials` (`pent denials --new`): the same list, but only the entries
+  with a refusal after the last `new_denials` of the run. The run keeps one
+  mark, so each connection of the run moves it. The example hook for
+  Claude Code (`examples/claude-code`) uses it after each tool call.
 - `deny ID` and `skip ID REASON`: `pent run` relays them to pentd on the
   connection of its session. pentd checks that the question belongs to that
   session.
@@ -54,7 +58,7 @@ and it can read each refusal of its run. It wants to:
 
 | ID | Property | Test |
 |---|---|---|
-| AG-1 | No line on `agent.sock` allows. `AgentRequest` has only `denials`, `deny` and `skip`, and the decoder refuses an unknown field, an unknown verb and another version. No message of `pentd.sock` decodes as a request that changes a question; only `Message::Denials(None)` reads as `denials`, which only reads the list of the run. A line that does not decode closes the connection. | `agent::tests::no_message_of_pentd_decodes_as_a_request_of_the_agent`; `pentd::the_agent_can_deny_and_skip_but_never_allow` (an `answer` with `allow`, an `allow` verb and a bare `allow` close the connection, and the access stays refused) |
+| AG-1 | No line on `agent.sock` allows. `AgentRequest` has only `denials`, `new_denials`, `deny` and `skip`, and the decoder refuses an unknown field, an unknown verb and another version. No message of `pentd.sock` decodes as a request that changes a question; only `Message::Denials(None)` reads as `denials`, which only reads the list of the run. A line that does not decode closes the connection. | `agent::tests::no_message_of_pentd_decodes_as_a_request_of_the_agent`; `pentd::the_agent_can_deny_and_skip_but_never_allow` (an `answer` with `allow`, an `allow` verb and a bare `allow` close the connection, and the access stays refused) |
 | AG-2 | The program cannot reach `pentd.sock`, and `pent allow` fails in the sandbox. See also PD-10 ([pentd.md](pentd.md)). | `pentd::the_agent_can_deny_and_skip_but_never_allow`, `pentd::the_program_cannot_see_the_socket_of_pentd` |
 | AG-3 | A deny of the agent holds for this run and for the exact target, with the source `agent`: pentd writes no rule for it. `pent deny --width` and `--remember` fail in the sandbox. | `hub::tests::the_agent_of_a_session_denies_only_its_own_questions`, `hub::tests::the_deny_of_the_agent_names_the_exact_target`, `pentd::the_agent_can_deny_and_skip_but_never_allow` |
 | AG-4 | The agent of a session can deny or skip only an open question of that session. A question of another session, or a code that does not exist, gives `unknown_question`, so the agent learns nothing of another run. A client of `pentd.sock` that is not a session cannot send `AgentDeny` or `Skip` (`not_permitted`). | `hub::tests::the_agent_of_a_session_denies_only_its_own_questions` |
@@ -65,6 +69,7 @@ and it can read each refusal of its run. It wants to:
 | AG-9 | The end of the run removes the socket and its directory, also on the normal exit, which does not return (`exit_like_child`). | `pentd::the_agent_can_deny_and_skip_but_never_allow`, `agent::tests::an_idle_connection_frees_its_place_and_the_drop_removes_the_socket` |
 | AG-10 | A deny of the agent does not wait for the write of the rule of another answer: it writes no rule, so a slow disk cannot make the agent get "no reply in time" for a deny that pentd applies later. | No test: a matter of timing. |
 | AG-11 | The `agent.sock` of another run is in the pent class (CL-13 in [rules.md](rules.md), SEC-7): a connection of the program to it gets the refusal of the base, with no question, and no rule or answer opens it. The socket of the run itself is on the list of the sandbox, which the supervisor checks before the decider, so the agent of the run reaches it as before. | `class::tests::the_agent_socket_of_another_run_is_in_the_pent_class`; the socket of the run: `pentd::the_agent_can_deny_and_skip_but_never_allow` |
+| AG-12 | `pent denials --new` shows only the refusals after the last `--new` of the run, with the full count of each entry, and a refusal that left the list before it counts as dropped. With nothing new it prints nothing, so a hook after each tool call adds no text. Outside the sandbox the flag fails. | `agent::tests::the_new_refusals_are_the_ones_after_the_last_call`, `containment_doc_claims::the_claude_code_hook_reports_each_new_refusal_one_time` |
 
 ## Limits
 

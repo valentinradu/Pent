@@ -372,7 +372,8 @@ models that we tested and the size that fits an advisor
   later run. `allow` does not exist on this socket. The `pent` binary
   inside the sandbox uses it (`pent denials`, `pent deny`, `pent skip`).
 - **The agent learns of a denial** from the error of the program, or from a
-  hook of the user that runs `pent denials`.
+  hook of the user that runs `pent denials --new` (only the refusals after
+  the last `--new`; `examples/claude-code` has a hook for Claude Code).
 
 ## 10. pentd
 
@@ -464,7 +465,7 @@ command = ["sh", "-c", "notify-send -A open=Open pent \"$PENT_PENDING programs n
 | `pent monitor` | Answer the questions. |
 | `pent allow ID`, `pent deny ID` | Answer one question from a script. `ID` is a code of 6 characters, for example `k3m9tx`. `--width N` names the target in the menu (the default 0 is the exact target), `--remember` keeps the answer as a rule, and `--remember --here` keeps it only for the workspace of the run (section 12). |
 | `pent questions` | List the open questions with their menus (`--json` for a script). |
-| `pent denials [SESSION]` | Show the denials of a session, or of each session. pentd keeps them in memory, for 5 minutes after the end of the session. |
+| `pent denials [SESSION]` | Show the denials of a session, or of each session. pentd keeps them in memory, for 5 minutes after the end of the session. In the sandbox, `pent denials` shows the refusals of the run, and `--new` only the refusals after the last `--new`. |
 | `pent rules list`, `pent rules show KEY`, `pent rules forget KEY [RULE]` | Read and change the rules. `show` numbers the rules, and `forget` takes that number. `forget` goes through pentd. |
 | `pent rules profile list`, `show NAME`, `save NAME --from KEY [N...]`, `use NAME KEY`, `unuse NAME KEY`, `delete NAME` | Save rules of a key as a profile, and let keys use it (section 12). |
 | `pent daemon` | Run pentd in the foreground. |

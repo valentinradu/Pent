@@ -285,6 +285,7 @@ is gone too, with its test
 | The filter blocks `ioctl(TIOCSTI)` and `ioctl(TIOCLINUX)` with `EPERM`, and lets another `ioctl` through. | `the_filter_blocks_tiocsti_and_tioclinux` |
 | `<workspace>/.pent` is readable and read-only. | `the_dot_pent_directory_of_the_workspace_is_read_only` |
 | A link in the workspace gives no file outside it: a symbolic link reads nothing, and a hard link fails. | `a_link_in_the_workspace_gives_no_file_outside_it` |
+| The example hook for Claude Code reports a refusal one time, as `additionalContext`. | `the_claude_code_hook_reports_each_new_refusal_one_time` |
 | The rules cover the full process tree, three levels deep. | `the_rules_cover_the_full_process_tree` |
 | Pent ignores `SIGINT`, and the command of the process group sees it. | `pent_ignores_sigint_and_lets_the_command_see_it` |
 | `/tmp`, `/var/tmp` and `/dev/shm` keep the mode 1777, `/run` keeps 0755. | `the_private_directories_keep_their_modes` |

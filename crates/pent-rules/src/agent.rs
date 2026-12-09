@@ -26,6 +26,10 @@ pub const AGENT_PROTOCOL_VERSION: u32 = 1;
 pub enum AgentRequest {
     /// Send each refusal of the run, then [`AgentReply::End`].
     Denials,
+    /// Send each refusal of the run that is new or came again since the
+    /// last `NewDenials` of the run, then [`AgentReply::End`]. `pent run`
+    /// keeps one mark for the run: each connection of the run moves it.
+    NewDenials,
     /// Deny one open question of the run, for this run and for the exact
     /// target.
     Deny(QuestionId),
@@ -159,6 +163,7 @@ mod tests {
             .unwrap_or_else(|e| panic!("{e}"));
         let requests = [
             AgentRequest::Denials,
+            AgentRequest::NewDenials,
             AgentRequest::Deny(id("k3m9tx")),
             AgentRequest::Skip(Skip {
                 id: id("k3m9tx"),

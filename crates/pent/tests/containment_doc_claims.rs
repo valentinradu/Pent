@@ -184,6 +184,62 @@ fn a_link_in_the_workspace_gives_no_file_outside_it() -> TestResult {
     Ok(())
 }
 
+/// The example hook for Claude Code (`examples/claude-code`) in a real
+/// run: after a refused access it prints JSON with `additionalContext`
+/// that names the refusal, and the next call prints nothing, because
+/// `pent denials --new` shows only the refusals after the last call.
+#[test]
+fn the_claude_code_hook_reports_each_new_refusal_one_time() -> TestResult {
+    let test = "the_claude_code_hook_reports_each_new_refusal_one_time";
+    if !ready(test) || !have_tools(test, &["jq"]) {
+        return Ok(());
+    }
+    let env = TestEnv::new()?;
+    let hook = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/claude-code/pent-denials.sh");
+    std::fs::copy(&hook, env.ws.join("hook.sh"))?;
+    let outside = env.root.join("outside");
+    std::fs::create_dir_all(&outside)?;
+    let secret = outside.join("secret");
+    std::fs::write(&secret, "x")?;
+    let bin = Path::new(common::PENT)
+        .parent()
+        .ok_or("the pent binary has no directory")?;
+    let path = format!(
+        "PATH={}:{}",
+        bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let script = format!(
+        "echo {RAN}; cat '{s}' >/dev/null 2>&1; \
+         echo FIRST; sh ./hook.sh; echo SECOND; sh ./hook.sh; echo END",
+        s = secret.display()
+    );
+    let out = env.pent(&["run", "-w", "--env", &path, "--key", "sh", "--", "sh", "-c", &script])?;
+    let all = assert_ran(&out);
+    let text = stdout(&out);
+    let first = text
+        .split("FIRST\n")
+        .nth(1)
+        .and_then(|rest| rest.split("SECOND\n").next())
+        .ok_or_else(|| format!("no output of the hook:\n{all}"))?;
+    let json: serde_json::Value =
+        serde_json::from_str(first).map_err(|e| format!("not JSON ({e}):\n{all}"))?;
+    let output = &json["hookSpecificOutput"];
+    assert_eq!(output["hookEventName"], "PostToolUse", "{all}");
+    let context = output["additionalContext"].as_str().unwrap_or_default();
+    assert!(
+        context.contains(&format!("read {}", secret.display())),
+        "the hook does not name the refusal:\n{all}"
+    );
+    let second = text
+        .split("SECOND\n")
+        .nth(1)
+        .and_then(|rest| rest.split("END").next())
+        .unwrap_or("missing");
+    assert!(second.is_empty(), "the second call repeated old lines:\n{all}");
+    Ok(())
+}
+
 // ── README: the process tree ───────────────────────────────────────────────
 
 /// The rules of a run cover the full process tree: when `claude` starts

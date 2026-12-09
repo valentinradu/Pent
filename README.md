@@ -60,6 +60,8 @@ pent run -w -- claude
 The agent and each program that it starts run in one sandbox. The agent
 cannot allow anything. Inside the sandbox, `pent denials` shows what pent
 refused, and `pent skip ID REASON` sends a question to you with a reason.
+[examples/claude-code](examples/claude-code) has a hook that tells Claude Code
+what pent refused, after each tool call.
 
 ## Configuration
 
