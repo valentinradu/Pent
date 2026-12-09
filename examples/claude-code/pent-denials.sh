@@ -13,13 +13,15 @@
 command -v jq >/dev/null 2>&1 || exit 0
 
 # One mark file for each session of Claude Code. /tmp in the sandbox is
-# private to the run, so the file goes when the run ends. A name with other
+# private to the run, so the file goes when the run ends. The hook does not
+# use TMPDIR: it can name a directory outside the sandbox, where a write
+# asks a question. A name with other
 # characters uses the file "default".
 sid=$(jq -r '.session_id // empty' 2>/dev/null)
 case $sid in
 '' | *[!A-Za-z0-9_-]*) sid=default ;;
 esac
-mark="${TMPDIR:-/tmp}/pent-denials-$sid.mark"
+mark="/tmp/pent-denials-$sid.mark"
 
 # When pent fails, its lines and its error still go to the model, so a
 # failure is visible and no refusal is lost.

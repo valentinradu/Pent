@@ -60,19 +60,30 @@ impl std::fmt::Display for Mark {
     }
 }
 
-/// A text that is not a [`Mark`].
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("not a mark of pent denials --new (RUN.PLACE)")]
-pub struct MarkError;
+/// Why a text is not a [`Mark`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum MarkError {
+    /// The text is not in the form that [`Mark`] writes: 16 lowercase hex
+    /// digits, a `.`, and decimal digits.
+    #[error("not a mark of pent denials --new (RUN.PLACE)")]
+    NotAMark,
+}
 
 impl std::str::FromStr for Mark {
     type Err = MarkError;
 
+    /// Read only the form that `Display` writes, so a sign or a short run
+    /// code is no mark.
     fn from_str(text: &str) -> Result<Self, Self::Err> {
-        let (run, place) = text.split_once('.').ok_or(MarkError)?;
+        let (run, place) = text.split_once('.').ok_or(MarkError::NotAMark)?;
+        let hex = run.len() == 16 && run.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+        let decimal = !place.is_empty() && place.bytes().all(|b| b.is_ascii_digit());
+        if !hex || !decimal {
+            return Err(MarkError::NotAMark);
+        }
         Ok(Self {
-            run: u64::from_str_radix(run, 16).map_err(|_| MarkError)?,
-            place: place.parse().map_err(|_| MarkError)?,
+            run: u64::from_str_radix(run, 16).map_err(|_| MarkError::NotAMark)?,
+            place: place.parse().map_err(|_| MarkError::NotAMark)?,
         })
     }
 }
@@ -223,8 +234,23 @@ mod tests {
         ] {
             assert_eq!(mark.to_string().parse(), Ok(mark));
         }
-        for text in ["", "42", "x.1", "1.x", "1.2.3", "-1.2", "1.-2"] {
-            assert_eq!(text.parse::<Mark>(), Err(MarkError), "{text}");
+        let run = "0000000000009f2c";
+        for text in [
+            "".to_string(),
+            "42".to_string(),
+            "x.1".to_string(),
+            "1.2".to_string(),
+            format!("{run}.x"),
+            format!("{run}.2.3"),
+            format!("{run}."),
+            format!("{run}.+2"),
+            format!("{run}.-2"),
+            "+00000000009f2c.2".to_string(),
+            "0000000000009F2C.2".to_string(),
+            "00000000000009f2c.2".to_string(),
+            format!("{run}.18446744073709551616"),
+        ] {
+            assert_eq!(text.parse::<Mark>(), Err(MarkError::NotAMark), "{text}");
         }
     }
 

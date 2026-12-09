@@ -356,7 +356,7 @@ pub(crate) fn agent_socket() -> Option<PathBuf> {
 }
 
 /// Send `request` on `agent.sock` at `socket`, and read the replies until
-/// the last one (`End`, `Done` or `Failed`).
+/// the last one (`End`, `NewEnd`, `Done` or `Failed`).
 ///
 /// # Errors
 /// Returns `CliError::Other` when the socket is not reachable or a reply
@@ -383,11 +383,12 @@ pub(crate) async fn call(
             .await
             .map_err(|e| failed(&e))?
         else {
-            // pent run closes the connection on a request that it cannot
-            // decode, for example from a pent binary of another version.
+            // pent run closes the connection for several causes: a request that
+            // it cannot decode, the limit of connections, the idle time, or
+            // its end.
             return Err(failed(
-                &"the connection ended before the reply: pent run did not accept the \
-                  request (the pent binary and pent run can have different versions)",
+                &"pent run closed the connection before the reply (one possible \
+                  cause: the pent binary and pent run have different versions)",
             ));
         };
         let reply = AgentReply::decode_line(&text).map_err(|e| failed(&e))?;
