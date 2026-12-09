@@ -21,7 +21,7 @@ of pentd does not stop a run.
 - `crates/pent/src/commands/answer.rs` (`pent allow`, `pent deny`,
   `pent questions`, `pent denials`) and `crates/pent/src/commands/rules.rs`
   (`pent rules list`, `show`, `forget`).
-- `[notify]` in `crates/pent-settings/src/lib.rs` (`NotifySettings`).
+- `[notify]` in `crates/pent-settings/src/notify.rs` (`NotifySettings`).
 - `crates/pent-settings/src/runtime.rs`: the runtime directory.
 - `packaging/systemd/pentd.socket` and `pentd.service`.
 

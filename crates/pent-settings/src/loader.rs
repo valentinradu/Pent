@@ -56,7 +56,7 @@ impl ConfigLoader {
     ///
     /// # Errors
     /// Returns an error if the file is readable but not a valid config.
-    pub fn load_file(path: &Path) -> Result<Option<PentConfig>, SettingsError> {
+    pub(crate) fn load_file(path: &Path) -> Result<Option<PentConfig>, SettingsError> {
         read_config_file(path)?
             .map(|bytes| PentConfig::parse_file_contents(path, &bytes))
             .transpose()

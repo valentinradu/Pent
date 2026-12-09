@@ -77,7 +77,7 @@ impl RuntimeDir {
     /// Pent uses `xdg_runtime_dir` only when it is absolute, has no `..`
     /// component, and is below one of the [`HIDDEN_ROOTS`].
     #[must_use]
-    pub fn from_var(xdg_runtime_dir: Option<OsString>, uid: u32) -> Self {
+    pub(crate) fn from_var(xdg_runtime_dir: Option<OsString>, uid: u32) -> Self {
         let path = match xdg_runtime_dir.map(PathBuf::from) {
             Some(dir) if is_hidden(&dir) => dir.join("pent"),
             _ => PathBuf::from(format!("/tmp/pent-{uid}")),
@@ -147,7 +147,7 @@ pub fn current_uid() -> u32 {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
+#[allow(clippy::unwrap_used)] // a test stops at the first failure
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt as _;

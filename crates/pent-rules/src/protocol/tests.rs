@@ -1,4 +1,3 @@
-
 use super::*;
 use crate::class::Sensitive;
 use crate::rule::{DomainWidth, PathWidth};

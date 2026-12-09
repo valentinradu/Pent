@@ -1,4 +1,3 @@
-
 use super::*;
 
 /// Spawn `sh -c script`, or `None` (with a message) when there is no

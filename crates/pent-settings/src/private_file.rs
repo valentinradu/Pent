@@ -148,7 +148,7 @@ fn nonce_from(since_epoch: std::time::Duration, attempt: u32) -> u64 {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
+#[allow(clippy::unwrap_used)] // a test stops at the first failure
 mod tests {
     use super::*;
 

@@ -1,4 +1,3 @@
-
 use super::*;
 
 type TestResult = Result<(), RuleError>;

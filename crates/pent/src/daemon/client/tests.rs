@@ -1,4 +1,3 @@
-
 use pent_rules::{
     Class, Deadline, Decision, Event, Question, RejectReason, Rejected, Request, Scope, SessionId,
     Source, Target, Timestamp, DNS_DEADLINE, FILE_DEADLINE, PROXY_DEADLINE,

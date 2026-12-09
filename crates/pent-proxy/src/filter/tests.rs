@@ -1,4 +1,3 @@
-
 use super::*;
 
 /// The maximum length of a domain name in its text form.

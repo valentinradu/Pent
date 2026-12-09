@@ -1,4 +1,3 @@
-
 use super::*;
 use pent_rules::{Decision, FileKind, QuestionId, RulePath};
 

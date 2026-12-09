@@ -1,4 +1,3 @@
-
 use std::time::{Duration, SystemTime};
 
 use pent_rules::{Decision, FileKind, PathWidth, RulePath, Source, Target};

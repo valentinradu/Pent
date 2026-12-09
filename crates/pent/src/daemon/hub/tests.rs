@@ -1,4 +1,3 @@
-
 use std::num::NonZeroU16;
 
 use pent_rules::{DecidedBy, Decision, Event, MenuIndex, Request, Source, Target, Timestamp};

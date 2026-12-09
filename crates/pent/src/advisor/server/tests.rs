@@ -1,4 +1,3 @@
-
 use super::*;
 use crate::advisor::Advisor;
 use pent_rules::{Class, FileKind, Request, RuleKey, RulePath};

@@ -1,4 +1,3 @@
-
 use super::*;
 
 /// A decider that knows nothing and never answers.

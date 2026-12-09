@@ -1,4 +1,3 @@
-
 use pent_rules::{Message, Sensitive, SessionId, SessionInfo};
 use ratatui::backend::TestBackend;
 use ratatui::Terminal;

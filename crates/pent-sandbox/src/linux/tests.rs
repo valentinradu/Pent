@@ -1,4 +1,3 @@
-
 use super::*;
 
 /// A rule below the home area lists each parent, the area root too, so

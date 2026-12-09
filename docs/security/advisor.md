@@ -23,7 +23,7 @@ no model.
   reader of the reply, and `crates/pent/src/advisor/peer.rs`: the owner of
   the server.
 - `AdvisorSettings`, `AdvisorServer` and `AdvisorModel` in
-  `crates/pent-settings/src/lib.rs`.
+  `crates/pent-settings/src/advisor.rs`.
 - The pent class of the advisor: `Classifier::with_pent_ports` in
   `crates/pent-rules/src/class.rs`, `Classes::of_user` in
   `crates/pent/src/daemon/classes.rs`, `Grants::of` in

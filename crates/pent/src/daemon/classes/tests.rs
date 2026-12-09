@@ -1,4 +1,3 @@
-
 use pent_rules::{PathWidth, Sensitive};
 
 use super::*;

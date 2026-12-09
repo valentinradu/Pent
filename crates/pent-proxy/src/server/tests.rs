@@ -1,4 +1,3 @@
-
 use super::*;
 
 type TestResult = std::result::Result<(), Box<dyn std::error::Error>>;
