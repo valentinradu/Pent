@@ -217,10 +217,15 @@ impl Classifier {
     ///
     /// A write of a directory entry is also its rename and its removal, and
     /// the FUSE server moves a whole tree with one `renameat2(2)`. Thus a
-    /// write of a path that holds a location of the guard list (or a
-    /// directory of pent) gets the strictest class of those locations
-    /// (SEC-4): a rename of `~/.ssh` out, or of a new tree in as `~/.ssh`,
-    /// is sensitive.
+    /// write of a path that holds a sensitive location of the guard list
+    /// gets the strictest class of those locations (SEC-4): a rename of
+    /// `~/.ssh` out, or of a new tree in as `~/.ssh`, is sensitive.
+    ///
+    /// A directory that holds a directory of pent (`~/.config`) is not in
+    /// the pent class: a program may make a missing `~/.config`. The FUSE
+    /// server moves no such directory with one `renameat2(2)`
+    /// ([`Classifier::holds_pent_dir`]), so each file of pent stays in the
+    /// pent class.
     fn file(&self, kind: FileKind, path: &Path) -> Class {
         match self.file_alone(kind, path) {
             Class::Normal if kind == FileKind::Write => self.held_class(path),
@@ -239,24 +244,17 @@ impl Classifier {
             .unwrap_or(Class::Normal)
     }
 
-    /// The strictest class of the locations of the guard list for a write
-    /// at `dir` or below it, or [`Class::Normal`] when it holds none.
+    /// The class of the first sensitive location of the guard list for a
+    /// write at `dir` or below it, or [`Class::Normal`] when it holds none.
+    /// The directories of pent do not count (see [`Classifier::file`]).
     fn held_class(&self, dir: &Path) -> Class {
-        if self.holds_pent_dir(dir) {
-            return Class::Pent;
-        }
         let checks = guard_checks(FileKind::Write);
-        let mut held = self
-            .guard
+        self.guard
             .iter()
             .filter(|rule| checks.contains(&rule.access))
-            .filter(|rule| guard_location(&rule.target).is_some_and(|l| l.starts_with(dir)))
-            .map(|rule| rule.class);
-        let first = held.next();
-        if first == Some(Class::Pent) || held.any(|c| c == Class::Pent) {
-            return Class::Pent;
-        }
-        first.unwrap_or(Class::Normal)
+            .filter(|rule| matches!(rule.class, Class::Sensitive(_)))
+            .find(|rule| guard_location(&rule.target).is_some_and(|l| l.starts_with(dir)))
+            .map_or(Class::Normal, |rule| rule.class)
     }
 
     /// The class of a connection to a Unix socket.
@@ -1054,9 +1052,20 @@ mod tests {
             assert_eq!(classifier().classify_alone(&write), Class::Normal, "{dir}");
             assert_eq!(file_class(FileKind::List, dir), Class::Normal, "{dir}");
         }
-        // A directory that holds a directory of pent: no answer moves it.
-        assert_eq!(file_class(FileKind::Write, "/home/u/.config"), Class::Pent);
-        assert_eq!(file_class(FileKind::Write, "/home/u"), Class::Pent);
+        // A directory that holds a directory of pent is not in the pent
+        // class, so a program may make a missing one, after a question
+        // (`~/.config` also holds `~/.config/git`, so its question is
+        // sensitive); the FUSE server moves no such directory with one
+        // rename (`holds_pent_dir`).
+        for dir in ["/home/u/.config", "/home/u/.local/share", "/home/u/.local/state"] {
+            assert_ne!(file_class(FileKind::Write, dir), Class::Pent, "{dir}");
+        }
+        assert_eq!(file_class(FileKind::Write, "/home/u/.local/state"), Class::Normal);
+        assert!(classifier().holds_pent_dir(Path::new("/home/u/.config")));
+        assert_eq!(
+            file_class(FileKind::Write, "/home/u/.config/pent/rules"),
+            Class::Pent
+        );
         // A directory with no location below it stays normal.
         assert_eq!(
             file_class(FileKind::Write, "/home/u/projects/app"),

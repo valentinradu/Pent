@@ -133,6 +133,9 @@ pub(crate) async fn run(args: RunArgs, cwd: PathBuf) -> Result<(), CliError> {
         run_home.as_deref(),
         &settings.advisor,
     );
+    if let Some(text) = no_classes_warning(classes.is_some(), args.no_sandbox) {
+        ui::warn(text);
+    }
     let grants = Grants::of(
         &rules,
         classes.as_ref(),
@@ -605,6 +608,15 @@ fn other_home<'a>(real: Option<&Path>, run: Option<&'a Path>) -> Option<&'a Path
     run.filter(|run| Some(*run) != real)
 }
 
+/// The warning of a sandboxed run with no classes: no home directory is
+/// known, so pent knows no class of a path (RN-35).
+fn no_classes_warning(has_classes: bool, no_sandbox: bool) -> Option<&'static str> {
+    (!has_classes && !no_sandbox).then_some(
+        "no home directory is known: this run knows no class of a path, \
+         so each temporary file of a save asks as itself",
+    )
+}
+
 /// The classes of a run: the real home directory of the user (`real`) and
 /// the home directory of the environment of the program (`run`, the FUSE
 /// area). Both keep their guards, and the strictest class wins. `None`
@@ -903,6 +915,10 @@ mod tests {
             );
         }
         assert!(run_classes(None, None, &advisor).is_none());
+        // A sandboxed run with no classes says so.
+        assert!(no_classes_warning(false, false).is_some());
+        assert!(no_classes_warning(true, false).is_none());
+        assert!(no_classes_warning(false, true).is_none());
         Ok(())
     }
 

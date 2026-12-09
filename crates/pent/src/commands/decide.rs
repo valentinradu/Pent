@@ -1433,6 +1433,11 @@ mod tests {
         // name to a new rule.
         assert!(!decider.moves_guard(&pkg, &Path::new(site).join("pkg-tmp")));
         assert!(!decider.moves_guard(app, Path::new("/home/u/projects/b")));
+        // A directory that holds a directory of pent moves only file by
+        // file, out of its place or into it.
+        let config = Path::new("/home/u/.config");
+        assert!(decider.moves_guard(config, app), "the files of pent move out");
+        assert!(decider.moves_guard(app, config), "a tree moves in as ~/.config");
         // Without the classes of the user no path is normal, and no class
         // check stops a move of a directory.
         let blind = Decider::new(set(vec![]), set(vec![]), None, None);
@@ -2117,6 +2122,37 @@ mod tests {
         let added = u64::try_from(total + probes.len()).unwrap();
         let kept = u64::try_from(list.len()).unwrap();
         assert_eq!(dropped, added - kept);
+    }
+
+    /// A program may make a missing `~/.config` or `~/.local/share`: the
+    /// directory holds a directory of pent, but its write is not hidden,
+    /// so a flag allows it and else a question asks. The files of pent
+    /// below it stay hidden.
+    #[test]
+    fn a_missing_parent_of_a_directory_of_pent_can_be_made() {
+        let write = |p: &str| Request::File {
+            kind: FileKind::Write,
+            path: path(p),
+        };
+        let flags = set(vec![file(
+            FileKind::Write,
+            PathWidth::Subtree(path("/home/u")),
+            Decision::Allow,
+        )]);
+        let chain = Decider::new(flags, set(vec![]), classes(), None);
+        for dir in ["/home/u/.config", "/home/u/.local", "/home/u/.local/share"] {
+            assert_eq!(
+                chain.known(&write(dir)),
+                Some(DecidedBy::Flag(Decision::Allow)),
+                "{dir}"
+            );
+        }
+        assert_eq!(
+            chain.known(&write("/home/u/.config/pent/rules/x.toml")),
+            Some(DecidedBy::Hidden)
+        );
+        let none = Decider::new(set(vec![]), set(vec![]), classes(), None);
+        assert_eq!(none.known(&write("/home/u/.config")), None, "a question");
     }
 
     #[test]

@@ -465,8 +465,8 @@ impl Model {
     ///
     /// An answer key acts only on what the human chose (SEC-1). After the
     /// selection changed with no key of the human, the first answer key
-    /// only shows that, and a move key, Enter or the same answer key again
-    /// confirms. A group answer goes only when the group of the selection
+    /// only shows that, and Enter, `i` or the same answer key again
+    /// confirms. A move key does not confirm. A group answer goes only when the group of the selection
     /// is the one of the last key of the human. A human who moved to a
     /// question answers it at once.
     fn question_key(&mut self, key: Key) -> Vec<Action> {

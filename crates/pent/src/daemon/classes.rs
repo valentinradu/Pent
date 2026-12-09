@@ -162,15 +162,20 @@ impl Classes {
             .unwrap_or(Class::Normal)
     }
 
-    /// Return true if `from` and `to` have other name areas
-    /// (`Classifier::name_areas`) in one form of the home directory, as
-    /// given or with their links resolved: a directory that moves from
-    /// `from` to `to` can then carry a matched name with no check of it.
+    /// Return true if a directory that moves from `from` to `to` can carry
+    /// a name of the guard list with no check of it, in one form of the
+    /// home directory, as given or with their links resolved: the two
+    /// places have other name areas (`Classifier::name_areas`), or one of
+    /// them holds a directory of pent (`Classifier::holds_pent_dir`), which
+    /// would move the files of pent, or put a tree in their place.
     pub(crate) fn moves_name(&self, from: &Path, to: &Path) -> bool {
         let (real_from, real_to) = (resolve(from), resolve(to));
         self.views.iter().any(|view| {
             view.name_areas(from) != view.name_areas(to)
                 || view.name_areas(&real_from) != view.name_areas(&real_to)
+                || [from, to, &real_from, &real_to]
+                    .iter()
+                    .any(|p| view.holds_pent_dir(p))
         })
     }
 

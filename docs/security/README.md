@@ -92,12 +92,12 @@ names every one of them. No finding is open today; one note stays open: the DNS 
 The audit of the new surface as one system
 ([docs/audit/security-10.1.md](../audit/security-10.1.md)) found ten
 findings, SEC-1 to SEC-10, and the review of its fixes added SEC-11.
-SEC-1 to SEC-4 and SEC-7 to SEC-9 are fixed, each with a test. SEC-6 and
-SEC-10 are accepted risks, with the reason in that report. SEC-5 and
-SEC-11 (the git directory of the workspace) are accepted by design: see
-the threat model above. Of SEC-8 only the warning is fixed: without the PID namespace
-the command can still send a signal to each process of the user, and the
-warning says so.
+SEC-1 to SEC-4, SEC-7 and SEC-9 are fixed, each with a test. Of SEC-8
+only the warning is fixed: without the PID namespace the command can
+still send a signal to each process of the user, and the warning says
+so. SEC-6 and SEC-10 are accepted risks, with the reason in that report.
+SEC-5 and SEC-11 (the git directory of the workspace) are accepted by
+design: see the threat model above.
 
 Each one has a fix, and the test that found it stays as a regression test.
 The reports hold the detail.
