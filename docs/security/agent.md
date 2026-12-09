@@ -31,10 +31,14 @@ property.
   run. The same access of the same program is one entry, with a count. The
   list keeps at most 1024 entries; the oldest entry leaves it first, and the
   reply names the number of refusals that left it.
-- `new_denials` (`pent denials --new`): the same list, but only the entries
-  with a refusal after the last `new_denials` of the run. The run keeps one
-  mark, so each connection of the run moves it. The example hook for
-  Claude Code (`examples/claude-code`) uses it after each tool call.
+- `new_denials MARK` (`pent denials --new MARK_FILE`): the same list, but
+  only the entries with a refusal at or after the mark. The reply ends with
+  the mark for the next request, and it says when an entry with a refusal
+  at or after the mark left the list. `pent run` keeps no mark: each client
+  keeps its own mark in its own file, so two clients do not take the
+  refusals of each other. `pent denials --new` writes the new mark only
+  after it wrote all lines. The example hook for Claude Code
+  (`examples/claude-code`) uses it after each tool call.
 - `deny ID` and `skip ID REASON`: `pent run` relays them to pentd on the
   connection of its session. pentd checks that the question belongs to that
   session.
@@ -69,7 +73,7 @@ and it can read each refusal of its run. It wants to:
 | AG-9 | The end of the run removes the socket and its directory, also on the normal exit, which does not return (`exit_like_child`). | `pentd::the_agent_can_deny_and_skip_but_never_allow`, `agent::tests::an_idle_connection_frees_its_place_and_the_drop_removes_the_socket` |
 | AG-10 | A deny of the agent does not wait for the write of the rule of another answer: it writes no rule, so a slow disk cannot make the agent get "no reply in time" for a deny that pentd applies later. | No test: a matter of timing. |
 | AG-11 | The `agent.sock` of another run is in the pent class (CL-13 in [rules.md](rules.md), SEC-7): a connection of the program to it gets the refusal of the base, with no question, and no rule or answer opens it. The socket of the run itself is on the list of the sandbox, which the supervisor checks before the decider, so the agent of the run reaches it as before. | `class::tests::the_agent_socket_of_another_run_is_in_the_pent_class`; the socket of the run: `pentd::the_agent_can_deny_and_skip_but_never_allow` |
-| AG-12 | `pent denials --new` shows only the refusals after the last `--new` of the run, with the full count of each entry, and a refusal that left the list before it counts as dropped. With nothing new it prints nothing, so a hook after each tool call adds no text. Outside the sandbox the flag fails. | `agent::tests::the_new_refusals_are_the_ones_after_the_last_call`, `containment_doc_claims::the_claude_code_hook_reports_each_new_refusal_one_time` |
+| AG-12 | `pent denials --new MARK_FILE` shows only the refusals at or after the mark in the file, with the full count of each entry, and then writes the new mark into the file. A call with another file does not move the mark. When an entry with a refusal after the mark left the list, the command says so. With nothing new it prints nothing, so a hook after each tool call adds no text. Outside the sandbox the flag fails. | `agent::tests::the_new_refusals_are_the_ones_after_the_mark_of_the_client`, `containment_doc_claims::the_claude_code_hook_reports_each_new_refusal_one_time` (another client runs first with its own file) |
 
 ## Limits
 
@@ -80,6 +84,12 @@ and it can read each refusal of its run. It wants to:
 - **The two lists can differ.** pentd can drop an event when the queue of
   the session is full (RN-13), so `pent denials` outside the sandbox can
   miss a refusal that the agent sees.
+- **The mark file of the hook** is a file in the sandbox. Each program of
+  the run can change it, as it can change each other file of the run, and
+  so it can hide a refusal from the hook. A hook that stops after
+  `pent denials --new` wrote the mark, but before Claude Code read the
+  output of the hook, loses those lines. `pent denials` always lists each
+  refusal of the run.
 - **The file of the socket is not visible** in the sandbox: `[ -S
   "$PENT_AGENT_SOCK" ]` is false, but `connect(2)` works.
 - **A process of the same user on the host** can connect to the socket and

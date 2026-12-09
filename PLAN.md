@@ -1181,7 +1181,9 @@ phase checks the whole, not the parts.
   `agent.sock`, AG-12). The hook prints `hookSpecificOutput.additionalContext`:
   the documentation of Claude Code says that plain output of a
   `PostToolUse` hook does not reach the model. A test runs the hook in a
-  real run with one refused access.
+  real run with one refused access. After the review: each client keeps
+  its own mark in a file (`--new MARK_FILE`), so `pent run` keeps no mark
+  that another client can move.
 - [ ] **10.4 The release.** Remove the status note from the README and from
   `CLAUDE.md`, write the CHANGELOG, merge `next` into `main`, and tag 0.3.0.
 

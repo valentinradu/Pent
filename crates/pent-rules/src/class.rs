@@ -1057,10 +1057,17 @@ mod tests {
         // (`~/.config` also holds `~/.config/git`, so its question is
         // sensitive); the FUSE server moves no such directory with one
         // rename (`holds_pent_dir`).
-        for dir in ["/home/u/.config", "/home/u/.local/share", "/home/u/.local/state"] {
+        for dir in [
+            "/home/u/.config",
+            "/home/u/.local/share",
+            "/home/u/.local/state",
+        ] {
             assert_ne!(file_class(FileKind::Write, dir), Class::Pent, "{dir}");
         }
-        assert_eq!(file_class(FileKind::Write, "/home/u/.local/state"), Class::Normal);
+        assert_eq!(
+            file_class(FileKind::Write, "/home/u/.local/state"),
+            Class::Normal
+        );
         assert!(classifier().holds_pent_dir(Path::new("/home/u/.config")));
         assert_eq!(
             file_class(FileKind::Write, "/home/u/.config/pent/rules"),
@@ -1101,7 +1108,10 @@ mod tests {
         // name areas; a place outside it has other ones.
         let pkg = site.join("pkg");
         assert_eq!(c.name_areas(&pkg), c.name_areas(&site.join("pkg-tmp")));
-        assert_ne!(c.name_areas(&pkg), c.name_areas(Path::new("/home/u/.ssh/old")));
+        assert_ne!(
+            c.name_areas(&pkg),
+            c.name_areas(Path::new("/home/u/.ssh/old"))
+        );
         // The menu still offers the subtree: the chain checks each file of
         // it, and `evil.pth` gets its own sensitive class.
         let p = path("/home/u/.local/lib/python3.13/site-packages/pkg/mod.py");

@@ -218,13 +218,16 @@ impl Decider {
             .list()
     }
 
-    /// The refusals of the run after the last call of this function, for
-    /// `pent denials --new` (see [`crate::agent::DenialLog::take_new`]).
-    pub(crate) fn agent_new_denials(&self) -> (Vec<pent_rules::AgentDenial>, u64) {
+    /// The refusals of the run at or after the mark of the client, for
+    /// `pent denials --new` (see [`crate::agent::DenialLog::since`]).
+    pub(crate) fn agent_new_denials(
+        &self,
+        mark: pent_rules::Mark,
+    ) -> (Vec<pent_rules::AgentDenial>, pent_rules::Mark, bool) {
         self.refusals
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take_new()
+            .since(mark)
     }
 
     /// Relay a deny of the agent to pentd (see [`Session::agent_deny`]).
@@ -604,7 +607,9 @@ impl Decider {
     /// the user no directory can: the guard list then has no path, and no
     /// class check is made at all.
     pub(crate) fn moves_guard(&self, from: &Path, to: &Path) -> bool {
-        self.classes.as_ref().is_some_and(|c| c.moves_name(from, to))
+        self.classes
+            .as_ref()
+            .is_some_and(|c| c.moves_name(from, to))
     }
 
     /// The class of `request`, or `None` when the home directory is not
@@ -1445,8 +1450,14 @@ mod tests {
         // A directory that holds a directory of pent moves only file by
         // file, out of its place or into it.
         let config = Path::new("/home/u/.config");
-        assert!(decider.moves_guard(config, app), "the files of pent move out");
-        assert!(decider.moves_guard(app, config), "a tree moves in as ~/.config");
+        assert!(
+            decider.moves_guard(config, app),
+            "the files of pent move out"
+        );
+        assert!(
+            decider.moves_guard(app, config),
+            "a tree moves in as ~/.config"
+        );
         // Without the classes of the user no path is normal, and no class
         // check stops a move of a directory.
         let blind = Decider::new(set(vec![]), set(vec![]), None, None);

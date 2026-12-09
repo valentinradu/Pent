@@ -96,9 +96,10 @@ pub(crate) struct DenialsArgs {
     pub session: Option<String>,
 
     /// Inside the sandbox of pent run: show only the refusals that are new
-    /// or came again since the last `pent denials --new` of the run
-    #[arg(long)]
-    pub new: bool,
+    /// or came again after the mark in MARK_FILE, then write the new mark
+    /// into it. Each client uses its own file
+    #[arg(long, value_name = "MARK_FILE")]
+    pub new: Option<std::path::PathBuf>,
 }
 
 #[derive(Args)]

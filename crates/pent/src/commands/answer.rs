@@ -296,23 +296,16 @@ async fn agent_done(
                 return Ok(());
             }
             AgentReply::Failed(failure) => return Err(CliError::Other(failure.to_string())),
-            AgentReply::Denial(_) | AgentReply::End { .. } => {}
+            AgentReply::Denial(_) | AgentReply::End { .. } | AgentReply::NewEnd { .. } => {}
         }
     }
     Err(CliError::Other("agent.sock gave no result".to_string()))
 }
 
-/// `pent denials` inside the sandbox: the refusals of this run, or with
-/// `--new` only the refusals after the last `--new`. With `--new` and no
-/// refusal, it prints nothing, so a hook after each tool call adds no line.
-async fn agent_denials(socket: &std::path::Path, new: bool) -> Result<(), CliError> {
-    let request = if new {
-        AgentRequest::NewDenials
-    } else {
-        AgentRequest::Denials
-    };
+/// `pent denials` inside the sandbox: the refusals of this run.
+async fn agent_denials(socket: &std::path::Path) -> Result<(), CliError> {
     let mut any = false;
-    for reply in crate::agent::call(socket, &request).await? {
+    for reply in crate::agent::call(socket, &AgentRequest::Denials).await? {
         match reply {
             AgentReply::Denial(denial) => {
                 any = true;
@@ -321,11 +314,97 @@ async fn agent_denials(socket: &std::path::Path, new: bool) -> Result<(), CliErr
             AgentReply::End { dropped } if dropped > 0 => {
                 ui::warn(format!("{dropped} older refusals are not in the list"));
             }
+            AgentReply::End { .. }
+            | AgentReply::NewEnd { .. }
+            | AgentReply::Done
+            | AgentReply::Failed(_) => {}
+        }
+    }
+    if !any {
+        ui::status("denials", "none");
+    }
+    Ok(())
+}
+
+/// The longest content of a mark file that `pent denials --new` reads.
+const MAX_MARK_LEN: u64 = 32;
+
+/// `pent denials --new MARK_FILE` inside the sandbox: only the refusals at
+/// or after the mark in the file. When the file does not exist, the mark is
+/// 0, so each refusal of the list shows. With no new refusal it prints
+/// nothing, so a hook after each tool call adds no line. The new mark goes
+/// into the file only after all lines are written, so a reader that stops
+/// early gets the same lines on the next call.
+async fn agent_new_denials(
+    socket: &std::path::Path,
+    file: &std::path::Path,
+) -> Result<(), CliError> {
+    use std::io::Write as _;
+    let mark = read_mark(file);
+    let mut out = std::io::stdout().lock();
+    let mut next = None;
+    for reply in crate::agent::call(socket, &AgentRequest::NewDenials(mark)).await? {
+        match reply {
+            AgentReply::Denial(denial) => writeln!(out, "{}", agent_denial_text(&denial))?,
+            AgentReply::NewEnd { mark, lost } => {
+                if lost {
+                    ui::warn(
+                        "some new refusals left the list before this call: \
+                         pent denials shows the count",
+                    );
+                }
+                next = Some(mark);
+            }
             AgentReply::End { .. } | AgentReply::Done | AgentReply::Failed(_) => {}
         }
     }
-    if !any && !new {
-        ui::status("denials", "none");
+    out.flush()?;
+    let Some(next) = next else {
+        return Err(CliError::Other("agent.sock gave no mark".to_string()));
+    };
+    write_mark(file, next)?;
+    Ok(())
+}
+
+/// The mark in `file`, or 0 when the file does not exist or holds no mark.
+/// A mark of 0 shows old refusals again, but loses none.
+fn read_mark(file: &std::path::Path) -> pent_rules::Mark {
+    use std::io::Read as _;
+    let mut text = String::new();
+    match std::fs::File::open(file).and_then(|f| f.take(MAX_MARK_LEN).read_to_string(&mut text)) {
+        Ok(_) => text
+            .trim()
+            .parse()
+            .map(pent_rules::Mark)
+            .unwrap_or_else(|_| {
+                ui::warn(format!(
+                    "{} holds no mark: each refusal of the run shows",
+                    safe(&file.display().to_string())
+                ));
+                pent_rules::Mark::default()
+            }),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => pent_rules::Mark::default(),
+        Err(e) => {
+            ui::warn(format!(
+                "cannot read {}: {e}: each refusal of the run shows",
+                safe(&file.display().to_string())
+            ));
+            pent_rules::Mark::default()
+        }
+    }
+}
+
+/// Write `mark` into `file` through a new file and a rename, so a reader
+/// never sees half a mark.
+fn write_mark(file: &std::path::Path, mark: pent_rules::Mark) -> Result<(), CliError> {
+    let mut name = file.as_os_str().to_owned();
+    name.push(format!(".{}.new", std::process::id()));
+    let new = std::path::PathBuf::from(name);
+    std::fs::write(&new, format!("{mark}\n"))?;
+    if let Err(e) = std::fs::rename(&new, file) {
+        // The rename failed, so the new file is of no use.
+        let _ = std::fs::remove_file(&new);
+        return Err(e.into());
     }
     Ok(())
 }
@@ -354,9 +433,12 @@ pub(crate) async fn denials(args: &DenialsArgs) -> Result<(), CliError> {
                 "inside the sandbox of pent run, pent denials shows only this run".to_string(),
             ));
         }
-        return agent_denials(&socket, args.new).await;
+        return match &args.new {
+            Some(file) => agent_new_denials(&socket, file).await,
+            None => agent_denials(&socket).await,
+        };
     }
-    if args.new {
+    if args.new.is_some() {
         return Err(CliError::Other(
             "pent denials --new works only inside the sandbox of pent run".to_string(),
         ));

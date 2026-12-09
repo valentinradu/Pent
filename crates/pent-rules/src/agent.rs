@@ -26,15 +26,31 @@ pub const AGENT_PROTOCOL_VERSION: u32 = 1;
 pub enum AgentRequest {
     /// Send each refusal of the run, then [`AgentReply::End`].
     Denials,
-    /// Send each refusal of the run that is new or came again since the
-    /// last `NewDenials` of the run, then [`AgentReply::End`]. `pent run`
-    /// keeps one mark for the run: each connection of the run moves it.
-    NewDenials,
+    /// Send each refusal of the run that is new or came again at or after
+    /// the mark, then [`AgentReply::NewEnd`] with the next mark. The client
+    /// keeps its own mark, so two clients do not move the mark of each
+    /// other. The mark 0 gives each refusal of the list.
+    NewDenials(Mark),
     /// Deny one open question of the run, for this run and for the exact
     /// target.
     Deny(QuestionId),
     /// Send one open question of the run up to the human, with a reason.
     Skip(Skip),
+}
+
+/// A place in the order of the refusals of a run, for
+/// [`AgentRequest::NewDenials`]. Only `pent run` makes a new mark; a client
+/// sends back the mark of its last reply.
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+#[serde(transparent)]
+pub struct Mark(pub u64);
+
+impl std::fmt::Display for Mark {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.0)
+    }
 }
 
 /// One refusal of the run. The same access of the same program is one
@@ -88,6 +104,15 @@ pub enum AgentReply {
     End {
         /// The number of refusals that left the list.
         dropped: u64,
+    },
+    /// The end of the reply to [`AgentRequest::NewDenials`].
+    NewEnd {
+        /// The mark for the next request: the place after the last refusal
+        /// of the run.
+        mark: Mark,
+        /// True when an entry with a refusal at or after the mark of the
+        /// request left the list, so the reply is not complete.
+        lost: bool,
     },
     /// pentd did the request.
     Done,
@@ -163,7 +188,8 @@ mod tests {
             .unwrap_or_else(|e| panic!("{e}"));
         let requests = [
             AgentRequest::Denials,
-            AgentRequest::NewDenials,
+            AgentRequest::NewDenials(Mark(0)),
+            AgentRequest::NewDenials(Mark(u64::MAX)),
             AgentRequest::Deny(id("k3m9tx")),
             AgentRequest::Skip(Skip {
                 id: id("k3m9tx"),
@@ -190,6 +216,10 @@ mod tests {
         let replies = [
             AgentReply::Denial(denial),
             AgentReply::End { dropped: 2 },
+            AgentReply::NewEnd {
+                mark: Mark(7),
+                lost: true,
+            },
             AgentReply::Done,
             AgentReply::Failed(AgentFailure::Rejected(RejectReason::UnknownQuestion)),
         ];

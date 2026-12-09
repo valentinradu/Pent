@@ -187,7 +187,9 @@ fn a_link_in_the_workspace_gives_no_file_outside_it() -> TestResult {
 /// The example hook for Claude Code (`examples/claude-code`) in a real
 /// run: after a refused access it prints JSON with `additionalContext`
 /// that names the refusal, and the next call prints nothing, because
-/// `pent denials --new` shows only the refusals after the last call.
+/// `pent denials --new` shows only the refusals after the mark of the
+/// hook. Another client with its own mark file does not take the refusal
+/// from the hook.
 #[test]
 fn the_claude_code_hook_reports_each_new_refusal_one_time() -> TestResult {
     let test = "the_claude_code_hook_reports_each_new_refusal_one_time";
@@ -195,7 +197,8 @@ fn the_claude_code_hook_reports_each_new_refusal_one_time() -> TestResult {
         return Ok(());
     }
     let env = TestEnv::new()?;
-    let hook = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/claude-code/pent-denials.sh");
+    let hook =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/claude-code/pent-denials.sh");
     std::fs::copy(&hook, env.ws.join("hook.sh"))?;
     let outside = env.root.join("outside");
     std::fs::create_dir_all(&outside)?;
@@ -211,10 +214,14 @@ fn the_claude_code_hook_reports_each_new_refusal_one_time() -> TestResult {
     );
     let script = format!(
         "echo {RAN}; cat '{s}' >/dev/null 2>&1; \
-         echo FIRST; sh ./hook.sh; echo SECOND; sh ./hook.sh; echo END",
+         pent denials --new /tmp/other.mark >/dev/null 2>&1; \
+         echo FIRST; echo '{{\"session_id\":\"abc\"}}' | sh ./hook.sh; \
+         echo SECOND; echo '{{\"session_id\":\"abc\"}}' | sh ./hook.sh; echo END",
         s = secret.display()
     );
-    let out = env.pent(&["run", "-w", "--env", &path, "--key", "sh", "--", "sh", "-c", &script])?;
+    let out = env.pent(&[
+        "run", "-w", "--env", &path, "--key", "sh", "--", "sh", "-c", &script,
+    ])?;
     let all = assert_ran(&out);
     let text = stdout(&out);
     let first = text
@@ -231,12 +238,19 @@ fn the_claude_code_hook_reports_each_new_refusal_one_time() -> TestResult {
         context.contains(&format!("read {}", secret.display())),
         "the hook does not name the refusal:\n{all}"
     );
+    assert!(
+        context.contains("untrusted data"),
+        "the hook does not mark the paths as untrusted:\n{all}"
+    );
     let second = text
         .split("SECOND\n")
         .nth(1)
         .and_then(|rest| rest.split("END").next())
         .unwrap_or("missing");
-    assert!(second.is_empty(), "the second call repeated old lines:\n{all}");
+    assert!(
+        second.is_empty(),
+        "the second call repeated old lines:\n{all}"
+    );
     Ok(())
 }
 

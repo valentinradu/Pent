@@ -99,7 +99,7 @@ target exists for them:
   messages. Pent sees typed calls (`lookup`, `rename`, ...), and the tests
   of `linux_fuse.rs` and of `containment_*` run them on real mounts.
 
-## The property tests
+### The property tests
 
 The property tests need no nightly toolchain. They run with the normal test
 command, and `PENT_PROPERTY_ROUNDS` sets the number of inputs:
