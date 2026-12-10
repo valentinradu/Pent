@@ -4,7 +4,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/1.1.0/),
 and the versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Pent is below 1.0, so a minor version can break what you have.
 
-## Unreleased
+## 0.3.0 — 2026-12-10
 
 This release replaces the flow of record, review and trust with questions
 while the program runs. See [docs/design/pent.md](docs/design/pent.md).
@@ -47,6 +47,11 @@ Your profiles of 0.2.x are not used: each program starts from the base.
 - **The rules** are one TOML file for each key in
   `~/.local/state/pent/rules/`. `pent rules list`, `show` and `forget`
   read and change them.
+
+### Fixed
+
+- **The Debian package** installs the man page of each command. It named
+  the pages of removed commands, so `cargo deb` failed on a clean build.
 
 ### Removed
 

@@ -699,7 +699,7 @@ checksum = "57c0d7b74b563b49d38dae00a0c37d4d6de9b432382b2892f0574ddcae73fd0a"
 
 [[package]]
 name = "pent"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "clap",
  "clap_mangen",
@@ -723,7 +723,7 @@ dependencies = [
 
 [[package]]
 name = "pent-proxy"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "pent-rules",
  "pent-settings",
@@ -735,7 +735,7 @@ dependencies = [
 
 [[package]]
 name = "pent-rules"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -747,7 +747,7 @@ dependencies = [
 
 [[package]]
 name = "pent-sandbox"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "dirs",
  "fuser",
@@ -762,7 +762,7 @@ dependencies = [
 
 [[package]]
 name = "pent-settings"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "dirs",
  "libc",
