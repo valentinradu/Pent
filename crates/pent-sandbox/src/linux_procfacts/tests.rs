@@ -22,7 +22,13 @@ fn a_pending_kill_shows_in_the_status() {
         "0000000000004100",
         "0000000000004000"
     )));
-    // SIGTERM alone (bit 14), and SIGKILL only as a blocked mask.
+    // SIGTERM alone (bit 14), SIGQUIT alone (bit 2: a signal with a core
+    // dump, which the kernel does not turn into a SIGKILL), and SIGKILL
+    // only as a blocked mask.
+    assert!(!kill_pending(&status(
+        "0000000000000004",
+        "0000000000000004"
+    )));
     assert!(!kill_pending(&status(
         "0000000000004000",
         "0000000000004000"
@@ -34,7 +40,7 @@ fn a_pending_kill_shows_in_the_status() {
     assert!(!kill_pending("Name:\tls\n"));
 }
 
-/// A task that lives does not end; a reaped task has no directory and
+/// A task that lives does not end; a task with no directory in `/proc`
 /// ends.
 #[test]
 fn a_task_ends_when_it_is_gone() -> Result<(), Box<dyn std::error::Error>> {
@@ -45,14 +51,18 @@ fn a_task_ends_when_it_is_gone() -> Result<(), Box<dyn std::error::Error>> {
     };
     let proc_dir = std::fs::File::open("/proc")?;
     let mut child = std::process::Command::new(sleep).arg("60").spawn()?;
-    let pid = child.id();
-    let alive = task_ends(proc_dir.as_fd(), pid);
+    let alive = task_ends(proc_dir.as_fd(), child.id());
     child.kill()?;
     child.wait()?;
     assert!(!alive, "a live task ends");
+    // A PID above the limit of the kernel never names a task, also after
+    // the kernel reuses the PID of the child.
+    let pid_max: u32 = std::fs::read_to_string("/proc/sys/kernel/pid_max")?
+        .trim()
+        .parse()?;
     assert!(
-        task_ends(proc_dir.as_fd(), pid),
-        "a reaped task does not end"
+        task_ends(proc_dir.as_fd(), pid_max),
+        "a missing task does not end"
     );
     Ok(())
 }

@@ -7,6 +7,7 @@ mod cli;
 mod commands;
 mod daemon;
 mod error;
+mod log_filter;
 mod monitor;
 mod ui;
 
@@ -78,19 +79,21 @@ fn setup_tracing(verbose: u8, quiet: Quiet) {
 
     // The FUSE crate warns for each operation that the server of pent does
     // not implement; such a request gets an error, and the warning means
-    // nothing to the user. It also logs an error when the kernel drops a
-    // reply: the reply to an interrupt, or to the request of a killed
-    // program. `-v` shows both.
+    // nothing to the user. `-v` shows it. `DroppedReplies` hides the reply
+    // errors that are expected.
     let filter = std::env::var("PENT_LOG").unwrap_or_else(|_| {
         if verbose == 0 {
-            format!("{level},fuser=error,fuser::reply=off")
+            format!("{level},fuser=error")
         } else {
             level.to_string()
         }
     });
 
-    tracing_subscriber::fmt()
-        .with_env_filter(tracing_subscriber::EnvFilter::new(filter))
-        .with_writer(std::io::stderr)
+    use tracing_subscriber::layer::SubscriberExt as _;
+    use tracing_subscriber::util::SubscriberInitExt as _;
+    tracing_subscriber::registry()
+        .with(tracing_subscriber::EnvFilter::new(filter))
+        .with(log_filter::DroppedReplies)
+        .with(tracing_subscriber::fmt::layer().with_writer(std::io::stderr))
         .init();
 }

@@ -75,6 +75,38 @@ impl FileContext {
 /// How often a worker checks the caller while its question waits.
 const CALLER_CHECK: std::time::Duration = std::time::Duration::from_millis(100);
 
+/// The most decision threads that run at one time. The pool of a tree has
+/// at most 1024 workers, and pentd keeps at most 1024 open questions of a
+/// run. A decision thread of a caller that ended stays until the deadline
+/// of its question, so the count needs its own limit. Above it, a request
+/// waits for its decision in the worker, with no check of the caller.
+const MAX_DECISION_THREADS: usize = 1024;
+
+/// The decision threads that run now.
+static DECISION_THREADS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// A place of [`DECISION_THREADS`]. The drop gives it back.
+struct DecisionSlot;
+
+impl DecisionSlot {
+    /// Take a place, or `None` when each place is taken.
+    fn take() -> Option<Self> {
+        use std::sync::atomic::Ordering;
+        DECISION_THREADS
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+                (n < MAX_DECISION_THREADS).then(|| n.saturating_add(1))
+            })
+            .ok()
+            .map(|_| Self)
+    }
+}
+
+impl Drop for DecisionSlot {
+    fn drop(&mut self) {
+        DECISION_THREADS.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+    }
+}
+
 impl FileContext {
     /// Decide `request` of `process` as [`crate::AccessDecider::decide_target`]
     /// does, but stop when the caller ends. `None` when it ends first.
@@ -82,9 +114,12 @@ impl FileContext {
     /// The kernel waits for the reply to a FUSE request that the server has
     /// read, also when a signal killed the caller, and `fuser` answers no
     /// interrupt. Without this check, a killed program waits until the
-    /// deadline of its question (`FILE_DEADLINE`, 120 s). The decision runs
+    /// deadline of its question (`FILE_DEADLINE`, 120 s). A question runs
     /// in its own thread, and the worker checks the caller every
-    /// [`CALLER_CHECK`].
+    /// [`CALLER_CHECK`]. A decision that a rule, a flag or an answer knows
+    /// needs no thread. Neither does a caller that pent cannot check: no
+    /// `/proc` of the child, or the PID 0, which the kernel gives to a
+    /// process outside the PID namespace of the child.
     fn decide_while_alive(
         &self,
         decider: &Arc<dyn crate::AccessDecider>,
@@ -92,8 +127,15 @@ impl FileContext {
         request: pent_rules::Request,
     ) -> Option<(pent_rules::Decision, Option<pent_rules::Target>)> {
         let caller = self.question_caller(process);
-        let Some(dir) = &self.proc_dir else {
-            return Some(decider.decide_target(&caller, request, pent_rules::FILE_DEADLINE));
+        let here = |caller: &crate::Caller, request| {
+            Some(decider.decide_target(caller, request, pent_rules::FILE_DEADLINE))
+        };
+        let dir = match &self.proc_dir {
+            Some(dir) if process.pid != 0 && decider.known(&request).is_none() => dir,
+            _ => return here(&caller, request),
+        };
+        let Some(slot) = DecisionSlot::take() else {
+            return here(&caller, request);
         };
         let (tx, rx) = std::sync::mpsc::channel();
         let (theirs, their_caller, their_request) =
@@ -101,6 +143,7 @@ impl FileContext {
         let started = std::thread::Builder::new()
             .name("pent-fuse-ask".to_string())
             .spawn(move || {
+                let _slot = slot;
                 let decision =
                     theirs.decide_target(&their_caller, their_request, pent_rules::FILE_DEADLINE);
                 // The worker stops to wait when the caller ends; then
@@ -108,8 +151,9 @@ impl FileContext {
                 let _ = tx.send(decision);
             });
         if started.is_err() {
-            // No thread: decide here, with no check of the caller.
-            return Some(decider.decide_target(&caller, request, pent_rules::FILE_DEADLINE));
+            // No thread: decide here, with no check of the caller. The
+            // closure, and the slot with it, is gone.
+            return here(&caller, request);
         }
         loop {
             match rx.recv_timeout(CALLER_CHECK) {

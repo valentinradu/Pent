@@ -148,9 +148,11 @@ pub(crate) fn read_comm(dir: BorrowedFd<'_>, pid: u32) -> Option<String> {
 }
 
 /// Return true when the task `pid` below the `/proc` directory `dir` ends:
-/// it is gone, or a SIGKILL waits for it. The kernel turns each fatal
-/// signal into a SIGKILL of each thread, so this also holds after a
-/// SIGTERM or a SIGINT that the task does not catch.
+/// it is gone, or a SIGKILL waits for it. The kernel also turns a signal
+/// into a SIGKILL of each thread when its default action ends the task
+/// with no core dump (SIGINT, SIGTERM, SIGHUP), the task does not catch
+/// it, and no tracer holds the task. A caught signal, and a signal with a
+/// core dump (SIGQUIT, SIGABRT), give no SIGKILL.
 pub(crate) fn task_ends(dir: BorrowedFd<'_>, pid: u32) -> bool {
     match read_at(dir, &format!("{pid}/status"), MAX_STATUS_READ) {
         Some(bytes) => kill_pending(&String::from_utf8_lossy(&bytes)),

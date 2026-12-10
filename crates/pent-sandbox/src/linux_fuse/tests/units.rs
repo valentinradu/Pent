@@ -5,27 +5,26 @@ use super::*;
 
 /// After the setting, a buffer of the size of a reader of `fuser`
 /// comes from its own mapping, also after the free of an earlier one.
-/// glibc marks such a block with the bit `IS_MMAPPED` (2) in the size
-/// word just before it. The size of the header changes between versions
-/// of glibc (16 bytes, or 24 on Ubuntu 24.04), but the bit does not.
+/// glibc rounds a mapped block up to whole pages, so the request of one
+/// page and a few bytes more gives almost one more page. A block of a heap
+/// gives at most a few words more than the request. The size of the header
+/// changes between versions of glibc (16 bytes, or 24 on Ubuntu 24.04),
+/// so the test does not count it.
 #[cfg(target_env = "gnu")]
 #[test]
 fn a_large_buffer_keeps_its_own_mapping_after_a_free() {
     super::keep_large_buffers_in_mmap();
     const READ_BUFFER: usize = 16 * 1024 * 1024 + 4096;
-    const IS_MMAPPED: usize = 2;
+    // Far above the rounding of a heap block, far below a page.
+    const MAPPED_EXTRA: usize = 1024;
     for _ in 0..3 {
         let buffer = vec![0_u8; READ_BUFFER];
-        // SAFETY: the pointer comes from the global allocator (malloc of
-        // glibc), which keeps the size word of each block in the word
-        // just before it, and the buffer lives until after the read.
+        // SAFETY: the pointer comes from the global allocator (malloc
+        // of glibc), and the buffer lives until after the call.
         // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
-        let size = unsafe { buffer.as_ptr().cast::<usize>().sub(1).read_unaligned() };
-        assert_ne!(
-            size & IS_MMAPPED,
-            0,
-            "a block of a heap: size word {size:#x}"
-        );
+        let usable = unsafe { libc::malloc_usable_size(buffer.as_ptr().cast_mut().cast()) };
+        let extra = usable.saturating_sub(READ_BUFFER);
+        assert!(extra > MAPPED_EXTRA, "a block of a heap: {usable} bytes");
         drop(buffer);
     }
 }
