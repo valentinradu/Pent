@@ -40,7 +40,7 @@ use crate::error::CliError;
 
 /// The variable that sets the linger time in milliseconds. The tests use it
 /// to make pentd stop at once.
-pub(crate) const LINGER_VAR: &str = "PENTD_LINGER_MS";
+const LINGER_VAR: &str = "PENTD_LINGER_MS";
 
 /// The linger time when [`LINGER_VAR`] is not set.
 const DEFAULT_LINGER: Duration = Duration::from_secs(5);
@@ -136,7 +136,7 @@ pub(crate) enum DaemonError {
 }
 
 /// How long pentd waits after the last hold before it stops.
-pub(crate) fn linger() -> Duration {
+fn linger() -> Duration {
     std::env::var(LINGER_VAR)
         .ok()
         .and_then(|v| v.parse().ok())

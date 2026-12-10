@@ -22,7 +22,7 @@ impl Decider {
     /// directory inside it becomes a hole; another sensitive location
     /// keeps the width with FUSE (`Classes::graft_holes`). Without the
     /// classes of the user no graft is safe.
-    pub(crate) fn graft_plan(&self, target: &Target) -> Option<Vec<PathBuf>> {
+    pub(super) fn graft_plan(&self, target: &Target) -> Option<Vec<PathBuf>> {
         let Target::File { kind, width } = target else {
             return None;
         };
@@ -61,7 +61,7 @@ impl Decider {
 
     /// The target of the flag, the rule or the answer that allowed
     /// `request` with the cause `decided`, or `None` for another cause.
-    pub(crate) fn target_of(&self, request: &Request, decided: DecidedBy) -> Option<Target> {
+    pub(super) fn target_of(&self, request: &Request, decided: DecidedBy) -> Option<Target> {
         let access = request.as_access();
         let find = |set: &RuleSet| {
             set.rules
@@ -111,7 +111,7 @@ impl Decider {
     /// temporary sibling at `path` may take the answer of its target (see
     /// `pent_sandbox::AccessDecider::normal_write`). Without the classes
     /// of the user no path is normal.
-    pub(crate) fn normal_write(&self, path: &Path) -> bool {
+    pub(super) fn normal_write(&self, path: &Path) -> bool {
         let Ok(path) = RulePath::new(path.to_path_buf()) else {
             return false;
         };
@@ -127,7 +127,7 @@ impl Decider {
     /// `pent_sandbox::AccessDecider::moves_guard`). Without the classes of
     /// the user no directory can: the guard list then has no path, and no
     /// class check is made at all.
-    pub(crate) fn moves_guard(&self, from: &Path, to: &Path) -> bool {
+    pub(super) fn moves_guard(&self, from: &Path, to: &Path) -> bool {
         self.classes
             .as_ref()
             .is_some_and(|c| c.moves_name(from, to))
@@ -150,7 +150,7 @@ pub(crate) struct SandboxDecider {
 /// milliseconds. The tests set it: a refused file asks, and
 /// a test that only probes a refusal must not wait 120 s for an answer that
 /// nobody gives.
-pub(crate) const FILE_DEADLINE_VAR: &str = "PENT_FILE_DEADLINE_MS";
+const FILE_DEADLINE_VAR: &str = "PENT_FILE_DEADLINE_MS";
 
 /// The longest wait of a file question: [`pent_rules::FILE_DEADLINE`],
 /// or a shorter time from [`FILE_DEADLINE_VAR`].

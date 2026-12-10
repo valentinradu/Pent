@@ -24,16 +24,16 @@ use std::time::{Duration, Instant};
 use pent_rules::{Denial, Event, Message, RuleKey, RulePath, SessionId, SessionInfo, MAX_LINE_LEN};
 
 /// The most refusals that pentd keeps for one session.
-pub(crate) const MAX_PER_SESSION: usize = 128;
+const MAX_PER_SESSION: usize = 128;
 
 /// How long the refusals of an ended session stay.
-pub(crate) const ENDED_TTL: Duration = Duration::from_secs(5 * 60);
+const ENDED_TTL: Duration = Duration::from_secs(5 * 60);
 
 /// The most ended sessions that pentd keeps.
-pub(crate) const MAX_ENDED: usize = 64;
+const MAX_ENDED: usize = 64;
 
 /// The most recent events that pentd keeps for one session.
-pub(crate) const MAX_RECENT: usize = 256;
+const MAX_RECENT: usize = 256;
 
 /// The bytes that a `Denial` line has more than the `Event` line of the
 /// same event, without the key: `"denial":{"key":"","event":` and `}`

@@ -22,13 +22,13 @@ use pent_settings::{ConfigLoader, NotifyCommand, PentDirs};
 use super::hub::Hub;
 
 /// How long pentd collects the questions of one burst.
-pub(crate) const BURST_WINDOW: Duration = Duration::from_millis(500);
+const BURST_WINDOW: Duration = Duration::from_millis(500);
 
 /// How long pentd waits for the command before the next burst may run it.
 const HOOK_WAIT: Duration = Duration::from_secs(5 * 60);
 
 /// The variable with the number of open questions.
-pub(crate) const PENDING_VAR: &str = "PENT_PENDING";
+const PENDING_VAR: &str = "PENT_PENDING";
 
 /// Run the hook for each burst of new questions, until the task stops.
 pub(crate) async fn run(hub: Arc<Hub>) {

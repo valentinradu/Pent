@@ -27,14 +27,15 @@
 //!   session ([`Queue::check_agent_deny`], [`Queue::skip`]). Its deny holds
 //!   for this run and for the exact target.
 
+mod plan;
+
 use std::collections::{BTreeMap, HashMap};
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use super::random;
 use pent_rules::{
     exact_target, Access, Advice, AgentReason, Answer, Ask, Class, Decision, MenuIndex, Question,
-    QuestionId, RejectReason, Request, Rule, RuleKey, RuleSet, Scope, SessionId, Skip, Source,
-    Target, Verdict,
+    QuestionId, RejectReason, Request, RuleKey, Scope, SessionId, Skip, Source, Target, Verdict,
 };
 
 /// How long a question of a session that ended stays open.
@@ -61,114 +62,16 @@ struct Entry {
 
 /// The most consults of the advisor for one question: the first one, and
 /// one for each of three new reasons of the agent.
-pub(crate) const MAX_CONSULTS: u32 = 4;
+const MAX_CONSULTS: u32 = 4;
 
 /// The most open questions of one session. A run waits on far fewer; the
 /// limit stops a faulty run from making pentd grow without a limit.
-pub(crate) const MAX_OPEN_PER_SESSION: usize = 1024;
+const MAX_OPEN_PER_SESSION: usize = 1024;
 
-/// An answer that [`Queue::check`] accepted, before pentd resolves it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Plan {
-    /// The answered question.
-    pub(crate) id: QuestionId,
-    /// The key of the answered question.
-    pub(crate) key: RuleKey,
-    /// The session of the answered question.
-    pub(crate) session: SessionId,
-    /// The target of the answer.
-    pub(crate) target: Target,
-    /// Allow or deny.
-    pub(crate) decision: Decision,
-    /// The scope that the answer asks for.
-    pub(crate) scope: Scope,
-    /// Who answered.
-    pub(crate) source: Source,
-}
-
-impl Plan {
-    /// The rule of the answer, for the workspace `workspace` (`None`: each
-    /// workspace).
-    pub(crate) fn rule(&self, workspace: Option<pent_rules::RulePath>) -> Rule {
-        Rule {
-            target: self.target.clone(),
-            decision: self.decision,
-            source: self.source,
-            created: SystemTime::now(),
-            workspace,
-        }
-    }
-
-    /// The verdict of the answer for its own question, with `scope`.
-    pub(crate) fn verdict(&self, scope: Scope) -> Verdict {
-        Verdict {
-            id: self.id,
-            decision: self.decision,
-            target: self.target.clone(),
-            scope,
-            source: self.source,
-        }
-    }
-}
-
-/// An answer as it resolves the open questions: the key and the session of
-/// the answered question, the target, the decision and the scope.
-/// `pent monitor` uses the same rule to count what an answer would resolve.
-#[derive(Debug, Clone)]
-pub(crate) struct Resolving<'a> {
-    key: &'a RuleKey,
-    session: SessionId,
-    target: &'a Target,
-    scope: Scope,
-    /// A rule set with the one rule of the answer, built one time.
-    covering: RuleSet,
-}
-
-impl<'a> Resolving<'a> {
-    /// An answer for the question of `key` and `session`, with `target`,
-    /// `decision` and the scope that holds.
-    pub(crate) fn new(
-        key: &'a RuleKey,
-        session: SessionId,
-        target: &'a Target,
-        decision: Decision,
-        scope: Scope,
-    ) -> Self {
-        Self {
-            key,
-            session,
-            target,
-            scope,
-            covering: covering_set(key, target, decision),
-        }
-    }
-
-    /// Return true if this answer resolves the open question `other`: the
-    /// same key, and with the scope `run` the same session; the target
-    /// covers the access; and a sensitive question needs its own exact
-    /// target.
-    pub(crate) fn resolves(&self, other: &Ask) -> bool {
-        let same_group = other.key == *self.key
-            && (self.scope == Scope::Remember || other.session == self.session);
-        let access = other.request.as_access();
-        let covered = self.covering.decide(&access).is_some();
-        let allowed =
-            !matches!(other.class, Class::Sensitive(_)) || exact_target(&access) == *self.target;
-        same_group && covered && allowed
-    }
-}
-
-/// The result of an accepted answer, for the tests.
+use plan::covering_set;
 #[cfg(test)]
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Resolution {
-    /// The key of the answered question.
-    pub(crate) key: RuleKey,
-    /// The rule to write, for the scope `remember`.
-    pub(crate) rule: Option<Rule>,
-    /// Each resolved question, its session and its verdict.
-    pub(crate) verdicts: Vec<(SessionId, Verdict)>,
-}
+use plan::Resolution;
+pub(crate) use plan::{Plan, Resolving};
 
 /// What [`Queue::ask`] did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -329,7 +232,7 @@ impl Queue {
     /// # Errors
     /// Returns the errors of [`Queue::check`].
     #[cfg(test)]
-    pub(crate) fn answer(&mut self, answer: &Answer) -> Result<Resolution, RejectReason> {
+    fn answer(&mut self, answer: &Answer) -> Result<Resolution, RejectReason> {
         let plan = self.check(answer)?;
         let verdicts = self.resolve(&plan, plan.scope);
         Ok(Resolution {
@@ -526,21 +429,6 @@ impl Queue {
     /// The number of open questions.
     pub(crate) fn len(&self) -> usize {
         self.open.len()
-    }
-}
-
-/// A rule set with one rule, to ask if the answer covers an access with the
-/// same decision.
-fn covering_set(key: &RuleKey, target: &Target, decision: Decision) -> RuleSet {
-    RuleSet {
-        key: key.clone(),
-        rules: vec![Rule {
-            target: target.clone(),
-            decision,
-            source: Source::Human,
-            created: SystemTime::UNIX_EPOCH,
-            workspace: None,
-        }],
     }
 }
 

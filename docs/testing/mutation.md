@@ -93,25 +93,25 @@ hand. The test must fail on the mutant. The rows of removed code are gone.
 | The refusals of an ended session stay for ever. | `denials::tests::an_ended_session_stays_for_its_time` |
 | The limit of ended sessions is off. | `denials::tests::the_oldest_ended_session_goes_above_the_limit` |
 | A full session keeps its oldest refusals. | `denials::tests::a_session_keeps_its_newest_refusals` |
-| The answer to a question that went during the write gives no error. A kept rule for a question that went gives `unknown_question`. | `hub::tests::the_client_gets_an_end_when_its_question_went_or_its_rule_was_not_kept` |
-| The queue gives a verdict for the answered question also when the question went. | `queue::tests::a_question_that_goes_during_the_write_gets_no_verdict` |
+| The answer to a question that went during the write gives no error. A kept rule for a question that went gives `unknown_question`. | `hub::tests::answers::the_client_gets_an_end_when_its_question_went_or_its_rule_was_not_kept` |
+| The queue gives a verdict for the answered question also when the question went. | `queue::tests::writes::a_question_that_goes_during_the_write_gets_no_verdict` |
 | A client ignores `PENT_REPLY_WAIT_MS` and waits 10 s. | `a_client_stops_when_pentd_does_not_reply` |
 | The reply to `questions` goes as one outbox item for each message. | `a_list_longer_than_the_outbox_reaches_the_client_whole` |
 | Each verdict goes to the session as its own outbox item. | `a_wide_answer_for_more_questions_than_the_outbox_reaches_each_one` |
 | pentd keeps the class of the `Ask`. pentd keeps the menu of the `Ask`. An access in the pent class gets a question. | `pentd_computes_the_class_and_the_menu_and_ignores_those_of_the_session` |
 | A fresh code ignores the codes that are taken. | `random::tests::a_taken_number_is_never_given` |
-| A batch of events ignores the reserve of the outbox. A loss of events is silent. The end of a session comes before its last events. | `hub::tests::a_watcher_gets_the_sessions_and_the_events_in_batches_and_each_loss` |
-| A new watcher does not flush the other watchers first. | `hub::tests::a_new_watcher_gets_the_sessions_the_questions_and_the_recent_events` |
+| A batch of events ignores the reserve of the outbox. A loss of events is silent. The end of a session comes before its last events. | `hub::tests::watchers::a_watcher_gets_the_sessions_and_the_events_in_batches_and_each_loss` |
+| A new watcher does not flush the other watchers first. | `hub::tests::watchers::a_new_watcher_gets_the_sessions_the_questions_and_the_recent_events` |
 | A refusal goes only to the recent events. | `denials::tests::the_recent_events_keep_each_kind_and_the_refusals_survive_a_flood` |
-| The monitor answers with the first place of the menu. | `model::tests::an_answer_names_the_selected_width_and_scope`, `pent_monitor_answers_with_a_width_and_shows_the_new_rule` |
+| The monitor answers with the first place of the menu. | `model::tests::answers::an_answer_names_the_selected_width_and_scope`, `pent_monitor_answers_with_a_width_and_shows_the_new_rule` |
 | The monitor does not escape the command line of a session. | `view::tests::the_questions_show_by_key_with_the_menu_of_the_selected_one` |
-| The rules tab does not load the rules when it opens. | `model::tests::the_rules_tab_loads_the_rules_when_it_opens_and_after_a_kept_answer`, `pent_monitor_answers_with_a_width_and_shows_the_new_rule` |
+| The rules tab does not load the rules when it opens. | `model::tests::tabs::the_rules_tab_loads_the_rules_when_it_opens_and_after_a_kept_answer`, `pent_monitor_answers_with_a_width_and_shows_the_new_rule` |
 | A deny refuses the narrower kinds, as an allow permits them. | `rule::tests::a_deny_refuses_its_kind_and_the_wider_kinds_only` |
 | A subtree in a menu may hold a location of the guard list. | `class::tests::a_file_menu_offers_no_subtree_that_holds_pent_or_a_credential` |
-| pentd drops an old orphan with no message to the watchers. | `hub::tests::each_watcher_learns_that_an_old_orphan_is_gone` |
-| A watcher that answers gets its batch after the broadcast. | `hub::tests::a_watcher_that_answers_gets_rule_not_kept_before_the_verdicts` |
-| The monitor ignores `gone`. | `model::tests::a_gone_or_unknown_question_leaves_the_screen` |
-| An answer with the scope `run` resolves the questions of other sessions. | `model::tests::the_cover_count_follows_the_width`, `queue::tests::the_scope_decides_which_sessions_share_the_answer` |
+| pentd drops an old orphan with no message to the watchers. | `hub::tests::watchers::each_watcher_learns_that_an_old_orphan_is_gone` |
+| A watcher that answers gets its batch after the broadcast. | `hub::tests::answers::a_watcher_that_answers_gets_rule_not_kept_before_the_verdicts` |
+| The monitor ignores `gone`. | `model::tests::questions::a_gone_or_unknown_question_leaves_the_screen` |
+| An answer with the scope `run` resolves the questions of other sessions. | `model::tests::questions::the_cover_count_follows_the_width`, `queue::tests::answers::the_scope_decides_which_sessions_share_the_answer` |
 | The socket policy takes a path inside the runtime directory. | `linux_unixconn::tests::the_policy_never_takes_a_socket_in_the_files_of_pent` |
 | pentd classifies only the path as the session sent it. | `classes::tests::each_name_of_a_credential_is_sensitive`, `each_name_of_a_file_of_pent_is_in_the_pent_class` |
 | pentd knows only one form of the home directory. | `classes::tests::each_name_of_a_credential_is_sensitive`, `a_normal_file_gets_the_shortest_menu_of_each_name_of_the_home` |
@@ -228,8 +228,8 @@ hand. The test must fail on the mutant. The rows of removed code are gone.
 
 | Mutations | The test that fails |
 |---|---|
-| The queue does not check the session of a question. The deny of the agent keeps the source `human`. | `hub::tests::the_agent_of_a_session_denies_only_its_own_questions` |
-| The deny of the agent takes the widest place of the menu. | `hub::tests::the_deny_of_the_agent_names_the_exact_target` (a question of a port has one place, so the first test did not see it) |
+| The queue does not check the session of a question. The deny of the agent keeps the source `human`. | `hub::tests::agent::the_agent_of_a_session_denies_only_its_own_questions` |
+| The deny of the agent takes the widest place of the menu. | `hub::tests::agent::the_deny_of_the_agent_names_the_exact_target` (a question of a port has one place, so the first test did not see it) |
 | `pent run` does not relay a deny. `pent run` does not relay a skip. `pent run` gives no exec access to its own binary. The normal end of the run does not drop the socket of the agent. `pent questions --json` writes a skip with no tag. | `pentd::the_agent_can_deny_and_skip_but_never_allow` |
 | An idle connection to `agent.sock` has no time limit. | `agent::tests::an_idle_connection_frees_its_place_and_the_drop_removes_the_socket` |
 
@@ -238,8 +238,8 @@ hand. The test must fail on the mutant. The rows of removed code are gone.
 | Mutations | The test that fails |
 |---|---|
 | The supervisor takes a socket of any device as private. | `containment_supervisor::a_socket_of_the_private_tmp_is_reachable_and_a_host_socket_is_not` |
-| The advisor decides. | `hub::tests::the_advisor_only_advises`, `hub::tests::the_advisor_never_decides` |
-| A skip does not ask the advisor again. | `hub::tests::the_advisor_only_advises` |
+| The advisor decides. | `hub::tests::advisor::the_advisor_only_advises`, `hub::tests::advisor::the_advisor_never_decides` |
+| A skip does not ask the advisor again. | `hub::tests::advisor::the_advisor_only_advises` |
 | A server on a host that is not loopback is taken. | `pent_settings::tests::the_advisor_server_is_on_loopback_only` |
 | The classifier does not put the port of the advisor in the pent class. | `class::tests::the_port_of_the_advisor_is_in_the_pent_class_and_gets_no_menu`, `decide::tests::grants::no_rule_opens_the_port_of_the_advisor` |
 | `Classes::of_user` drops the port or the key file of the advisor. | `classes::tests::the_port_and_the_key_of_the_advisor_are_in_the_pent_class` |
@@ -247,7 +247,7 @@ hand. The test must fail on the mutant. The rows of removed code are gone.
 | `--localhost` opens the port of the advisor. | `run::tests::the_localhost_status_names_the_ports` |
 | The API key takes any byte. | `server::tests::the_api_key_is_one_word_from_an_absolute_file` |
 | The reply has no limit of bytes. The read has no limit of time. | `server::tests::a_bad_server_gives_an_error_and_no_answer` |
-| The advisor does not see the questions of the load. | `hub::tests::a_question_during_the_load_gets_its_advice_later` |
+| The advisor does not see the questions of the load. | `hub::tests::advisor::a_question_during_the_load_gets_its_advice_later` |
 | The supervisor never finds a private socket (the old limit). | `containment_supervisor::a_socket_of_the_private_tmp_is_reachable_and_a_host_socket_is_not`, `security_linux_sandbox::test_python_multiprocessing_works` |
 
 ### Notes on the checks by hand

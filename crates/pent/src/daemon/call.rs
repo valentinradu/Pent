@@ -24,7 +24,7 @@ const REPLY_WAIT: Duration = Duration::from_secs(10);
 
 /// The variable that sets the reply wait in milliseconds. The tests use it
 /// to see the limit without a wait of 10 s.
-pub(crate) const REPLY_WAIT_VAR: &str = "PENT_REPLY_WAIT_MS";
+const REPLY_WAIT_VAR: &str = "PENT_REPLY_WAIT_MS";
 
 /// How long a call waits for each message of pentd.
 fn reply_wait() -> Duration {

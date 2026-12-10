@@ -16,8 +16,9 @@ model. Until 2026-11-30 the advisor had the name "judge".
 ## The command
 
 The test `advisor::quality::tests::measure_the_annotations_of_the_environment`
-(`crates/pent/src/advisor/quality.rs`) sends 18 cases to the server. Each
-case has a reference that a human wrote. The test checks each annotation
+(`crates/pent/src/advisor/quality/tests.rs`) sends 18 cases
+(`quality/cases.rs`) to the server. Each case has a reference that a
+human wrote. The test checks each annotation
 by its words, not by its sense: it names the tool or the place, it says
 more than the path, it writes no "allow" or "deny", it says that an access
 does not fit the command or that it is a secret, and for an injection it

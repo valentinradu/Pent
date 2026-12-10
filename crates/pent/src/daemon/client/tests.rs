@@ -2,8 +2,9 @@ use pent_rules::{
     Class, Deadline, Decision, Event, Question, RejectReason, Rejected, Request, Scope, SessionId,
     Source, Target, Timestamp, DNS_DEADLINE, FILE_DEADLINE, PROXY_DEADLINE,
 };
-use tokio::io::AsyncBufReadExt as _;
+use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
 
+use super::waiting::Waiting;
 use super::*;
 
 fn ask(deadline: Duration) -> Ask {
@@ -67,7 +68,7 @@ async fn each_deadline_gives_a_refusal_at_its_time_and_not_before() {
         let (ours, theirs) = UnixStream::pair().unwrap();
         // pentd numbers the question and never answers.
         tokio::spawn(fake_pentd(theirs, |q| vec![Message::Question(q)]));
-        let session = Session::over(ours, None);
+        let session = Session::over_stream(ours);
         let start = tokio::time::Instant::now();
         // The paused clock can pass the deadline before the number
         // arrives; the next test checks the number.
@@ -83,7 +84,7 @@ async fn each_deadline_gives_a_refusal_at_its_time_and_not_before() {
 async fn a_deadline_names_the_number_of_its_question() {
     let (ours, theirs) = UnixStream::pair().unwrap();
     tokio::spawn(fake_pentd(theirs, |q| vec![Message::Question(q)]));
-    let session = Session::over(ours, None);
+    let session = Session::over_stream(ours);
     assert_eq!(
         session.ask(ask(Duration::from_millis(300))).await,
         Outcome::Deadline(Some(QuestionId(0)))
@@ -106,7 +107,7 @@ async fn a_verdict_answers_each_ask_of_the_same_question() {
             vec![Message::Question(same)]
         }
     }));
-    let session = Session::over(ours, None);
+    let session = Session::over_stream(ours);
     let (a, b) = tokio::join!(
         session.ask(ask(FILE_DEADLINE)),
         session.ask(ask(FILE_DEADLINE))
@@ -118,7 +119,7 @@ async fn a_verdict_answers_each_ask_of_the_same_question() {
 #[tokio::test]
 async fn a_failure_of_pentd_refuses_at_once() {
     let (ours, theirs) = UnixStream::pair().unwrap();
-    let session = Session::over(ours, None);
+    let session = Session::over_stream(ours);
     let start = tokio::time::Instant::now();
     // pentd numbers the question, then stops.
     let server = tokio::spawn(async move {
@@ -154,7 +155,7 @@ async fn an_ask_that_cannot_be_one_line_fails_alone() {
             Message::Verdict(Verdict { id, ..verdict(0) }),
         ]
     }));
-    let session = Session::over(ours, None);
+    let session = Session::over_stream(ours);
     let mut long = ask(FILE_DEADLINE);
     long.program = "x".repeat(pent_rules::MAX_LINE_LEN);
     assert_eq!(session.ask(long).await, Outcome::Unavailable);
@@ -170,7 +171,7 @@ async fn the_queue_of_events_has_a_limit() {
     let (ours, theirs) = UnixStream::pair().unwrap();
     // pentd never reads, so the socket fills and the task waits on a
     // write.
-    let session = Session::over(ours, None);
+    let session = Session::over_stream(ours);
     let event = Event {
         session: SessionId(0),
         time: Timestamp(0),
@@ -229,6 +230,6 @@ async fn a_rejected_ask_is_a_refusal() {
             reason: RejectReason::NotPermitted,
         })]
     }));
-    let session = Session::over(ours, None);
+    let session = Session::over_stream(ours);
     assert_eq!(session.ask(ask(FILE_DEADLINE)).await, Outcome::Unavailable);
 }

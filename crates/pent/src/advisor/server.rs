@@ -28,7 +28,7 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 /// server can load the model first (`llama-swap`): the first answer of
 /// Qwen3.6-35B-A3B took 62 s (`docs/testing/advisor-models.md`). The answer
 /// decides nothing, so a long wait only holds a place of the advisor.
-pub(crate) const ANSWER_TIMEOUT: Duration = Duration::from_secs(120);
+const ANSWER_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// The most bytes of a reply of the server.
 const MAX_REPLY: usize = 1024 * 1024;
