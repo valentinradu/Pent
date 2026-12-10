@@ -112,7 +112,7 @@ child hands the seccomp listener over with `pidfd_getfd(2)`, not with
 **The tests.** `child_cannot_reach_a_host_abstract_unix_socket`,
 `without_a_socket_rule_a_path_is_refused_but_the_unix_family_stays` and
 `an_abstract_address_is_refused_without_a_network_namespace`, and the
-unit tests of `linux_watch.rs` and `linux_unixconn.rs`.
+unit tests of `linux_watch/tests/` and `linux_unixconn/tests.rs`.
 
 ### NET-5 — the `resolv.conf` of the child behind a link
 

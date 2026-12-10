@@ -1,7 +1,14 @@
+use super::host::connect_on_host;
+use super::tables::{table_listens, HOST_TABLE_MISS_AGE};
 use super::*;
+use crate::linux_unixconn::FdFlags;
+use pent_rules::Outcome;
 use std::io::{Read as _, Write as _};
+use std::net::{IpAddr, Ipv6Addr};
 use std::net::{TcpListener, TcpStream};
 use std::num::NonZeroU16;
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::time::Duration;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 

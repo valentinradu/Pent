@@ -33,7 +33,8 @@ that has a path, and the kernel needs no file right to walk through a
 directory. So the child could connect to each socket file that it could
 resolve.
 
-**The fix** (`crates/pent-sandbox/src/linux_unixconn.rs`). The supervisor
+**The fix** (`crates/pent-sandbox/src/linux_unixconn.rs` and
+`linux_unixconn/`). The supervisor
 makes each permitted connection itself. An answer
 `SECCOMP_USER_NOTIF_FLAG_CONTINUE` does not close the hole: the kernel
 reads the address again after the answer, and another thread of the child
@@ -101,12 +102,13 @@ and the masks of `ESCAPE_SOCKETS`, `RESOLVER_SOCKETS` and
 only lists a directory.
 
 **The evidence.** `test_unix_socket_connect_outside_the_rules`, and in
-`crates/pent-sandbox/src/linux_watch.rs`:
+`crates/pent-sandbox/src/linux_watch/tests/unix_connect.rs`:
 `unix_connect_to_a_socket_on_the_list_works`,
 `unix_connect_outside_the_list_gets_eacces`,
 `unix_connect_to_an_abstract_name_is_refused`,
 `unix_connect_works_for_a_datagram_socket`, `a_tcp_connect_is_not_affected`,
-`an_empty_list_permits_the_family_and_refuses_each_path`,
+`an_empty_list_permits_the_family_and_refuses_each_path`; and in
+`linux_watch/tests/unix_send.rs`:
 `sendto_a_socket_on_the_list_arrives`, `sendto_outside_the_list_gets_eacces`,
 `sendmsg_outside_the_list_gets_eacces`,
 `an_abstract_address_works_in_a_private_network_namespace` and

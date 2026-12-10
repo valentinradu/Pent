@@ -100,4 +100,4 @@ reason: `crates/pent-proxy/src/filter.rs`, `netaddr.rs` and `inspect.rs`;
 the `inherent_*` tests assert a limit of the design); the guard list and
 the escapes of `crates/pent-rules`; the atomic write and the link traps of
 `crates/pent-settings`; `crates/pent/tests/e2e_linux.rs`; and the tests of
-the supervisor in `crates/pent-sandbox/src/linux_watch.rs`.
+the supervisor in `crates/pent-sandbox/src/linux_watch/tests/`.

@@ -172,7 +172,7 @@ hand. The test must fail on the mutant. The rows of removed code are gone.
 | Landlock gives the working directory a right without `-w`. The sandbox ignores the workspace of the CLI. `-w=DIR` gives the working directory instead of DIR. | `test_the_workspace_is_in_the_base_only_with_the_flag` |
 | The flag layer has no rule for the workspace. | `decide::tests::the_workspace_flag_gives_each_kind_in_its_subtree` |
 | A workspace that is a file does not stop the run. | `test_a_workspace_that_is_not_a_directory_stops_the_run` |
-| The questions take the slots of the connections. | `linux_watch::tests::the_questions_never_take_the_slots_of_the_connections` |
+| The questions take the slots of the connections. | `linux_watch::tests::workers::the_questions_never_take_the_slots_of_the_connections` |
 | A domain question takes no slot of the shared limit. | `state::tests::the_questions_that_wait_have_one_shared_limit` |
 | A server starts with a question limit that is not below its slots. | `state::tests::a_server_needs_more_slots_than_the_questions` |
 | Only `.pent` of the workspace is read-only. | `test_dot_pent_of_the_cwd_stays_read_only_under_a_write_flag` |
@@ -256,7 +256,8 @@ hand. The test must fail on the mutant. The rows of removed code are gone.
   with no read-only remount. Landlock gives `/etc` no write right, and the
   file has the mode `0444`, so the write fails on both forms.
 - The check of the notification after a question (`notif_id_valid` in
-  `ask_unix` and `ask_port` of `linux_watch.rs`) has no test. It needs a
+  `ask_unix` of `linux_watch/connect.rs` and `ask_port` of
+  `linux_watch/host_loopback.rs`) has no test. It needs a
   task that ends while its question waits.
 - The removal of the call `decider.flush()` in `run.rs` survives
   `pent_denials_shows_the_refusals_of_a_real_run`: the final drain of the
@@ -393,5 +394,5 @@ No run measured these mutants again.
   `pent-sandbox`. The tests of `pent-sandbox` unshare namespaces, mount
   FUSE and tmpfs, and run a seccomp supervisor: one mutant can leave a
   mount or a process behind. `linux.rs`, `linux_fuse/`, `linux_graft.rs`
-  and `linux_watch.rs` hold most of the containment. Start with
+  and `linux_watch/` hold most of the containment. Start with
   `devkit mutate` on one crate.
