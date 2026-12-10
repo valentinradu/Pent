@@ -166,7 +166,7 @@ hand. The test must fail on the mutant. The rows of removed code are gone.
 | A wide deny answer does not name a sensitive access. | `decide::tests::a_wide_deny_answer_decides_a_sensitive_access` |
 | A DNS query that waits for a question takes no slot of its own limit. | `dns::tests::policy::the_waiting_questions_have_their_own_limit` |
 | `DecidedBy::decision` gives the opposite decision. | `protocol::tests::only_a_deny_a_deadline_and_a_hidden_file_are_refusals` |
-| The mask of the machine identifier binds one file two times. | `linux::tests::the_machine_id_mask_covers_each_copy_one_time` |
+| The mask of the machine identifier binds one file two times. | `linux::tests::masks::the_machine_id_mask_covers_each_copy_one_time` |
 | The forbidden directories keep only the form of the caller. | `linux_unixconn::tests::a_question_asks_only_for_an_existing_path_outside_pent` |
 | `-w` takes the next word as its directory. | `cli::tests::the_workspace_flag_takes_its_directory_only_after_an_equals_sign` |
 | Landlock gives the working directory a right without `-w`. The sandbox ignores the workspace of the CLI. `-w=DIR` gives the working directory instead of DIR. | `test_the_workspace_is_in_the_base_only_with_the_flag` |

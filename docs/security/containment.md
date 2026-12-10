@@ -97,7 +97,7 @@ or a CI runner then cannot see an out-of-memory kill.
 
 ### CT-4 — a socket that only `unix_sockets` names stays covered
 
-**The cause.** `configured_paths` in `crates/pent-sandbox/src/linux.rs`
+**The cause.** `configured_paths` in `crates/pent-sandbox/src/linux/masks.rs`
 did not hold the Unix socket list, so pent bound `/dev/null` over a socket
 that a socket rule or `--unix-socket` names. The connection worked, but
 `ssh-add` and `gpgconf` check `S_ISSOCK` first and stop.
@@ -136,7 +136,7 @@ Each test below passes and guards a property that holds.
 | The exit code passes while a grandchild still runs, and pent does not wait for it. | `the_exit_code_passes_while_a_grandchild_still_runs` |
 | The signal passes while a grandchild still runs. | `the_signal_passes_while_a_grandchild_still_runs` |
 | No process of the session survives the run (a background child, a session of its own, a double fork). | `no_process_of_the_session_survives_the_run` |
-| Without a PID namespace (a container), no orphan survives the run either: the stub is a child subreaper, reaps each orphan during the run, ends the orphans at the end, when pent dies, or when the session ends early, and waits at most 5 s. The limit with Landlock ABI below 6 is in LS-3 of [linux-sandbox.md](linux-sandbox.md). | `pent-sandbox` `linux::tests::no_orphan_outlives_the_command_without_a_pid_namespace`, `the_stub_reaps_the_orphans_that_end_during_the_run`, `a_request_to_end_kills_the_command_and_the_orphans`, `the_death_of_pent_ends_the_orphans_without_a_pid_namespace`, `the_end_of_the_orphans_stops_at_the_deadline` |
+| Without a PID namespace (a container), no orphan survives the run either: the stub is a child subreaper, reaps each orphan during the run, ends the orphans at the end, when pent dies, or when the session ends early, and waits at most 5 s. The limit with Landlock ABI below 6 is in LS-3 of [linux-sandbox.md](linux-sandbox.md). | `pent-sandbox` `linux::tests::stub::no_orphan_outlives_the_command_without_a_pid_namespace`, `the_stub_reaps_the_orphans_that_end_during_the_run`, `a_request_to_end_kills_the_command_and_the_orphans`, `the_death_of_pent_ends_the_orphans_without_a_pid_namespace`, `linux::tests::orphans::the_end_of_the_orphans_stops_at_the_deadline` |
 | A grandchild does not outlive a command that exits at once. | `a_grandchild_does_not_outlive_a_command_that_exits_at_once` |
 | A process of the sandbox cannot signal a process of the host, by PID, by group or by broadcast. | `a_process_of_the_sandbox_cannot_signal_a_process_of_the_host` |
 | Pent forwards `SIGTERM`, `SIGHUP`, `SIGUSR1` and `SIGUSR2` to the command. | `pent_forwards_its_signals_to_the_command` |

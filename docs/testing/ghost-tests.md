@@ -40,7 +40,7 @@ Landlock ABI 9). The state of each row is the state on 2026-12-09.
 ## The state of the audit
 
 The audit found 49 rows (one test, or a group of tests with the same
-defect). 41 rows are fixed. 8 rows are open, all in `pent-sandbox` and in
+defect). 42 rows are fixed. 7 rows are open, all in `pent-sandbox` and in
 `crates/pent/tests/security_linux_sandbox.rs`.
 
 ### The open rows
@@ -51,8 +51,7 @@ defect). 41 rows are fixed. 8 rows are open, all in `pent-sandbox` and in
 | `security_linux_sandbox.rs` | `test_background_process_does_not_outlive_pent` | `first` and `second` use `unwrap_or_default()`. When the background process never writes the marker, both are empty, and `assert_eq!` passes. | Assert that `first` is not empty before the comparison. |
 | `security_linux_sandbox.rs` | `test_runtime_dir_masked` (the guard `runtime.is_dir()`) | The test skips when `/run/user/<uid>` is absent, also with `PENT_REQUIRE_ALL_TESTS`. | Make the directory in the test when it is absent. |
 | `security_linux_sandbox.rs` | the guard `python3()` of each Python probe | The skip prints "skip: no python3" but never fails with `PENT_REQUIRE_ALL_TESTS` (rule 3). Seen on 2026-12-09. | Fail the skip when the variable is set. |
-| `pent-sandbox/src/linux.rs` | `test_build_landlock_ruleset_basic`, `..._with_path_dirs`, `..._with_mounts`, `..._skips_nonexistent_paths` (the guard `check_available()`) | The only assertion is inside `if check_available().is_ok()`. On a kernel without Landlock the tests assert nothing and print nothing. | Assert the content of the ruleset, which needs no kernel. Print a reason when the test skips. |
-| `pent-sandbox/src/linux.rs` | `test_min_landlock_abi` | It asserts that the constant `MIN_LANDLOCK_ABI` equals the literal 3: it copies the code into the test. | Delete it. |
+| `pent-sandbox/src/linux/tests/rules.rs` | `test_build_landlock_ruleset_basic`, `..._with_path_dirs`, `..._with_mounts`, `..._skips_nonexistent_paths` (the guard `check_available()`) | The only assertion is inside `if check_available().is_ok()`. On a kernel without Landlock the tests assert nothing and print nothing. | Assert the content of the ruleset, which needs no kernel. Print a reason when the test skips. |
 | `pent-sandbox/src/env.rs` | `test_safe_env_vars_includes_path`, `test_safe_env_vars_includes_home` | Each asserts that a constant list holds a constant string. | Keep one test for the whole list, with `assert_eq!` on the sorted content. |
 | `pent-sandbox/src/env.rs` | `test_safe_env_prefixes_includes_lc`, `test_safe_env_prefixes_includes_xdg` | Same defect. | Same fix. |
 
@@ -64,6 +63,7 @@ defect). 41 rows are fixed. 8 rows are open, all in `pent-sandbox` and in
 | The guard of `security_linux_sandbox.rs` skipped when the output held `Landlock` or `user namespace`, so a broken sandbox skipped all 17 tests. | `sandbox_ready` runs `pent check` one time (commit `1b85367`). |
 | The probes of `security_linux_sandbox.rs` asserted only that a secret is absent, so a child that never started passed. | Each probe prints `PENT_CHILD_RAN` first, and `assert_child_ran` checks it (commit `1b85367`). |
 | The guard of `security_network_e2e.rs` was false in CI; the tests of NET-1 and NET-2 needed a Tailscale or system bus socket of the host; a fixed abstract name made a test skip. | The guard is `common::e2e::sandbox_ready`; each test binds its own victim socket, with the process ID in an abstract name; a failed bind fails the test. |
+| `test_min_landlock_abi` asserted that the constant `MIN_LANDLOCK_ABI` equals the literal 3: it copied the code into the test. | The test and the constant, which only it used, are deleted (2026-12-10). |
 | Tests with no assertion, or with an assertion that cannot fail, in `pent-proxy` (`server.rs`, `proxy.rs`, `dns.rs`) and in `pent-sandbox` (`test_check_availability`, `test_check_available_returns_result`). | Each test asserts a result now, or it is deleted. |
 | Two relay tests of `proxy.rs` asserted inside a spawned task. | The tests join the task. |
 | Seven DNS tests resolved real names through the resolver of the host. | They use the fake upstream of the crate. |
@@ -75,7 +75,7 @@ defect). 41 rows are fixed. 8 rows are open, all in `pent-sandbox` and in
 
 | File | Test | Reason |
 |---|---|---|
-| `crates/pent-sandbox/src/linux.rs` | `helper_stub_for_the_parent_death_test` | a helper process of another test |
+| `crates/pent-sandbox/src/linux/tests/stub.rs` | `helper_stub_for_the_parent_death_test` | a helper process of another test |
 | `crates/pent/src/advisor/quality.rs` | `measure_the_annotations_of_the_environment`, `diagnose_the_model_of_the_environment` | a measurement or a diagnostic against a real server ([advisor-models.md](advisor-models.md)) |
 
 The three `OPEN` tests of the audit pass now, with no mark:

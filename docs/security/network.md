@@ -128,7 +128,7 @@ out.
 target, so no name resolved. NixOS and the Debian image of the tests have
 a plain file, so only the first CI run on `ubuntu-latest` found it.
 
-**The fix** (`crates/pent-sandbox/src/linux.rs`):
+**The fix** (`crates/pent-sandbox/src/linux/resolv.rs`):
 
 1. The parent reads the link chain before the tmpfs hides the target
    (`resolv_link_target`), at most `RESOLV_LINK_LIMIT` (8) links.

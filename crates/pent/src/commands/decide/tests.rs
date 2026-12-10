@@ -153,7 +153,7 @@ fn the_target_of_a_decision_is_the_rule_that_allowed_it() {
 /// missing path thus stays out of the static list, and the chain
 /// answers it for that path only. A rule on a file goes in: the FUSE
 /// server gives it only its own path
-/// (`linux::tests::a_rule_on_a_file_gives_nothing_below_its_path_in_an_area`).
+/// (`linux::tests::rules::a_rule_on_a_file_gives_nothing_below_its_path_in_an_area`).
 /// A subtree on a missing path keeps its tree. `~/.config/git` holds
 /// `config` and `hooks`, which run code outside the sandbox.
 #[test]

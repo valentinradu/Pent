@@ -216,7 +216,7 @@ another target fails the same way, and `umount` of a locked mount gives
 `EINVAL`.
 
 **The decision.** The PID namespace and the private `proc` go together.
-`proc_isolation` in `linux.rs` probes one time for the life of the
+`proc_isolation` in `linux/probe.rs` probes one time for the life of the
 process: it forks, unshares a user, a mount and a PID namespace, and tries
 the mount in a grandchild. With `ProcIsolation::Shared`, pent runs the
 command without the PID namespace and without the private `proc`, and it
@@ -271,10 +271,10 @@ program can send `SIGKILL` to the stub. The stub then dies before it ends
 the orphans, and an orphan can outlive the run. A `SIGKILL` from outside
 the sandbox to the stub has the same effect.
 
-**The evidence.** In `crates/pent-sandbox/src/linux.rs`, a switch that
+**The evidence.** In `crates/pent-sandbox/src/linux/probe.rs`, a switch that
 only the tests of the crate can set turns off the PID namespace:
 
-- `linux::tests::no_orphan_outlives_the_command_without_a_pid_namespace`:
+- `linux::tests::stub::no_orphan_outlives_the_command_without_a_pid_namespace`:
   with and without FUSE areas, a background child and a double fork. The
   status passes, the stub is the parent, and no background process writes
   after the run.

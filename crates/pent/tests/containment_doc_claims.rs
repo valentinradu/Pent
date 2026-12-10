@@ -501,7 +501,7 @@ fn a_named_agent_socket_still_works_behind_the_mask() -> TestResult {
 ///
 /// A path rule keeps the claim, and so does a `unix-socket` rule or
 /// `pent run --unix-socket PATH`:
-/// `configured_paths` in `crates/pent-sandbox/src/linux.rs` holds the
+/// `configured_paths` in `crates/pent-sandbox/src/linux/masks.rs` holds the
 /// Unix socket list, so pent does not bind `/dev/null` over the socket.
 /// A program that reads the kind of the file before it connects then
 /// finds a socket (CT-4).
