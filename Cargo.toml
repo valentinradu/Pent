@@ -12,6 +12,8 @@ license = "MIT"
 unwrap_used = "deny"
 expect_used = "deny"
 panic       = "deny"
+# A function has 100 lines or less (clippy.toml).
+too_many_lines = "deny"
 
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }

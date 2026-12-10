@@ -10,7 +10,7 @@ DOCKER_IMAGE ?= pent-test
 REMOTE ?= origin
 BRANCH ?= main
 
-.PHONY: help build build-release install test clippy fmt fmt-check check \
+.PHONY: help build build-release install test clippy fmt fmt-check loc check \
 	e2e-linux e2e-linux-native release-check release-tag release-publish-all
 
 help:
@@ -24,7 +24,8 @@ help:
 	@echo "  make clippy              Run clippy with -D warnings"
 	@echo "  make fmt                Format all Rust code"
 	@echo "  make fmt-check           Verify Rust formatting"
-	@echo "  make check               fmt-check + clippy + test"
+	@echo "  make loc                 Find the Rust files over 500 lines"
+	@echo "  make check               fmt-check + loc + clippy + test"
 	@echo ""
 	@echo "E2E:"
 	@echo "  make e2e-linux           Run the Linux e2e tests in Docker"
@@ -79,7 +80,13 @@ fmt:
 fmt-check:
 	cargo fmt --all -- --check
 
-check: fmt-check clippy test
+# A source file has 500 lines or less. `make loc LIMIT=400` shows the files
+# near the limit.
+LIMIT ?= 500
+loc:
+	scripts/loc.sh "$(LIMIT)"
+
+check: fmt-check loc clippy test
 
 # The image runs the e2e, integration and profile tests in parallel (see
 # the CMD of e2e/Dockerfile). Pent needs unshare(2): the default seccomp and

@@ -105,6 +105,9 @@ jobs:
       - name: Check formatting
         run: cargo fmt --all -- --check
 
+      - name: Check the length of the files
+        run: scripts/loc.sh
+
   # The release builds static musl binaries with the toolchains of a pinned
   # nixpkgs (packaging/build-musl.sh, release.yml). This job runs the same
   # build, so a change that breaks it shows before a tag. The cache keeps

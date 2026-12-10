@@ -1,0 +1,4 @@
+# The limits of the lints. Cargo.toml [workspace.lints] sets the levels.
+
+# A function has 100 lines or less (clippy::too_many_lines).
+too-many-lines-threshold = 100

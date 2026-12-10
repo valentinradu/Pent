@@ -58,8 +58,13 @@ All code must obey these rules before a commit.
   `Result` has an `# Errors` section. Use `pub(crate)` for internals.
 - **Lints.** No warnings (`-D warnings`). Fix each clippy lint; an
   `#[allow]` needs a comment that says why.
-- **Tests.** Unit tests go in `mod tests` in the source file; integration
-  and end-to-end tests go in `tests/`. No `unwrap()` on a path that a user
+- **Size.** One concern in each file. A file has 500 lines or less
+  (`make loc`, the pre-push hook and CI check it). A function has 100
+  lines or less (`clippy::too_many_lines` is `deny`).
+- **Tests.** The unit tests of `NAME.rs` go in `NAME/tests.rs`, or in
+  `NAME/tests/mod.rs` with one file for each topic. An integration test
+  that is too long for one file becomes `tests/NAME/main.rs` with topic
+  files; `tests/common/` holds the shared helpers. No `unwrap()` on a path that a user
   sees: use `assert!` or a pattern match. A test that needs ambient state
   (a port, a binary, the network) skips with a message when the state is
   absent.
