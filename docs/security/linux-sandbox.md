@@ -297,7 +297,7 @@ only the tests of the crate can set turns off the PID namespace:
 `the_probe_answers_and_leaves_no_process_behind`,
 `the_probe_costs_one_fork_for_the_life_of_the_process` and
 `the_mount_step_follows_the_answer_of_the_probe`. A test of the private
-`proc` calls `private_proc_ready` (`crates/pent/tests/common/e2e.rs`) or
+`proc` calls `private_proc_ready` (`crates/pent/tests/common/e2e/guards.rs`) or
 `skip_without_private_proc` first. In a container they print
 `SKIP (container)`, also with `PENT_REQUIRE_ALL_TESTS=1`.
 

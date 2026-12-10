@@ -12,7 +12,7 @@ env:
   RUST_BACKTRACE: 1
   # A test that skips proves nothing. With this variable, each skip is a
   # failure, so a job cannot stay green while the sandbox never ran. See
-  # crates/pent/tests/common/e2e.rs.
+  # crates/pent/tests/common/e2e/guards.rs.
   PENT_REQUIRE_ALL_TESTS: 1
 
 jobs:

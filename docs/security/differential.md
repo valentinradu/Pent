@@ -20,10 +20,10 @@ Each one is fixed or gone.
 
 | File | Table | Compares |
 |---|---|---|
-| `crates/pent/tests/differential_profile_kernel.rs` | `FS_CASES` (39 rows) | the rules against the kernel |
+| `crates/pent/tests/differential_profile_kernel/` | `FS_CASES` (39 rows) | the rules against the kernel |
 | `crates/pent/tests/differential_network.rs` | `NET_CASES` (7 rows) | the DNS answer, the proxy and the rules |
 
-The tables are in `crates/pent/tests/common/differential.rs`. A row is one
+The tables are in `crates/pent/tests/common/differential/`. A row is one
 line of data; to add a case, add one line. Each verdict comes from a
 measurement on Linux. A row still holds the text of a profile (the old
 form), and the test writes each entry as a rule of the same kind (`read`,

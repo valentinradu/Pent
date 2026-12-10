@@ -22,7 +22,7 @@
 
 mod common;
 
-#[path = "common/differential.rs"]
+#[path = "common/differential/mod.rs"]
 mod differential;
 
 #[cfg(target_os = "linux")]

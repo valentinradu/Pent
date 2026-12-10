@@ -65,4 +65,4 @@ A refused access failed in the tool with a permission error. `pent denials` list
 ```
 
 The test `the_claude_code_hook_reports_each_new_refusal_one_time` in
-`crates/pent/tests/containment_doc_claims.rs` runs the hook in a real run.
+`crates/pent/tests/containment_doc_claims/workspace.rs` runs the hook in a real run.

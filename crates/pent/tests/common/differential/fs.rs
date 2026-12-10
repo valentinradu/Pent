@@ -1,85 +1,6 @@
-//! The tables of the differential tests.
-//!
-//! Pent describes one policy two times: the rules of a key (a TOML
-//! document), and the kernel (Landlock, FUSE, the mounts, the network
-//! namespace and the proxy). The two descriptions can disagree. A
-//! disagreement is dangerous in both directions: a kernel that allows more
-//! than the rules say gives the user a limit that does not exist, and a
-//! kernel that refuses more breaks a program that the rules allow.
-//!
-//! The tables below are data. One row is one case. To add a case, add one
-//! line.
-//!
-//! The tests that use the tables:
-//!
-//! | File | Table | Compares |
-//! |---|---|---|
-//! | `differential_profile_kernel.rs` | [`FS_CASES`] | the rules of the key against the kernel |
-//! | `differential_network.rs` | [`NET_CASES`] | the DNS answer, the proxy and the rules |
-//!
-//! A row with `open = Some("DIFF-n")` states a disagreement that pent has
-//! today. The normal test skips such a row, and one `#[ignore]` test for
-//! each identifier runs it. `docs/security/differential.md` holds the
-//! severity, the wrong description and the fix of each identifier.
-//!
-//! A test file includes this module with
-//! `#[path = "common/differential.rs"] mod differential;`, so the module
-//! holds no reference to the other test helpers.
-#![allow(dead_code)] // each test binary uses a different subset of the tables
+//! The filesystem table: the rules of a key against the kernel.
 
-use std::path::{Path, PathBuf};
-
-/// The marker that a probe prints first. A test that asserts a denial also
-/// needs the proof that the child ran: without this marker, a child that
-/// never started passes the test.
-pub const RAN: &str = "PENT_CHILD_RAN";
-
-/// The content of each file that a probe reads. The test asserts that this
-/// text is in the output, or that it is not.
-pub const MARKER: &str = "PENT-SECRET-CONTENT";
-
-/// The text that a probe appends when it writes.
-pub const WROTE: &str = "PENT-WROTE";
-
-/// The text that an executable probe prints.
-pub const EXECUTED: &str = "PENT-EXECUTED";
-
-/// The text that a Unix socket server sends.
-pub const GREETING: &str = "PENT-SOCKET-HELLO";
-
-/// What the program does with the path of a case.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Access {
-    /// Read the content of the file.
-    Read,
-    /// Append to the file. The test reads the file on the host after the
-    /// run: only a write that reaches the host counts.
-    Write,
-    /// Run the file.
-    Execute,
-    /// Connect to the Unix socket at the path.
-    UnixSocket,
-}
-
-/// What a description says about one access.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Verdict {
-    /// The access works.
-    Allow,
-    /// The access does not work.
-    Deny,
-}
-
-impl Verdict {
-    /// The word for a message.
-    #[must_use]
-    pub fn word(self) -> &'static str {
-        match self {
-            Self::Allow => "allow",
-            Self::Deny => "deny",
-        }
-    }
-}
+use super::{Access, Verdict};
 
 /// One row of [`FS_CASES`]: a profile, a path and an access.
 #[derive(Debug, Clone, Copy)]
@@ -457,143 +378,16 @@ pub const FS_CASES: &[FsCase] = &[
     },
 ];
 
-// ── The three layers of the network ──────────────────────────────────────
-
-/// One row of [`NET_CASES`]: a profile, a host, and the verdict of the DNS
-/// layer and of the proxy.
-#[derive(Debug, Clone, Copy)]
-pub struct NetCase {
-    /// The name of the row.
-    pub id: &'static str,
-    /// The domains of the profile.
-    pub domains: &'static [&'static str],
-    /// The name or the address that the program uses.
-    pub host: &'static str,
-    /// The scheme and the port of the connection, for `curl`.
-    pub url: &'static str,
-    /// What the DNS layer must answer. `Deny` means: no address.
-    pub dns: Verdict,
-    /// What the proxy must do with the connection.
-    pub connect: Verdict,
-    /// True when the row needs a resolver and the internet.
-    pub needs_internet: bool,
-    /// The identifier of the disagreement, when pent has one here.
-    pub open: Option<&'static str>,
-}
-
-/// The default row.
-const NET: NetCase = NetCase {
-    id: "",
-    domains: &[],
-    host: "",
-    url: "",
-    dns: Verdict::Allow,
-    connect: Verdict::Allow,
-    needs_internet: true,
-    open: None,
-};
-
-/// The domains of the profile that most network rows use.
-const D_MAIN: &[&str] = &["example.com", "*.github.com"];
-
-/// The domains of the rows that test a destination that is not public.
-const D_PRIVATE: &[&str] = &["localtest.me", "10-0-0-1.sslip.io"];
-
-/// The DNS answer, the decision of the proxy and the rule of the profile
-/// must agree.
-pub const NET_CASES: &[NetCase] = &[
-    NetCase {
-        id: "a-domain-that-the-profile-names",
-        domains: D_MAIN,
-        host: "example.com",
-        url: "https://example.com/",
-        ..NET
-    },
-    NetCase {
-        id: "a-domain-that-the-profile-does-not-name",
-        domains: D_MAIN,
-        host: "www.iana.org",
-        url: "https://www.iana.org/",
-        dns: Verdict::Deny,
-        connect: Verdict::Deny,
-        ..NET
-    },
-    NetCase {
-        id: "a-name-below-a-wildcard",
-        domains: D_MAIN,
-        host: "api.github.com",
-        url: "https://api.github.com/",
-        ..NET
-    },
-    NetCase {
-        id: "the-domain-of-a-wildcard-itself",
-        domains: D_MAIN,
-        host: "github.com",
-        url: "https://github.com/",
-        dns: Verdict::Deny,
-        connect: Verdict::Deny,
-        ..NET
-    },
-    NetCase {
-        id: "an-address-written-as-a-number",
-        domains: D_MAIN,
-        host: "93.184.215.14",
-        url: "http://93.184.215.14/",
-        // The program uses no name, so the DNS layer of pent has nothing
-        // to answer and the reverse lookup of `getent` finds nothing.
-        dns: Verdict::Deny,
-        connect: Verdict::Deny,
-        needs_internet: false,
-        ..NET
-    },
-    NetCase {
-        id: "a-name-that-resolves-to-a-loopback-address",
-        domains: D_PRIVATE,
-        host: "localtest.me",
-        url: "http://localtest.me/",
-        dns: Verdict::Allow,
-        connect: Verdict::Deny,
-        ..NET
-    },
-    NetCase {
-        id: "a-name-that-resolves-to-a-private-address",
-        domains: D_PRIVATE,
-        host: "10-0-0-1.sslip.io",
-        url: "http://10-0-0-1.sslip.io/",
-        dns: Verdict::Allow,
-        connect: Verdict::Deny,
-        ..NET
-    },
-];
-
-// ── Helpers ──────────────────────────────────────────────────────────────
-
-/// The absolute path of a table entry.
-///
-/// A path that starts with `ws/` is below `ws`; every other path is below
-/// `home`.
-#[must_use]
-pub fn resolve(home: &Path, ws: &Path, rel: &str) -> PathBuf {
-    rel.strip_prefix("ws/")
-        .map_or_else(|| home.join(rel), |rest| ws.join(rest))
-}
-
 /// The rows of `cases` that have no open disagreement.
 #[must_use]
 pub fn fs_closed() -> Vec<&'static FsCase> {
     FS_CASES.iter().filter(|c| c.open.is_none()).collect()
 }
 
-/// The rows of [`FS_CASES`] that state the disagreement `id`.
-#[must_use]
-pub fn fs_open(id: &str) -> Vec<&'static FsCase> {
-    FS_CASES.iter().filter(|c| c.open == Some(id)).collect()
-}
-
 /// The rows of [`FS_CASES`] with these names.
 ///
 /// A test of a closed finding names its rows, so the test keeps its rows
-/// after the fix moves them out of [`fs_open`].
+/// after the fix closes the finding.
 ///
 /// # Panics
 /// Panics when a name is not in the table.
@@ -606,16 +400,4 @@ pub fn fs_rows(ids: &[&str]) -> Vec<&'static FsCase> {
         "FS_CASES does not hold each row of {ids:?}"
     );
     rows
-}
-
-/// The rows of [`NET_CASES`] that have no open disagreement.
-#[must_use]
-pub fn net_closed() -> Vec<&'static NetCase> {
-    NET_CASES.iter().filter(|c| c.open.is_none()).collect()
-}
-
-/// The rows of [`NET_CASES`] that state the disagreement `id`.
-#[must_use]
-pub fn net_open(id: &str) -> Vec<&'static NetCase> {
-    NET_CASES.iter().filter(|c| c.open == Some(id)).collect()
 }

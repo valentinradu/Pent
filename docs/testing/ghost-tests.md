@@ -68,8 +68,8 @@ defect). 42 rows are fixed. 7 rows are open, all in `pent-sandbox` and in
 | Two relay tests of `proxy.rs` asserted inside a spawned task. | The tests join the task. |
 | Seven DNS tests resolved real names through the resolver of the host. | They use the fake upstream of the crate. |
 | The skips of `pent-proxy` (`skip_if_no_bind!`, `tcp_listener_or_skip`, `udp_bind_or_skip`, `get_free_port`) and the start of the harness of `tests/security_network.rs` returned with no message. | The skips call `test_support::skip`; a failed start of the harness fails the test. |
-| Four tests of `e2e_linux.rs` had `#[ignore = "needs the internet"]`, but they passed. | No test of `e2e_linux.rs` has an ignore; the guard `internet` probes and prints a reason. |
-| Six tests of `codex` and `gemini` ran on no machine. | They are deleted. The three `claude` tests of `integration_test.rs` stay, with `skip_optional`. |
+| Four tests of `e2e_linux.rs` had `#[ignore = "needs the internet"]`, but they passed. | No test of `e2e_linux/` has an ignore; the guard `internet` probes and prints a reason. |
+| Six tests of `codex` and `gemini` ran on no machine. | They are deleted. The three `claude` tests of `integration_test/` stay, with `skip_optional`. |
 
 ## The marks `#[ignore]` today
 
@@ -86,7 +86,7 @@ The three `OPEN` tests of the audit pass now, with no mark:
 `crates/pent-proxy/tests/security_network/`,
 `crates/pent/tests/security_network_e2e/`,
 `crates/pent/tests/security_linux_sandbox/`,
-`crates/pent/tests/containment_doc_claims.rs` and
+`crates/pent/tests/containment_doc_claims/` and
 `crates/pent-rules/src/guard_list.rs` document an `OPEN` or `GAP` mark that
 no test uses now: each finding is fixed. In the differential suites, each
 disagreement of a table gets one test with `#[ignore = "OPEN DIFF-<n>: ..."]`
@@ -99,5 +99,5 @@ reason: `crates/pent-proxy/src/filter.rs`, `netaddr.rs` and `inspect.rs`;
 `crates/pent-proxy/tests/security_network/` (a fake upstream DNS server;
 the `inherent_*` tests assert a limit of the design); the guard list and
 the escapes of `crates/pent-rules`; the atomic write and the link traps of
-`crates/pent-settings`; `crates/pent/tests/e2e_linux.rs`; and the tests of
+`crates/pent-settings`; `crates/pent/tests/e2e_linux/`; and the tests of
 the supervisor in `crates/pent-sandbox/src/linux_watch/tests/`.

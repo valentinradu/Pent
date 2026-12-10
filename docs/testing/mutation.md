@@ -237,7 +237,7 @@ hand. The test must fail on the mutant. The rows of removed code are gone.
 
 | Mutations | The test that fails |
 |---|---|
-| The supervisor takes a socket of any device as private. | `containment_supervisor::a_socket_of_the_private_tmp_is_reachable_and_a_host_socket_is_not` |
+| The supervisor takes a socket of any device as private. | `containment_supervisor::refused::a_socket_of_the_private_tmp_is_reachable_and_a_host_socket_is_not` |
 | The advisor decides. | `hub::tests::advisor::the_advisor_only_advises`, `hub::tests::advisor::the_advisor_never_decides` |
 | A skip does not ask the advisor again. | `hub::tests::advisor::the_advisor_only_advises` |
 | A server on a host that is not loopback is taken. | `pent_settings::tests::the_advisor_server_is_on_loopback_only` |
@@ -248,7 +248,7 @@ hand. The test must fail on the mutant. The rows of removed code are gone.
 | The API key takes any byte. | `server::tests::the_api_key_is_one_word_from_an_absolute_file` |
 | The reply has no limit of bytes. The read has no limit of time. | `server::tests::a_bad_server_gives_an_error_and_no_answer` |
 | The advisor does not see the questions of the load. | `hub::tests::advisor::a_question_during_the_load_gets_its_advice_later` |
-| The supervisor never finds a private socket (the old limit). | `containment_supervisor::a_socket_of_the_private_tmp_is_reachable_and_a_host_socket_is_not`, `security_linux_sandbox::private_dirs::test_python_multiprocessing_works` |
+| The supervisor never finds a private socket (the old limit). | `containment_supervisor::refused::a_socket_of_the_private_tmp_is_reachable_and_a_host_socket_is_not`, `security_linux_sandbox::private_dirs::test_python_multiprocessing_works` |
 
 ### Notes on the checks by hand
 

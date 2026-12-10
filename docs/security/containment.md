@@ -20,10 +20,10 @@ with no question.
 
 | File | Area |
 |------|------|
-| `crates/pent/tests/containment_private_dirs.rs` | The private `/tmp`, `/var/tmp` and `/run`, the binds, the masks and the mounts |
-| `crates/pent/tests/containment_pid_namespace.rs` | The PID namespace, the exit status, the signals and the end of the session |
-| `crates/pent/tests/containment_supervisor.rs` | The control of `connect(2)` and of an addressed send to a Unix socket |
-| `crates/pent/tests/containment_doc_claims.rs` | The other limits that the documents claim |
+| `crates/pent/tests/containment_private_dirs/` | The private `/tmp`, `/var/tmp` and `/run`, the binds, the masks and the mounts |
+| `crates/pent/tests/containment_pid_namespace/` | The PID namespace, the exit status, the signals and the end of the session |
+| `crates/pent/tests/containment_supervisor/` | The control of `connect(2)` and of an addressed send to a Unix socket |
+| `crates/pent/tests/containment_doc_claims/` | The other limits that the documents claim |
 
 Each test runs the real `pent` binary with its own `HOME` and XDG
 directories below `CARGO_TARGET_TMPDIR`. **Each test that asserts that
@@ -111,7 +111,7 @@ connection works, because the supervisor connects from the host.
 
 Each test below passes and guards a property that holds.
 
-### The private directories (`containment_private_dirs.rs`)
+### The private directories (`containment_private_dirs/`)
 
 | Property | Test |
 |----------|------|
@@ -126,7 +126,7 @@ Each test below passes and guards a property that holds.
 | The child cannot undo a mount (`umount`, lazy `umount`, `unshare`, `mount`, `pivot_root`). | `the_child_cannot_undo_a_mount` |
 | A nested user namespace does not bring the host `/tmp` back. | `a_nested_user_namespace_does_not_remove_the_private_directories` |
 
-### The PID namespace (`containment_pid_namespace.rs`)
+### The PID namespace (`containment_pid_namespace/`)
 
 | Property | Test |
 |----------|------|
@@ -143,7 +143,7 @@ Each test below passes and guards a property that holds.
 | A descriptor that pent inherits from its caller does not reach the command: the supervisor closes each descriptor above the standard streams. | `an_inherited_descriptor_does_not_reach_the_command` |
 | `SIGKILL` of the command reaches the caller as a signal (CT-3). | `sigkill_of_the_command_reaches_the_caller` |
 
-### The supervisor (`containment_supervisor.rs`)
+### The supervisor (`containment_supervisor/`)
 
 | Property | Test |
 |----------|------|
@@ -157,7 +157,7 @@ Each test below passes and guards a property that holds.
 | A symbolic link that moves after the check cannot change the target (400 tries). | `a_symbolic_link_cannot_change_the_target_after_the_check` |
 | An empty allowlist lets the child make an `AF_UNIX` socket for its own use; `socketpair(2)` and `AF_INET` work, and each path that no rule allows gets `EACCES` (NET-4). | `an_empty_allowlist_keeps_the_family_and_refuses_each_path` |
 
-### The other claims of the documents (`containment_doc_claims.rs`)
+### The other claims of the documents (`containment_doc_claims/`)
 
 | Property | Test |
 |----------|------|

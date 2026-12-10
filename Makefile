@@ -93,7 +93,7 @@ e2e-linux:
 # The same tests on this host, without Docker.
 e2e-linux-native:
 	PENT_REQUIRE_ALL_TESTS=1 cargo test -p pent --no-fail-fast --test e2e_linux \
-		--test integration_test --test profile_test --test watch_draft_rules -- --nocapture
+		--test integration_test -- --nocapture
 
 release-check:
 	@if [[ -z "$${VERSION:-}" ]]; then \
