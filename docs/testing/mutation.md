@@ -184,18 +184,18 @@ hand. The test must fail on the mutant. The rows of removed code are gone.
 
 | Mutations | The test that fails |
 |---|---|
-| The mount options give the numbers in base 10 only. | `linux_fuse::tests::option_text_has_the_numbers` |
-| The mount options fill the last byte, which must stay NUL. | `linux_fuse::tests::option_text_is_cut_and_keeps_the_nul` |
-| A name `..` passes the check of one component. | `linux_fuse::tests::component_refuses_names_that_leave_the_directory` |
-| A time before 1970 keeps its nanoseconds as they are. | `linux_fuse::tests::negative_times_survive` |
-| A create does not set the mode of the request. | `linux_fuse::tests::create_write_and_modes` |
-| `rmdir` removes with the flags of `unlink`. | `linux_fuse::tests::rename_unlink_mkdir_and_rmdir` |
-| `setattr` ignores the size. | `linux_fuse::tests::setattr_mode_size_and_times` |
-| The next offset of a listing is the offset of the entry itself. | `linux_fuse::tests::readdir_lists_all_names` (the listing never ends; the time limit of the test stops it) |
-| `access` always allows. | `linux_fuse::tests::symlink_exec_access_and_statfs` |
-| A known inode gets a new node. | `linux_fuse::tests::a_node_follows_its_inode_after_a_host_rename` |
-| The answer to `INIT` has no `FUSE_PARALLEL_DIROPS`. The server waits for each request thread. The pool has one worker at most. | `linux_fuse::tests::a_slow_lookup_blocks_no_other_lookup_in_its_directory` |
-| The mount has no `MS_NOSUID`. | `linux_fuse::tests::the_mount_has_nosuid_and_nodev` |
+| The mount options give the numbers in base 10 only. | `linux_fuse::tests::units::option_text_has_the_numbers` |
+| The mount options fill the last byte, which must stay NUL. | `linux_fuse::tests::units::option_text_is_cut_and_keeps_the_nul` |
+| A name `..` passes the check of one component. | `linux_fuse::tests::units::component_refuses_names_that_leave_the_directory` |
+| A time before 1970 keeps its nanoseconds as they are. | `linux_fuse::tests::units::negative_times_survive` |
+| A create does not set the mode of the request. | `linux_fuse::tests::operations::create_write_and_modes` |
+| `rmdir` removes with the flags of `unlink`. | `linux_fuse::tests::operations::rename_unlink_mkdir_and_rmdir` |
+| `setattr` ignores the size. | `linux_fuse::tests::operations::setattr_mode_size_and_times` |
+| The next offset of a listing is the offset of the entry itself. | `linux_fuse::tests::operations::readdir_lists_all_names` (the listing never ends; the time limit of the test stops it) |
+| `access` always allows. | `linux_fuse::tests::operations::symlink_exec_access_and_statfs` |
+| A known inode gets a new node. | `linux_fuse::tests::operations::a_node_follows_its_inode_after_a_host_rename` |
+| The answer to `INIT` has no `FUSE_PARALLEL_DIROPS`. The server waits for each request thread. The pool has one worker at most. | `linux_fuse::tests::operations::a_slow_lookup_blocks_no_other_lookup_in_its_directory` |
+| The mount has no `MS_NOSUID`. | `linux_fuse::tests::operations::the_mount_has_nosuid_and_nodev` |
 | The program does not enter a nested user namespace. `openat2` follows a symbolic link. A read grant is not read-only. `open_tree` has no `AT_RECURSIVE`. The helper stays dumpable. The server opens the area on the host, not through the source of the child. The hook changes to the working directory before the FUSE mounts. | `linux_graft::tests::a_graft_during_a_run_holds_and_the_program_cannot_remove_it` |
 | The hook does no `stat` of the FUSE roots. | `linux_graft::tests::a_graft_during_a_run_holds_and_the_program_cannot_remove_it` (the rule of the second area is on its parent; a rule on the area itself opens it and hides this mutant) |
 | No Landlock rule on the FUSE roots. | `linux_graft::tests::an_area_of_the_host_applies_the_grants_and_its_rule_covers_a_graft` (with the home below `/tmp` the rule on `/tmp` hides this mutant) |
@@ -204,25 +204,25 @@ hand. The test must fail on the mutant. The rows of removed code are gone.
 | A lookup does not hide the files of pent. A listing shows the names of the pent class. A new temporary sibling gets no target. A traversal rule above an area gives a listing in it. The decision sends no event. | `linux_graft::tests::each_kind_asks_and_the_files_of_pent_are_hidden` |
 | Each entry operation, also on an old file, takes the answer of a similar name. | `linux_graft::tests::each_kind_asks_and_the_files_of_pent_are_hidden` (`rm .claude.json.bak`) |
 | `require` does not check the pent class. | none: equivalent in normal use. The lookup hides such a path first, so no operation reaches `require` with it; the check is a second layer. |
-| A missing name gets no negative entry. The events of the watch drop no entry. No directory gets a watch. | `linux_fuse::tests::a_missing_name_is_cached_until_the_host_makes_it` |
+| A missing name gets no negative entry. The events of the watch drop no entry. No directory gets a watch. | `linux_fuse::tests::caches::a_missing_name_is_cached_until_the_host_makes_it` |
 | No graft at the start. A read graft has no `MOUNT_ATTR_NOEXEC`. An execute-only grant becomes a graft. An allow grafts no answer. | `linux_graft::tests::the_grants_and_an_answer_become_grafts` |
 | The quick check of the pent class takes a sensitive path. | `classes::tests::the_quick_check_of_the_pent_class_takes_the_real_names` |
-| An open keeps no page cache. A change of a file drops no cache. The watch has no events of a change. | `linux_fuse::tests::a_kept_file_cache_drops_at_a_change_of_the_host` |
+| An open keeps no page cache. A change of a file drops no cache. The watch has no events of a change. | `linux_fuse::tests::caches::a_kept_file_cache_drops_at_a_change_of_the_host` |
 | The helper attaches no hole. Pent sends no hole. | `linux_graft::tests::a_graft_keeps_its_holes_with_fuse` |
 | The server asks `known` first, so a known rule gives no target and no graft. | `linux_graft::tests::a_graft_keeps_its_holes_with_fuse` (the fake decider knows the rule; with a decider that knew nothing, this mutant survived) |
 | A missing place directly in the width gets the width as its hole. A directory of pent inside the width gives a graft. | `classes::tests::a_graft_gets_a_hole_for_each_sensitive_place` |
-| A watched entry gets the short validity time. A change of the mode drops no attributes. | `linux_fuse::tests::a_watched_entry_lives_long_and_drops_at_a_change` |
+| A watched entry gets the short validity time. A change of the mode drops no attributes. | `linux_fuse::tests::caches::a_watched_entry_lives_long_and_drops_at_a_change` |
 | A move or a new name in a watched directory drops no entry. | `linux_graft::tests::a_graft_goes_away_when_the_host_moves_or_replaces_its_directory` |
 | A width that cannot be one graft lists no children. | `linux_graft::tests::a_width_that_cannot_be_one_graft_grafts_its_safe_children`, `linux_graft::tests::the_child_plans_skip_links_and_stop_at_the_limit` |
 | The grafts at the start keep only the whole width. The grafts of an answer keep only the whole width. | `linux_graft::tests::a_width_that_cannot_be_one_graft_grafts_its_safe_children` |
 | The child grafts have no limit. A link or a file becomes a child graft. Each child gets a plan, with no limit. | `linux_graft::tests::the_child_plans_skip_links_and_stop_at_the_limit` |
 | A write graft keeps its deep holes. | `linux_graft::tests::a_write_graft_keeps_each_hole_directly_in_the_width` (the program renamed the parent of the hole) |
-| A lookup watches its directory after the open. | `linux_fuse::tests::a_name_made_just_after_the_first_lookup_becomes_visible` |
-| An overflow of the watch drops nothing. An overflow lists no watched directory. An overflow drops no cache of a file. | `linux_fuse::tests::an_overflow_of_the_watch_drops_each_cache` |
+| A lookup watches its directory after the open. | `linux_fuse::tests::caches::a_name_made_just_after_the_first_lookup_becomes_visible` |
+| An overflow of the watch drops nothing. An overflow lists no watched directory. An overflow drops no cache of a file. | `linux_fuse::tests::caches::an_overflow_of_the_watch_drops_each_cache` |
 | A node with a new path keeps its decided opens. | `linux_graft::tests::a_file_that_the_host_moves_is_checked_again_at_its_new_path` (the program read the file at a path with no grant) |
 | The check of a hole looks only at the kinds of a write or an exec. | `decide::tests::a_graft_needs_a_clean_subtree` |
-| The attributes in a watched directory live one hour. | `linux_fuse::tests::a_write_through_a_shared_mmap_becomes_visible` (with `cat` the mutant survived: after a read the `fstat` of `cat` asks for the attributes anyway; the test reads with a plain `read`) |
-| The server does not ask for `FUSE_AUTO_INVAL_DATA`. | `linux_fuse::tests::a_write_through_a_shared_mmap_becomes_visible` |
+| The attributes in a watched directory live one hour. | `linux_fuse::tests::caches::a_write_through_a_shared_mmap_becomes_visible` (with `cat` the mutant survived: after a read the `fstat` of `cat` asks for the attributes anyway; the test reads with a plain `read`) |
+| The server does not ask for `FUSE_AUTO_INVAL_DATA`. | `linux_fuse::tests::caches::a_write_through_a_shared_mmap_becomes_visible` |
 
 ### The agent
 
@@ -392,6 +392,6 @@ No run measured these mutants again.
   `pent-rules`, the store of the rules, all of `pent` and all of
   `pent-sandbox`. The tests of `pent-sandbox` unshare namespaces, mount
   FUSE and tmpfs, and run a seccomp supervisor: one mutant can leave a
-  mount or a process behind. `linux.rs`, `linux_fuse.rs`, `linux_graft.rs`
+  mount or a process behind. `linux.rs`, `linux_fuse/`, `linux_graft.rs`
   and `linux_watch.rs` hold most of the containment. Start with
   `devkit mutate` on one crate.

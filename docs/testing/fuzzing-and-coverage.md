@@ -84,7 +84,7 @@ Two surfaces have no fuzz target:
   is the one of `pentd.sock` (`decode_line`), and AG-1 has a unit test for
   each refused form.
 - The requests of the FUSE server. The `fuser` crate decodes the kernel
-  messages, and pent sees typed calls. The tests of `linux_fuse.rs` and of
+  messages, and pent sees typed calls. The tests of `linux_fuse/` and of
   `containment_*` run them on real mounts.
 
 The parsers of `pent-proxy` (DNS, SOCKS5, HTTP CONNECT, the inspection) are
