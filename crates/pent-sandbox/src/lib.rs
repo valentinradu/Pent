@@ -28,60 +28,43 @@
 //! # }
 //! ```
 
+#[cfg(not(target_os = "linux"))]
+compile_error!("pent-sandbox runs on Linux only");
+
 mod config;
 mod env;
-
-#[cfg(target_os = "linux")]
 mod linux;
-
-#[cfg(target_os = "linux")]
-mod linux_landlock;
-
-#[cfg(target_os = "linux")]
 mod linux_fdpass;
-
-#[cfg(target_os = "linux")]
+mod linux_fuse;
+mod linux_graft;
+mod linux_landlock;
+mod linux_loopback;
+mod linux_procfacts;
 mod linux_proxynet;
-
-#[cfg(target_os = "linux")]
+mod linux_unixconn;
 mod linux_watch;
 
-#[cfg(target_os = "linux")]
-mod linux_unixconn;
-
-#[cfg(target_os = "linux")]
-mod linux_loopback;
-
-#[cfg(target_os = "linux")]
-mod linux_fuse;
-
-#[cfg(target_os = "linux")]
-mod linux_graft;
-
-#[cfg(target_os = "linux")]
-mod linux_procfacts;
-
 pub use config::{system_default_paths, AccessDecider, FuseAreas, SandboxConfig};
-pub use env::{build_env, resolve_path_directories, resolve_path_dirs_from};
-#[cfg(target_os = "linux")]
+pub use env::build_env;
+#[cfg(test)]
+pub(crate) use env::resolve_path_directories;
 pub use linux::check_user_namespaces;
-#[cfg(target_os = "linux")]
 pub use linux_procfacts::Caller;
 
 /// The FUSE areas of [`FuseAreas::OutsideBase`] on this host, for the home
 /// directory `home`: each directory outside the base, and the home
 /// directory when no other area holds it. In an area the FUSE server
 /// decides each access with the chain of deciders.
-#[cfg(target_os = "linux")]
 #[must_use]
 pub fn default_fuse_areas(home: Option<&std::path::Path>) -> Vec<std::path::PathBuf> {
     linux::default_fuse_areas(home)
 }
-#[cfg(target_os = "linux")]
 pub use linux::{proc_isolation, request_end, ProcDenial, ProcIsolation};
-#[cfg(target_os = "linux")]
 pub use linux_proxynet::{child_proxy_addr, ProxyListeners, CHILD_DNS_PORT, CHILD_PROXY_PORT};
-pub use pent_settings::{Mount, NetworkMode, SandboxPaths, SandboxSettings};
+pub use pent_settings::{NetworkMode, SandboxPaths};
+// The tests name the type of a mount as `crate::Mount`.
+#[cfg(test)]
+use pent_settings::Mount;
 
 use std::process::Child;
 use thiserror::Error;
@@ -93,7 +76,6 @@ pub struct SandboxChild {
     /// The proxy listeners for `ProxyOnly` mode on Linux. The child made
     /// them in its network namespace before `exec`. Give them to the proxy;
     /// the child can reach nothing else.
-    #[cfg(target_os = "linux")]
     pub proxy_listeners: Option<ProxyListeners>,
     /// The events of the run: each decision of the FUSE server, and each
     /// connection to a Unix socket or to a port on localhost that the
@@ -105,10 +87,6 @@ pub struct SandboxChild {
 /// Errors that can occur during sandbox operations.
 #[derive(Error, Debug)]
 pub enum SandboxError {
-    /// Platform not supported for sandboxing.
-    #[error("Sandboxing not supported on this platform")]
-    UnsupportedPlatform,
-
     /// Sandbox mechanism unavailable (e.g., old kernel, missing binary).
     #[error("{reason}. {remediation}")]
     SandboxUnavailable { reason: String, remediation: String },
@@ -177,8 +155,6 @@ pub fn spawn_sandboxed(
         }
     }
     let config = &effective_config;
-
-    #[cfg(target_os = "linux")]
     {
         let child_path = config.env.get("PATH").map_or("", |s| s.as_str());
         // Only a directory of PATH inside a system path is in the base, with
@@ -199,10 +175,6 @@ pub fn spawn_sandboxed(
             proxy_listeners: spawned.proxy_listeners,
             events: spawned.events,
         })
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        Err(SandboxError::UnsupportedPlatform)
     }
 }
 
@@ -372,13 +344,8 @@ pub(crate) fn binary_grant_dirs(
 /// # Errors
 /// Returns a [`SandboxError`] if sandboxing is not available or not properly configured.
 pub fn check_availability() -> Result<(), SandboxError> {
-    #[cfg(target_os = "linux")]
     {
         linux::check_available()
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        Err(SandboxError::UnsupportedPlatform)
     }
 }
 

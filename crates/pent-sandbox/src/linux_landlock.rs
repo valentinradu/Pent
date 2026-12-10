@@ -32,7 +32,6 @@
 //! sockets that have a path. A sandboxed process can connect to any socket
 //! file that it can find. Pent decreases this risk with private mounts that
 //! hide the well-known sockets (see `linux.rs`).
-#![allow(unreachable_pub)]
 
 use crate::SandboxError;
 use std::ffi::CString;

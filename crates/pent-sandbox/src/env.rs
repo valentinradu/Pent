@@ -63,6 +63,9 @@ pub fn build_env(env_allowlist: &[String]) -> HashMap<String, String> {
         .collect()
 }
 
+/// The separator of the directories in PATH.
+const PATH_SEP: char = ':';
+
 /// Resolve PATH directories from a PATH string.
 ///
 /// Parses the given PATH string and returns only directories that actually
@@ -71,17 +74,12 @@ pub fn build_env(env_allowlist: &[String]) -> HashMap<String, String> {
 /// Landlock ruleset.
 ///
 /// # Arguments
-/// * `path_str` - A colon-separated (Unix) or semicolon-separated (Windows) PATH string
+/// * `path_str` - A colon-separated PATH string
 ///
 /// # Returns
 /// Vec of existing PATH directories as `PathBuf`
-#[cfg(unix)]
-const PATH_SEP: char = ':';
-#[cfg(windows)]
-const PATH_SEP: char = ';';
-
 #[must_use]
-pub fn resolve_path_dirs_from(path_str: &str) -> Vec<PathBuf> {
+pub(crate) fn resolve_path_dirs_from(path_str: &str) -> Vec<PathBuf> {
     if path_str.is_empty() {
         return Vec::new();
     }
@@ -96,9 +94,11 @@ pub fn resolve_path_dirs_from(path_str: &str) -> Vec<PathBuf> {
 
 /// Resolve PATH directories from the current process's PATH environment variable.
 ///
-/// Convenience wrapper around [`resolve_path_dirs_from`].
+/// Convenience wrapper around [`resolve_path_dirs_from`]. Only the tests
+/// use it.
+#[cfg(test)]
 #[must_use]
-pub fn resolve_path_directories() -> Vec<PathBuf> {
+pub(crate) fn resolve_path_directories() -> Vec<PathBuf> {
     resolve_path_dirs_from(&std::env::var("PATH").unwrap_or_default())
 }
 

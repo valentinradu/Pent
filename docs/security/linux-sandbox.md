@@ -368,10 +368,10 @@ the guards of both.
 **The evidence.** `test_a_path_dir_outside_the_system_paths_is_not_in_the_base`,
 `a_path_directory_below_a_private_directory_stays_hidden`,
 `the_base_holds_a_path_dir_only_inside_a_system_path`,
-`tests::a_grant_never_covers_a_location_of_the_guard_list`,
-`tests::a_grant_resolves_a_relative_or_linked_directory`,
-`tests::a_grant_checks_each_home_directory`,
-`tests::a_grant_without_a_home_never_covers_a_directory_of_pent` and
+`tests::grants::a_grant_never_covers_a_location_of_the_guard_list`,
+`tests::grants::a_grant_resolves_a_relative_or_linked_directory`,
+`tests::grants::a_grant_checks_each_home_directory`,
+`tests::grants::a_grant_without_a_home_never_covers_a_directory_of_pent` and
 `store::tests::the_list_of_pent_dirs_holds_the_runtime_config_and_state`.
 
 ### LS-7 — the workspace

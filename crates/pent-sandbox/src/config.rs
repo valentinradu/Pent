@@ -1,7 +1,8 @@
 //! Sandbox configuration types.
 
-use crate::{Mount, NetworkMode, SandboxPaths, SandboxSettings};
+use crate::{NetworkMode, SandboxPaths};
 use pent_rules::LocalhostPorts;
+use pent_settings::{Mount, SandboxSettings};
 use std::collections::HashMap;
 use std::path::PathBuf;
 
@@ -237,9 +238,12 @@ impl SandboxConfig {
         self
     }
 
-    /// Add an additional mount point (used by Linux Landlock).
+    /// Add an additional mount point (used by Linux Landlock). Only the
+    /// tests use it: `from_sandbox_settings` adds the mounts of the
+    /// settings.
+    #[cfg(test)]
     #[must_use]
-    pub fn with_mount(mut self, mount: Mount) -> Self {
+    pub(crate) fn with_mount(mut self, mount: Mount) -> Self {
         self.mounts.push(mount);
         self
     }
