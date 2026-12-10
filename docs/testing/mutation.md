@@ -78,7 +78,7 @@ hand. The test must fail on the mutant. The rows of removed code are gone.
 | A sensitive question takes a wide entry of its menu. | `a_sensitive_question_takes_only_its_exact_target_whatever_its_menu` |
 | The client keeps the replies of expired questions. | `the_replies_of_expired_questions_go` |
 | An ask that the client cannot encode counts as a lost connection. | `an_ask_that_cannot_be_one_line_fails_alone` |
-| A new question gives no signal to the hook. | the three tests of `notify::` in `tests/pentd.rs` |
+| A new question gives no signal to the hook. | the three tests of `notify::` in `tests/pentd/notify.rs` |
 | The questions of the window do not belong to its run. The hook has no window. | `one_burst_gives_one_run_with_the_number_of_open_questions` |
 | The socket from systemd keeps no `FD_CLOEXEC`. | `the_hook_does_not_get_the_socket_from_systemd` |
 | pentd takes any menu entry as the target. | `a_target_must_have_the_kind_of_the_access_and_cover_it` |
@@ -230,7 +230,7 @@ hand. The test must fail on the mutant. The rows of removed code are gone.
 |---|---|
 | The queue does not check the session of a question. The deny of the agent keeps the source `human`. | `hub::tests::agent::the_agent_of_a_session_denies_only_its_own_questions` |
 | The deny of the agent takes the widest place of the menu. | `hub::tests::agent::the_deny_of_the_agent_names_the_exact_target` (a question of a port has one place, so the first test did not see it) |
-| `pent run` does not relay a deny. `pent run` does not relay a skip. `pent run` gives no exec access to its own binary. The normal end of the run does not drop the socket of the agent. `pent questions --json` writes a skip with no tag. | `pentd::the_agent_can_deny_and_skip_but_never_allow` |
+| `pent run` does not relay a deny. `pent run` does not relay a skip. `pent run` gives no exec access to its own binary. The normal end of the run does not drop the socket of the agent. `pent questions --json` writes a skip with no tag. | `pentd::agent::the_agent_can_deny_and_skip_but_never_allow` |
 | An idle connection to `agent.sock` has no time limit. | `agent::tests::an_idle_connection_frees_its_place_and_the_drop_removes_the_socket` |
 
 ### The advisor and the private sockets
@@ -248,7 +248,7 @@ hand. The test must fail on the mutant. The rows of removed code are gone.
 | The API key takes any byte. | `server::tests::the_api_key_is_one_word_from_an_absolute_file` |
 | The reply has no limit of bytes. The read has no limit of time. | `server::tests::a_bad_server_gives_an_error_and_no_answer` |
 | The advisor does not see the questions of the load. | `hub::tests::advisor::a_question_during_the_load_gets_its_advice_later` |
-| The supervisor never finds a private socket (the old limit). | `containment_supervisor::a_socket_of_the_private_tmp_is_reachable_and_a_host_socket_is_not`, `security_linux_sandbox::test_python_multiprocessing_works` |
+| The supervisor never finds a private socket (the old limit). | `containment_supervisor::a_socket_of_the_private_tmp_is_reachable_and_a_host_socket_is_not`, `security_linux_sandbox::private_dirs::test_python_multiprocessing_works` |
 
 ### Notes on the checks by hand
 

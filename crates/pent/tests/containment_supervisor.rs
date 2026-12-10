@@ -164,7 +164,7 @@ fn install_socket_rules(env: &TestEnv, sockets: &[&Path]) -> TestResult {
 /// These tests prove the static control of the supervisor: a socket with
 /// no rule gets `EACCES` at once. Such a socket asks a
 /// question, except with `--network blocked`, the mode that a run with no
-/// domain rule had already. `pentd.rs` tests the questions.
+/// domain rule had already. `pentd/` tests the questions.
 fn run(env: &TestEnv, script: &str) -> std::io::Result<Output> {
     env.pent(&[
         "run",

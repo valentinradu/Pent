@@ -41,16 +41,16 @@ Landlock ABI 9). The state of each row is the state on 2026-12-09.
 
 The audit found 49 rows (one test, or a group of tests with the same
 defect). 42 rows are fixed. 7 rows are open, all in `pent-sandbox` and in
-`crates/pent/tests/security_linux_sandbox.rs`.
+`crates/pent/tests/security_linux_sandbox/`.
 
 ### The open rows
 
 | File | Test or guard | The defect | The fix to make |
 |---|---|---|---|
-| `security_linux_sandbox.rs` | `test_abstract_unix_socket_blocked` | The test does not check that the victim bound the socket. When the bind fails, `wait_for` gives up after 5 s, and the test passes with no victim. | Assert that the victim bound the socket, and that the text holds `BLOCKED`. |
-| `security_linux_sandbox.rs` | `test_background_process_does_not_outlive_pent` | `first` and `second` use `unwrap_or_default()`. When the background process never writes the marker, both are empty, and `assert_eq!` passes. | Assert that `first` is not empty before the comparison. |
-| `security_linux_sandbox.rs` | `test_runtime_dir_masked` (the guard `runtime.is_dir()`) | The test skips when `/run/user/<uid>` is absent, also with `PENT_REQUIRE_ALL_TESTS`. | Make the directory in the test when it is absent. |
-| `security_linux_sandbox.rs` | the guard `python3()` of each Python probe | The skip prints "skip: no python3" but never fails with `PENT_REQUIRE_ALL_TESTS` (rule 3). Seen on 2026-12-09. | Fail the skip when the variable is set. |
+| `security_linux_sandbox/ipc.rs` | `test_abstract_unix_socket_blocked` | The test does not check that the victim bound the socket. When the bind fails, `wait_for` gives up after 5 s, and the test passes with no victim. | Assert that the victim bound the socket, and that the text holds `BLOCKED`. |
+| `security_linux_sandbox/processes.rs` | `test_background_process_does_not_outlive_pent` | `first` and `second` use `unwrap_or_default()`. When the background process never writes the marker, both are empty, and `assert_eq!` passes. | Assert that `first` is not empty before the comparison. |
+| `security_linux_sandbox/private_dirs.rs` | `test_runtime_dir_masked` (the guard `runtime.is_dir()`) | The test skips when `/run/user/<uid>` is absent, also with `PENT_REQUIRE_ALL_TESTS`. | Make the directory in the test when it is absent. |
+| `security_linux_sandbox/support.rs`, `base.rs`, `private_dirs.rs` | the guard `python3()` of each Python probe; the skip of `test_machine_id_is_random_for_each_run` (no `/etc/machine-id`) and of `test_dev_shm_is_private` (no `/dev/shm`) | Each skip prints `skip: ...` with no test name (rule 2), and never fails with `PENT_REQUIRE_ALL_TESTS` (rule 3). Seen on 2026-12-09 and 2026-12-10. | Name the test in the skip, and fail the skip when the variable is set. |
 | `pent-sandbox/src/linux/tests/rules.rs` | `test_build_landlock_ruleset_basic`, `..._with_path_dirs`, `..._with_mounts`, `..._skips_nonexistent_paths` (the guard `check_available()`) | The only assertion is inside `if check_available().is_ok()`. On a kernel without Landlock the tests assert nothing and print nothing. | Assert the content of the ruleset, which needs no kernel. Print a reason when the test skips. |
 | `pent-sandbox/src/env.rs` | `test_safe_env_vars_includes_path`, `test_safe_env_vars_includes_home` | Each asserts that a constant list holds a constant string. | Keep one test for the whole list, with `assert_eq!` on the sorted content. |
 | `pent-sandbox/src/env.rs` | `test_safe_env_prefixes_includes_lc`, `test_safe_env_prefixes_includes_xdg` | Same defect. | Same fix. |
@@ -84,8 +84,8 @@ The three `OPEN` tests of the audit pass now, with no mark:
 `p4_persistence_rules_follow_the_xdg_config_directory` (H-14, now in
 `crates/pent-rules/src/guard_list.rs`).
 `crates/pent-proxy/tests/security_network/`,
-`crates/pent/tests/security_network_e2e.rs`,
-`crates/pent/tests/security_linux_sandbox.rs`,
+`crates/pent/tests/security_network_e2e/`,
+`crates/pent/tests/security_linux_sandbox/`,
 `crates/pent/tests/containment_doc_claims.rs` and
 `crates/pent-rules/src/guard_list.rs` document an `OPEN` or `GAP` mark that
 no test uses now: each finding is fixed. In the differential suites, each

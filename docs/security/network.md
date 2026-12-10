@@ -20,7 +20,7 @@ The test files:
 
 - `crates/pent-proxy/tests/security_network/`: the proxy, with a fake
   upstream DNS server and local listeners. No internet.
-- `crates/pent/tests/security_network_e2e.rs`: the real `pent` binary with
+- `crates/pent/tests/security_network_e2e/`: the real `pent` binary with
   an isolated `HOME` and XDG. A test skips when the sandbox or a host socket
   is absent.
 
@@ -196,7 +196,7 @@ The proxy (`crates/pent-proxy/tests/security_network/`, unless named):
   (`test_only_a_loopback_name_or_address_gets_the_port_rule` in
   `crates/pent-proxy/src/proxy/tests/loopback.rs`)
 
-End to end (`crates/pent/tests/security_network_e2e.rs`):
+End to end (`crates/pent/tests/security_network_e2e/`):
 
 - The child cannot reach a daemon socket of the host below `/run`, `/tmp`
   or `/var/tmp`. The test binds its own socket there, and also probes the

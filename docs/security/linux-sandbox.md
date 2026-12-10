@@ -7,7 +7,7 @@ outside its rules, run code outside the sandbox, or reach another process.
 
 The host of the audit is NixOS, Linux 7.1, Landlock ABI 6, with
 unprivileged user namespaces and no root. The tests are in
-`crates/pent/tests/security_linux_sandbox.rs`, unless a row names another
+`crates/pent/tests/security_linux_sandbox/`, unless a row names another
 place. Each test runs the real `pent` binary in an isolated `HOME` and XDG
 directory, and makes its own victim resource. A test skips with a message
 when the sandbox or `python3` is not available.
