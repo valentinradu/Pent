@@ -1,6 +1,7 @@
 //! The tests of the FUSE server, with their shared helpers: a real tree,
 //! a mount in a child and a shell script that runs in it.
 
+mod ask;
 mod caches;
 mod operations;
 mod policy;

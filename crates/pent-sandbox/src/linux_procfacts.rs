@@ -147,6 +147,34 @@ pub(crate) fn read_comm(dir: BorrowedFd<'_>, pid: u32) -> Option<String> {
     Some(String::from_utf8_lossy(&bytes).trim_end().to_string())
 }
 
+/// Return true when the task `pid` below the `/proc` directory `dir` ends:
+/// it is gone, or a SIGKILL waits for it. The kernel turns each fatal
+/// signal into a SIGKILL of each thread, so this also holds after a
+/// SIGTERM or a SIGINT that the task does not catch.
+pub(crate) fn task_ends(dir: BorrowedFd<'_>, pid: u32) -> bool {
+    match read_at(dir, &format!("{pid}/status"), MAX_STATUS_READ) {
+        Some(bytes) => kill_pending(&String::from_utf8_lossy(&bytes)),
+        // No status: the task is gone, or pent cannot read it. Only a
+        // task with no directory ends; else the question keeps waiting.
+        None => open_pid_dir(dir, pid).is_none(),
+    }
+}
+
+/// Return true if the text of `/proc/<pid>/status` shows a pending
+/// SIGKILL, for the thread (`SigPnd`) or for the process (`ShdPnd`).
+pub(crate) fn kill_pending(status: &str) -> bool {
+    // SIGKILL is the signal 9, thus the bit 8 of a mask.
+    const KILL_BIT: u64 = 1 << 8;
+    status
+        .lines()
+        .filter_map(|line| {
+            line.strip_prefix("SigPnd:")
+                .or_else(|| line.strip_prefix("ShdPnd:"))
+        })
+        .filter_map(|mask| u64::from_str_radix(mask.trim(), 16).ok())
+        .any(|mask| mask & KILL_BIT != 0)
+}
+
 /// An `O_PATH` descriptor of the directory of the process `pid` below the
 /// `/proc` directory `dir`.
 fn open_pid_dir(dir: BorrowedFd<'_>, pid: u32) -> Option<OwnedFd> {
@@ -318,102 +346,4 @@ fn parse_status(text: &str) -> Status {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_status_gives_the_name_the_parent_and_the_init() {
-        let status = parse_status("Name:\tcargo\nState:\tS\nPPid:\t41\nNSpid:\t4242\t7\n");
-        assert_eq!(
-            status,
-            Status {
-                name: "cargo".into(),
-                ppid: Some(41),
-                init: false
-            }
-        );
-        assert!(parse_status("Name:\tpent\nPPid:\t0\nNSpid:\t900\t1\n").init);
-        // A kernel with no `NSpid` gives no init.
-        assert!(!parse_status("Name:\tx\nPPid:\t1\n").init);
-        // A name with a colon keeps it.
-        assert_eq!(parse_status("Name:\ta:b\n").name, "a:b");
-    }
-
-    #[test]
-    fn a_caller_with_no_process_has_no_facts() {
-        let caller = Caller::named("node");
-        assert_eq!(caller.name(), "node");
-        assert_eq!(caller.facts(), (Vec::new(), None));
-    }
-
-    /// A process and its parent in the same user namespace: the walk goes
-    /// up from a child of the test through the test, and it stops at the
-    /// limit or at the first parent in another namespace. A child in a new
-    /// user namespace is alone in its chain: the walk stops at the test, as
-    /// it stops at `pent run` or at the graft helper.
-    #[test]
-    fn the_chain_stops_at_a_change_of_the_user_namespace() {
-        let Ok(mut plain) = std::process::Command::new("sleep")
-            .arg("30")
-            .current_dir("/")
-            .spawn()
-        else {
-            crate::test_support::skip("no sleep binary");
-            return;
-        };
-        let caller = Caller::in_proc("sleep".into(), ProcRoot::Host, plain.id());
-        let (chain, cwd) = caller.facts();
-        // The kill fails only if the child ended; the wait reaps it.
-        let _ = plain.kill();
-        let _ = plain.wait();
-        let first = chain.first();
-        assert_eq!(first.map(|p| p.name.as_str()), Some("sleep"));
-        assert_eq!(
-            first.map(|p| p.command.clone()),
-            Some(vec!["sleep".to_string(), "30".to_string()])
-        );
-        // The program file is absolute; on NixOS it is the file of coreutils.
-        assert!(
-            first.is_some_and(|p| p.exe.as_deref().is_some_and(|e| e.starts_with('/'))),
-            "{chain:?}"
-        );
-        assert_eq!(cwd.as_deref(), Some("/"));
-        // The test shares the namespace of its child, so it is the parent.
-        assert!(chain.len() >= 2, "{chain:?}");
-        assert_eq!(
-            chain.get(1).map(|p| p.command.first().cloned()),
-            Some(std::env::args().next()),
-            "{chain:?}"
-        );
-
-        let userns = std::process::Command::new("unshare")
-            .args(["--user", "true"])
-            .status();
-        if !userns.is_ok_and(|s| s.success()) {
-            crate::test_support::skip("no unshare binary or no unprivileged user namespace");
-            return;
-        }
-        let Ok(mut nested) = std::process::Command::new("unshare")
-            .args(["--user", "sleep", "30"])
-            .spawn()
-        else {
-            crate::test_support::skip("no unshare binary");
-            return;
-        };
-        // `unshare` runs `sleep` with `execve` after its namespace is ready.
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        let (chain, _) = loop {
-            let facts = Caller::in_proc("sleep".into(), ProcRoot::Host, nested.id()).facts();
-            let ready = facts.0.first().is_some_and(|p| p.name == "sleep");
-            if ready || std::time::Instant::now() > deadline {
-                break facts;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        };
-        // The kill fails only if the child ended; the wait reaps it.
-        let _ = nested.kill();
-        let _ = nested.wait();
-        let names: Vec<&str> = chain.iter().map(|p| p.name.as_str()).collect();
-        assert_eq!(names, ["sleep"], "{chain:?}");
-    }
-}
+mod tests;

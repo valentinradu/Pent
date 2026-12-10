@@ -72,6 +72,62 @@ impl FileContext {
     }
 }
 
+/// How often a worker checks the caller while its question waits.
+const CALLER_CHECK: std::time::Duration = std::time::Duration::from_millis(100);
+
+impl FileContext {
+    /// Decide `request` of `process` as [`crate::AccessDecider::decide_target`]
+    /// does, but stop when the caller ends. `None` when it ends first.
+    ///
+    /// The kernel waits for the reply to a FUSE request that the server has
+    /// read, also when a signal killed the caller, and `fuser` answers no
+    /// interrupt. Without this check, a killed program waits until the
+    /// deadline of its question (`FILE_DEADLINE`, 120 s). The decision runs
+    /// in its own thread, and the worker checks the caller every
+    /// [`CALLER_CHECK`].
+    fn decide_while_alive(
+        &self,
+        decider: &Arc<dyn crate::AccessDecider>,
+        process: &pent_rules::ProcessInfo,
+        request: pent_rules::Request,
+    ) -> Option<(pent_rules::Decision, Option<pent_rules::Target>)> {
+        let caller = self.question_caller(process);
+        let Some(dir) = &self.proc_dir else {
+            return Some(decider.decide_target(&caller, request, pent_rules::FILE_DEADLINE));
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (theirs, their_caller, their_request) =
+            (Arc::clone(decider), caller.clone(), request.clone());
+        let started = std::thread::Builder::new()
+            .name("pent-fuse-ask".to_string())
+            .spawn(move || {
+                let decision =
+                    theirs.decide_target(&their_caller, their_request, pent_rules::FILE_DEADLINE);
+                // The worker stops to wait when the caller ends; then
+                // nobody reads the decision.
+                let _ = tx.send(decision);
+            });
+        if started.is_err() {
+            // No thread: decide here, with no check of the caller.
+            return Some(decider.decide_target(&caller, request, pent_rules::FILE_DEADLINE));
+        }
+        loop {
+            match rx.recv_timeout(CALLER_CHECK) {
+                Ok(decision) => return Some(decision),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                    if crate::linux_procfacts::task_ends(dir.as_fd(), process.pid) {
+                        return None;
+                    }
+                }
+                // The thread of the decision panicked: refuse.
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                    return Some((pent_rules::Decision::Deny, None));
+                }
+            }
+        }
+    }
+}
+
 /// The kind of file access that the Landlock rights `needed` stand for.
 pub(super) fn file_kind_of(needed: u64) -> pent_rules::FileKind {
     use crate::linux_landlock::access;
@@ -205,11 +261,12 @@ impl Tree {
         // when none decides. The target of an allow becomes a graft, also
         // for a rule that the static grants could not hold (a sensitive
         // place inside it gives the graft its holes).
-        let (decision, target) = decider.decide_target(
-            &policy.shared.question_caller(&process),
-            request,
-            pent_rules::FILE_DEADLINE,
-        );
+        let Some((decision, target)) = policy.shared.decide_while_alive(decider, &process, request)
+        else {
+            // The caller ends: a signal killed it, or it is gone. The
+            // question stays open, as at a deadline.
+            return Err(Errno::EINTR);
+        };
         if let Some(events) = &policy.shared.events {
             // The run can be at its end; then nobody reads the event.
             let _ = events.send(pent_rules::WatchEvent::Fs {

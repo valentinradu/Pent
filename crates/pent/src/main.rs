@@ -78,10 +78,12 @@ fn setup_tracing(verbose: u8, quiet: Quiet) {
 
     // The FUSE crate warns for each operation that the server of pent does
     // not implement; such a request gets an error, and the warning means
-    // nothing to the user. `-v` shows it.
+    // nothing to the user. It also logs an error when the kernel drops a
+    // reply: the reply to an interrupt, or to the request of a killed
+    // program. `-v` shows both.
     let filter = std::env::var("PENT_LOG").unwrap_or_else(|_| {
         if verbose == 0 {
-            format!("{level},fuser=error")
+            format!("{level},fuser=error,fuser::reply=off")
         } else {
             level.to_string()
         }

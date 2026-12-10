@@ -50,6 +50,9 @@ Your profiles of 0.2.x are not used: each program starts from the base.
 
 ### Fixed
 
+- **Ctrl-C stops a program that waits for a question.** Before, a program
+  that waited for the answer about a file stayed until the deadline
+  (120 s).
 - **The Debian package** installs the man page of each command. It named
   the pages of removed commands, so `cargo deb` failed on a clean build.
 
