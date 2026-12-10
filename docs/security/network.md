@@ -194,7 +194,7 @@ The proxy (`crates/pent-proxy/tests/security_network.rs`, unless named):
   loopback address). A domain that resolves to the loopback, and the NAT64
   form of a loopback address, get the rule for private destinations.
   (`test_only_a_loopback_name_or_address_gets_the_port_rule` in
-  `crates/pent-proxy/src/proxy.rs`)
+  `crates/pent-proxy/src/proxy/tests/loopback.rs`)
 
 End to end (`crates/pent/tests/security_network_e2e.rs`):
 

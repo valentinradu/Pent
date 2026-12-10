@@ -135,8 +135,8 @@ hand. The test must fail on the mutant. The rows of removed code are gone.
 | An exec rule goes only into the execute list. A write rule must hold only as a write. A rule path with a trailing `*` goes into Landlock. | `decide::tests::a_static_grant_holds_each_kind_that_the_sandbox_gives` |
 | A wide answer names a sensitive access. | `decide::tests::a_sensitive_access_names_its_exact_answer` |
 | The queue of events has no limit. | `client::tests::the_queue_of_events_has_a_limit` |
-| The proxy does not ask the decider. | `proxy::tests::a_name_off_the_allowlist_waits_for_the_decider` |
-| A SNI name equal to the request asks again. A TLS SNI name waits for a question. | `proxy::tests::a_sni_name_never_waits_for_a_question` |
+| The proxy does not ask the decider. | `proxy::tests::policy::a_name_off_the_allowlist_waits_for_the_decider` |
+| A SNI name equal to the request asks again. A TLS SNI name waits for a question. | `proxy::tests::policy::a_sni_name_never_waits_for_a_question` |
 | The event of the proxy ignores the hook decision. | `decide::tests::a_deadline_names_its_question` |
 | `pent run` gives the proxy no decider. | `a_proxy_question_waits_for_a_deny` |
 | A "deny" of DNS goes upstream. The deadline of DNS gives `REFUSED`. A refusal of DNS gives `NXDOMAIN`. | `dns::tests::a_name_off_the_allowlist_goes_upstream_only_after_an_allow` |

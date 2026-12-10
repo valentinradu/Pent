@@ -56,7 +56,7 @@ row has the mark now.
 | DIFF-5 | High | The kernel | Gone with the watch guard | — |
 | DIFF-6 | High | The kernel | Gone with the watch guard | — |
 | DIFF-7 | High | The summary of watch | Gone with the draft | — |
-| DIFF-8 | Medium | The report of pent | Fixed (`8d1b11f`) | `proxy::tests::test_enforce_reports_a_refused_private_destination` (`pent-proxy`) |
+| DIFF-8 | Medium | The report of pent | Fixed (`8d1b11f`) | `proxy::tests::events::test_enforce_reports_a_refused_private_destination` (`pent-proxy`) |
 
 **DIFF-1 — a refused read was not a recorded denial.** The program got
 `ENOENT` for a hidden path, and pent recorded nothing, so a user who
@@ -102,7 +102,7 @@ only the exact target (CL-2 and CL-5 in [rules.md](rules.md)).
 **DIFF-8 — the proxy refused a destination and recorded nothing.** Pent
 sets `HTTP_PROXY`, so a client sends an `http://` URL as a plain request in
 the absolute form, not as `CONNECT`. The proxy read only `CONNECT` and
-answered 400 with no reason. Now `proxy.rs` reads the absolute form
+answered 400 with no reason. Now `proxy/http.rs` reads the absolute form
 (`parse_http_forward_target`) and applies the checks of a tunnel: the
 allowlist, the private address and the `Host` header. Each refusal is a
 `Denied` event, and the message of a destination that is not public names
