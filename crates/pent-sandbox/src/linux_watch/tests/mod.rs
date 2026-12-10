@@ -66,7 +66,7 @@ struct Setup {
 
 fn setup() -> Result<Option<Setup>, Box<dyn std::error::Error>> {
     if !recorder_available() {
-        eprintln!("skip: user namespaces or seccomp listeners are not available");
+        crate::test_support::skip("user namespaces or seccomp listeners are not available");
         return Ok(None);
     }
     let mut env = crate::build_env(&[]);
@@ -88,12 +88,12 @@ fn setup() -> Result<Option<Setup>, Box<dyn std::error::Error>> {
 /// standard streams of the test process.
 fn python_sandbox(s: &Setup, sockets: Vec<PathBuf>) -> Option<(SandboxConfig, PathBuf)> {
     if crate::check_availability().is_err() {
-        eprintln!("skip: Landlock is not available");
+        crate::test_support::skip("Landlock is not available");
         return None;
     }
     let path_env = s.config.env.get("PATH").cloned().unwrap_or_default();
     let Some(py) = crate::find_in_path("python3", &path_env) else {
-        eprintln!("skip: no python3 in PATH");
+        crate::test_support::skip("no python3 in PATH");
         return None;
     };
     let mut config = s.config.clone();

@@ -27,12 +27,7 @@ fn ready() -> bool {
     } else {
         return true;
     };
-    // The pipelines set the variable: there a skip is a defect.
-    assert!(
-        std::env::var_os("PENT_REQUIRE_ALL_TESTS").is_none(),
-        "the test does not run, and PENT_REQUIRE_ALL_TESTS is set: {reason}"
-    );
-    eprintln!("skip: {reason}");
+    crate::test_support::skip(reason);
     false
 }
 

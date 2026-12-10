@@ -28,7 +28,7 @@ fn a_machine_id_has_the_form_of_systemd() {
 fn two_plans_give_two_machine_ids() {
     let plan = plan_private_dirs(&make_test_config(), &[], &[], 4242);
     let (Some(Ok(a)), Some(Ok(b))) = (plan_machine_id(&plan), plan_machine_id(&plan)) else {
-        eprintln!("skip: this host has no machine-id or no private tmpfs");
+        crate::test_support::skip("this host has no machine-id or no private tmpfs");
         return;
     };
     assert_ne!(a.content, b.content);

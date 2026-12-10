@@ -176,12 +176,22 @@ pub(crate) fn skip_without_private_proc() -> bool {
     true
 }
 
-/// The path of `python3`, or `None` when it is not in `PATH`.
-pub(crate) fn python3() -> Option<PathBuf> {
-    let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path)
-        .map(|d| d.join("python3"))
-        .find(|p| p.is_file())
+/// The path of `python3`. When it is not in `PATH`, `test` skips with a
+/// message (see `common::e2e::skip`), and the function gives `None`.
+///
+/// # Panics
+/// Fails the test when `python3` is absent and `PENT_REQUIRE_ALL_TESTS` is
+/// set.
+pub(crate) fn python3(test: &str) -> Option<PathBuf> {
+    let found = std::env::var_os("PATH").and_then(|path| {
+        std::env::split_paths(&path)
+            .map(|d| d.join("python3"))
+            .find(|p| p.is_file())
+    });
+    if found.is_none() {
+        common::e2e::skip(test, "python3 is not in PATH");
+    }
+    found
 }
 
 /// Wait up to 5 seconds for `path` to appear.

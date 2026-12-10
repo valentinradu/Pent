@@ -27,7 +27,7 @@ fn quiet_for(path: &Path, window: std::time::Duration) -> bool {
 #[serial]
 fn no_orphan_outlives_the_command_without_a_pid_namespace() -> TestResult {
     if check_available().is_err() || check_user_namespaces().is_err() {
-        eprintln!("skip: no Landlock or no user namespaces");
+        crate::test_support::skip("no Landlock or no user namespaces");
         return Ok(());
     }
     TEST_NO_PID_NAMESPACE.with(|flag| flag.set(true));
@@ -197,7 +197,7 @@ fn children_of(parent: u32) -> Vec<(u32, char)> {
 #[serial]
 fn the_stub_reaps_the_orphans_that_end_during_the_run() -> TestResult {
     if check_available().is_err() || check_user_namespaces().is_err() {
-        eprintln!("skip: no Landlock or no user namespaces");
+        crate::test_support::skip("no Landlock or no user namespaces");
         return Ok(());
     }
     TEST_NO_PID_NAMESPACE.with(|flag| flag.set(true));
@@ -274,7 +274,7 @@ fn zombie_run(with_areas: bool) -> TestResult {
 #[serial]
 fn a_request_to_end_kills_the_command_and_the_orphans() -> TestResult {
     if check_available().is_err() || check_user_namespaces().is_err() {
-        eprintln!("skip: no Landlock or no user namespaces");
+        crate::test_support::skip("no Landlock or no user namespaces");
         return Ok(());
     }
     if proc_isolation() == ProcIsolation::Private {
@@ -282,7 +282,7 @@ fn a_request_to_end_kills_the_command_and_the_orphans() -> TestResult {
             end_request_run(with_areas)?;
         }
     } else {
-        eprintln!("skip: no PID namespace here; only the case without one runs");
+        crate::test_support::limit("no PID namespace here; only the case without one runs");
     }
     TEST_NO_PID_NAMESPACE.with(|flag| flag.set(true));
     let result = (|| -> TestResult {
@@ -366,7 +366,7 @@ const PARENT_DEATH_DIR: &str = "PENT_TEST_PARENT_DEATH_DIR";
 #[serial]
 fn the_death_of_pent_ends_the_orphans_without_a_pid_namespace() -> TestResult {
     if check_available().is_err() || check_user_namespaces().is_err() {
-        eprintln!("skip: no Landlock or no user namespaces");
+        crate::test_support::skip("no Landlock or no user namespaces");
         return Ok(());
     }
     for with_areas in [false, true] {

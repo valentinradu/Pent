@@ -14,7 +14,10 @@ fn test_machine_id_is_random_for_each_run() -> TestResult {
         return Ok(());
     }
     let Ok(host) = std::fs::read_to_string("/etc/machine-id") else {
-        eprintln!("skip: this host has no /etc/machine-id");
+        crate::common::e2e::skip(
+            "test_machine_id_is_random_for_each_run",
+            "this host has no /etc/machine-id",
+        );
         return Ok(());
     };
     let h = Harness::new("sh")?;

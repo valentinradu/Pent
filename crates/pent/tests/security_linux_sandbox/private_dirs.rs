@@ -15,16 +15,26 @@ fn test_runtime_dir_masked() -> TestResult {
     if skip_without_sandbox() {
         return Ok(());
     }
-    let Some(py) = python3() else {
-        eprintln!("skip: no python3");
+    let Some(py) = python3("test_runtime_dir_masked") else {
         return Ok(());
     };
     let h = Harness::new("python3")?;
+    // SAFETY: getuid(2) has no precondition and cannot fail.
     let runtime = PathBuf::from(format!("/run/user/{}", unsafe { libc::getuid() }));
-    if !runtime.is_dir() {
-        eprintln!("skip: no {} on this host", runtime.display());
+    // A host with no session (a container, a CI runner) has no runtime
+    // directory: the test makes it, and removes it at the end.
+    let made = !runtime.is_dir();
+    if made && std::fs::create_dir_all(&runtime).is_err() {
+        crate::common::e2e::skip(
+            "test_runtime_dir_masked",
+            "this host has no runtime directory, and the test cannot make it",
+        );
         return Ok(());
     }
+    // The victim: without it, an empty host directory gives `COUNT 0` also
+    // when the child sees the directory of the host.
+    let victim = runtime.join(format!("pent-victim-{}", std::process::id()));
+    std::fs::write(&victim, "HOST_RUNTIME_DATA")?;
     let probe = h.script(
         "c.py",
         &format!(
@@ -34,7 +44,13 @@ fn test_runtime_dir_masked() -> TestResult {
             runtime.display()
         ),
     )?;
-    let out = h.run(&[py.to_str().unwrap(), "-I", probe.to_str().unwrap()])?;
+    let out = h.run(&[py.to_str().unwrap(), "-I", probe.to_str().unwrap()]);
+    // The clean-up runs also when the run fails.
+    let _ = std::fs::remove_file(&victim); // A failed removal leaves only a test file.
+    if made {
+        let _ = std::fs::remove_dir(&runtime); // The same: only the directory of the test.
+    }
+    let out = out?;
     assert_child_ran(&combined(&out));
     let text = combined(&out);
     assert!(
@@ -89,8 +105,7 @@ fn test_run_not_shared_with_host() -> TestResult {
     if skip_without_sandbox() {
         return Ok(());
     }
-    let Some(py) = python3() else {
-        eprintln!("skip: no python3");
+    let Some(py) = python3("test_run_not_shared_with_host") else {
         return Ok(());
     };
     let h = Harness::new("python3")?;
@@ -195,7 +210,7 @@ fn test_dev_shm_is_private() -> TestResult {
         return Ok(());
     }
     if !Path::new("/dev/shm").is_dir() {
-        eprintln!("skip: this host has no /dev/shm");
+        crate::common::e2e::skip("test_dev_shm_is_private", "this host has no /dev/shm");
         return Ok(());
     }
     let h = Harness::new("sh")?;
@@ -246,8 +261,7 @@ fn test_python_multiprocessing_works() -> TestResult {
     if skip_without_sandbox() {
         return Ok(());
     }
-    let Some(py) = python3() else {
-        eprintln!("skip: no python3");
+    let Some(py) = python3("test_python_multiprocessing_works") else {
         return Ok(());
     };
     let h = Harness::new("python3")?;

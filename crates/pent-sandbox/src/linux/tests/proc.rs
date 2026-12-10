@@ -152,10 +152,7 @@ fn children_of_this_thread() -> Option<String> {
 #[serial]
 fn the_probe_answers_and_leaves_no_process_behind() {
     let Some(before) = children_of_this_thread() else {
-        eprintln!(
-            "SKIP the_probe_answers_and_leaves_no_process_behind: \
-                 this kernel has no /proc/<pid>/task/<tid>/children"
-        );
+        crate::test_support::skip("this kernel has no /proc/<pid>/task/<tid>/children");
         return;
     };
     assert!(

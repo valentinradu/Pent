@@ -358,7 +358,7 @@ mod tests {
             .current_dir("/")
             .spawn()
         else {
-            eprintln!("skip: no sleep binary");
+            crate::test_support::skip("no sleep binary");
             return;
         };
         let caller = Caller::in_proc("sleep".into(), ProcRoot::Host, plain.id());
@@ -390,14 +390,14 @@ mod tests {
             .args(["--user", "true"])
             .status();
         if !userns.is_ok_and(|s| s.success()) {
-            eprintln!("skip: no unshare binary or no unprivileged user namespace");
+            crate::test_support::skip("no unshare binary or no unprivileged user namespace");
             return;
         }
         let Ok(mut nested) = std::process::Command::new("unshare")
             .args(["--user", "sleep", "30"])
             .spawn()
         else {
-            eprintln!("skip: no unshare binary");
+            crate::test_support::skip("no unshare binary");
             return;
         };
         // `unshare` runs `sleep` with `execve` after its namespace is ready.

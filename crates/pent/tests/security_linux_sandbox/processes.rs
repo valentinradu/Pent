@@ -45,8 +45,7 @@ fn test_signal_to_host_process_denied() -> TestResult {
     if skip_without_sandbox() {
         return Ok(());
     }
-    let Some(py) = python3() else {
-        eprintln!("skip: no python3");
+    let Some(py) = python3("test_signal_to_host_process_denied") else {
         return Ok(());
     };
     let h = Harness::new("python3")?;
@@ -79,8 +78,7 @@ fn test_proc_environ_of_host_process_denied() -> TestResult {
     if skip_without_sandbox() {
         return Ok(());
     }
-    let Some(py) = python3() else {
-        eprintln!("skip: no python3");
+    let Some(py) = python3("test_proc_environ_of_host_process_denied") else {
         return Ok(());
     };
     let h = Harness::new("python3")?;
@@ -113,8 +111,7 @@ fn test_proc_cmdline_of_host_process_denied() -> TestResult {
     if skip_without_sandbox() || skip_without_private_proc() {
         return Ok(());
     }
-    let Some(py) = python3() else {
-        eprintln!("skip: no python3");
+    let Some(py) = python3("test_proc_cmdline_of_host_process_denied") else {
         return Ok(());
     };
     let h = Harness::new("python3")?;
@@ -144,8 +141,7 @@ fn test_cannot_unshare_or_umount() -> TestResult {
     if skip_without_sandbox() {
         return Ok(());
     }
-    let Some(py) = python3() else {
-        eprintln!("skip: no python3");
+    let Some(py) = python3("test_cannot_unshare_or_umount") else {
         return Ok(());
     };
     let h = Harness::new("python3")?;
@@ -187,9 +183,10 @@ fn test_background_process_does_not_outlive_pent() -> TestResult {
     let script = h.script(
         "probe.sh",
         &format!(
-            "( i=0; while [ $i -lt 150 ]; do echo $i > '{}'; sleep 0.2; i=$((i+1)); done ) &\n\
+            "( i=0; while [ $i -lt 150 ]; do echo $i > '{m}'; sleep 0.2; i=$((i+1)); done ) &\n\
+             while [ ! -s '{m}' ]; do sleep 0.05; done\n\
              echo PENT_CHILD_RAN\n",
-            marker.display()
+            m = marker.display()
         ),
     )?;
     let out = h.run(&["sh", script.to_str().unwrap()])?;
@@ -198,7 +195,13 @@ fn test_background_process_does_not_outlive_pent() -> TestResult {
     assert!(text.contains(RAN), "the probe did not start:\n{text}");
     // Pent has exited. The marker must stop to change.
     std::thread::sleep(std::time::Duration::from_millis(600));
-    let first = std::fs::read_to_string(&marker).unwrap_or_default();
+    let first = std::fs::read_to_string(&marker)?;
+    // The probe waits for the first line, so an empty marker means that the
+    // background process never ran: the comparison below would then pass.
+    assert!(
+        !first.trim().is_empty(),
+        "the background process wrote no marker:\n{text}"
+    );
     std::thread::sleep(std::time::Duration::from_millis(800));
     let second = std::fs::read_to_string(&marker).unwrap_or_default();
     assert_eq!(

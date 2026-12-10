@@ -39,6 +39,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 RUN useradd --create-home tester
+# A login session has a runtime directory; the image has no session. The
+# test of the runtime directory (test_runtime_dir_masked) needs it.
+RUN install -d -m 0700 -o tester -g tester "/run/user/$(id -u tester)"
 USER tester
 ENV CARGO_HOME=/home/tester/.cargo
 

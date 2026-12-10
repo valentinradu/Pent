@@ -130,7 +130,7 @@ fn a_new_server_of_the_host_shows_soon() -> TestResult {
     let mut tables = HostTables::default();
     assert!(!tables.listens(free));
     let Ok(_server) = std::net::TcpListener::bind(free) else {
-        eprintln!("skip: another process took the port {free}");
+        crate::test_support::limit(&format!("another process took the port {free}"));
         return Ok(());
     };
     std::thread::sleep(HOST_TABLE_MISS_AGE + Duration::from_millis(50));

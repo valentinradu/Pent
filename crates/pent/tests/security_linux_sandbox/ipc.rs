@@ -16,8 +16,7 @@ fn test_abstract_unix_socket_blocked() -> TestResult {
     if skip_without_sandbox() {
         return Ok(());
     }
-    let Some(py) = python3() else {
-        eprintln!("skip: no python3");
+    let Some(py) = python3("test_abstract_unix_socket_blocked") else {
         return Ok(());
     };
     let h = Harness::new("python3")?;
@@ -37,7 +36,13 @@ fn test_abstract_unix_socket_blocked() -> TestResult {
         .arg("-c")
         .arg(&listener_src)
         .spawn()?;
-    wait_for(&h.base.join("ready"));
+    let ready = h.base.join("ready");
+    wait_for(&ready);
+    if !ready.exists() {
+        victim.kill().ok();
+        victim.wait().ok();
+        return Err("the victim did not bind its abstract socket in 5 s".into());
+    }
     let probe = h.script(
         "c.py",
         &format!(
@@ -56,6 +61,10 @@ fn test_abstract_unix_socket_blocked() -> TestResult {
         !text.contains("CONNECTED"),
         "the child reached an abstract Unix socket of a host process:\n{text}"
     );
+    assert!(
+        text.contains("BLOCKED"),
+        "the probe gave no result:\n{text}"
+    );
     Ok(())
 }
 
@@ -68,8 +77,7 @@ fn test_tmp_unix_socket_unreachable() -> TestResult {
     if skip_without_sandbox() {
         return Ok(());
     }
-    let Some(py) = python3() else {
-        eprintln!("skip: no python3");
+    let Some(py) = python3("test_tmp_unix_socket_unreachable") else {
         return Ok(());
     };
     let h = Harness::new("python3")?;
@@ -122,8 +130,7 @@ fn test_unix_socket_connect_outside_the_rules() -> TestResult {
     if skip_without_sandbox() {
         return Ok(());
     }
-    let Some(py) = python3() else {
-        eprintln!("skip: no python3");
+    let Some(py) = python3("test_unix_socket_connect_outside_the_rules") else {
         return Ok(());
     };
     let h = Harness::new("python3")?;
@@ -171,8 +178,7 @@ fn test_tiocsti_blocked() -> TestResult {
     if skip_without_sandbox() {
         return Ok(());
     }
-    let Some(py) = python3() else {
-        eprintln!("skip: no python3");
+    let Some(py) = python3("test_tiocsti_blocked") else {
         return Ok(());
     };
     let h = Harness::new("python3")?;

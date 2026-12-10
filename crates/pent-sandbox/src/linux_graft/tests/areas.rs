@@ -62,11 +62,7 @@ fn an_area_of_the_host_applies_the_grants_and_its_rule_covers_a_graft() -> TestR
     let areas = crate::linux::default_fuse_areas(None);
     if !areas.iter().any(|a| base.starts_with(a)) {
         let reason = "the directory of the test binary is in no area of the host";
-        assert!(
-            std::env::var_os("PENT_REQUIRE_ALL_TESTS").is_none(),
-            "the test does not run, and PENT_REQUIRE_ALL_TESTS is set: {reason}"
-        );
-        eprintln!("skip: {reason}");
+        crate::test_support::skip(reason);
         return Ok(());
     }
     home_area_run(&base)

@@ -40,25 +40,22 @@ Landlock ABI 9). The state of each row is the state on 2026-12-09.
 ## The state of the audit
 
 The audit found 49 rows (one test, or a group of tests with the same
-defect). 42 rows are fixed. 7 rows are open, all in `pent-sandbox` and in
-`crates/pent/tests/security_linux_sandbox/`.
-
-### The open rows
-
-| File | Test or guard | The defect | The fix to make |
-|---|---|---|---|
-| `security_linux_sandbox/ipc.rs` | `test_abstract_unix_socket_blocked` | The test does not check that the victim bound the socket. When the bind fails, `wait_for` gives up after 5 s, and the test passes with no victim. | Assert that the victim bound the socket, and that the text holds `BLOCKED`. |
-| `security_linux_sandbox/processes.rs` | `test_background_process_does_not_outlive_pent` | `first` and `second` use `unwrap_or_default()`. When the background process never writes the marker, both are empty, and `assert_eq!` passes. | Assert that `first` is not empty before the comparison. |
-| `security_linux_sandbox/private_dirs.rs` | `test_runtime_dir_masked` (the guard `runtime.is_dir()`) | The test skips when `/run/user/<uid>` is absent, also with `PENT_REQUIRE_ALL_TESTS`. | Make the directory in the test when it is absent. |
-| `security_linux_sandbox/support.rs`, `base.rs`, `private_dirs.rs` | the guard `python3()` of each Python probe; the skip of `test_machine_id_is_random_for_each_run` (no `/etc/machine-id`) and of `test_dev_shm_is_private` (no `/dev/shm`) | Each skip prints `skip: ...` with no test name (rule 2), and never fails with `PENT_REQUIRE_ALL_TESTS` (rule 3). Seen on 2026-12-09 and 2026-12-10. | Name the test in the skip, and fail the skip when the variable is set. |
-| `pent-sandbox/src/linux/tests/rules.rs` | `test_build_landlock_ruleset_basic`, `..._with_path_dirs`, `..._with_mounts`, `..._skips_nonexistent_paths` (the guard `check_available()`) | The only assertion is inside `if check_available().is_ok()`. On a kernel without Landlock the tests assert nothing and print nothing. | Assert the content of the ruleset, which needs no kernel. Print a reason when the test skips. |
-| `pent-sandbox/src/env.rs` | `test_safe_env_vars_includes_path`, `test_safe_env_vars_includes_home` | Each asserts that a constant list holds a constant string. | Keep one test for the whole list, with `assert_eq!` on the sorted content. |
-| `pent-sandbox/src/env.rs` | `test_safe_env_prefixes_includes_lc`, `test_safe_env_prefixes_includes_xdg` | Same defect. | Same fix. |
+defect). Each row is fixed. On 2026-12-10, a second look found three more
+defects; they are fixed too (the first three rows below).
 
 ### The fixed rows
 
 | Defect | The fix |
 |---|---|
+| 2026-12-10: `test_linux_landlock_sysfs_blocked` read `/sys/kernel/version`, which a mainline kernel does not have. The test returned with no message, so it ran on no machine. | The canary is `/sys/kernel/uevent_seqnum`, with a positive control on the host. |
+| 2026-12-10: in `pent-sandbox`, many skips printed no test name, or nothing (`spawn.rs`, `stub.rs`, `linux_watch`, `linux_procfacts`), and most never failed with `PENT_REQUIRE_ALL_TESTS`. The skip of `pent-proxy` printed no test name. | Each skip calls `test_support::skip`, which takes the test name from the test thread and fails in CI. `test_support::limit` names the two limits that a CI machine can have (no PID namespace in a container, a port that another process took). |
+| 2026-12-10: two skips of `security_linux_sandbox/` (no `/etc/machine-id`, no `/dev/shm`) had the defect of the `python3()` guard. | They call `common::e2e::skip`, with the guard `python3(test)`. |
+| `test_abstract_unix_socket_blocked` passed when the victim could not bind its socket. | The test fails when the victim is not ready after 5 s, and it asserts `BLOCKED`. |
+| `test_background_process_does_not_outlive_pent` compared two empty values when the background process wrote nothing. | The probe waits for the first marker, and the test asserts that the marker is not empty. |
+| `test_runtime_dir_masked` skipped when `/run/user/<uid>` was absent, also in CI, and an empty directory gave `COUNT 0` with no protection. | The test makes the directory when it can, and it puts a victim file in it. The CI makes the directory (`e2e/Dockerfile`, `ci.yml`), as a login session does. |
+| The guard `python3()` printed no test name and never failed in CI. | `python3(test)` calls `common::e2e::skip`. |
+| The four `test_build_landlock_ruleset_*` tests asserted only inside `if check_available().is_ok()`. | They assert the rules through `AccessPolicy`, which needs no kernel; the build of the real ruleset skips with a reason. |
+| Four tests of `env.rs` asserted that a constant list holds a constant string. | One test, `test_safe_env_lists_are_exact`, compares the two sorted lists. |
 | The Docker CI job ran 3 of the 9 test binaries, and the `test` job had no user namespace (Ubuntu 24.04 restricts it). Thus the Linux security suites ran on no CI machine. | `e2e/Dockerfile` runs `cargo test --workspace --no-fail-fast` with `PENT_REQUIRE_ALL_TESTS=1` and installs `python3` and `dbus`. `.github/workflows/ci.yml` sets `kernel.apparmor_restrict_unprivileged_userns=0` in each sandbox job and `PENT_REQUIRE_ALL_TESTS: 1` for the workflow. |
 | The guard of `security_linux_sandbox.rs` skipped when the output held `Landlock` or `user namespace`, so a broken sandbox skipped all 17 tests. | `sandbox_ready` runs `pent check` one time (commit `1b85367`). |
 | The probes of `security_linux_sandbox.rs` asserted only that a secret is absent, so a child that never started passed. | Each probe prints `PENT_CHILD_RAN` first, and `assert_child_ran` checks it (commit `1b85367`). |

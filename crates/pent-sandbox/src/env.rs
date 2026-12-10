@@ -111,24 +111,33 @@ mod tests {
     // SAFE_ENV_VARS / SAFE_ENV_PREFIXES constants
     // ========================================================================
 
+    /// The two lists decide which variables of the host reach the child,
+    /// so each change of a list must change this test too.
     #[test]
-    fn test_safe_env_vars_includes_path() {
-        assert!(SAFE_ENV_VARS.contains(&"PATH"));
-    }
-
-    #[test]
-    fn test_safe_env_vars_includes_home() {
-        assert!(SAFE_ENV_VARS.contains(&"HOME"));
-    }
-
-    #[test]
-    fn test_safe_env_prefixes_includes_lc() {
-        assert!(SAFE_ENV_PREFIXES.contains(&"LC_"));
-    }
-
-    #[test]
-    fn test_safe_env_prefixes_includes_xdg() {
-        assert!(SAFE_ENV_PREFIXES.contains(&"XDG_"));
+    fn test_safe_env_lists_are_exact() {
+        let mut vars = SAFE_ENV_VARS.to_vec();
+        vars.sort_unstable();
+        assert_eq!(
+            vars,
+            [
+                "COLORTERM",
+                "EDITOR",
+                "HOME",
+                "LANG",
+                "PAGER",
+                "PATH",
+                "SHELL",
+                "TERM",
+                "TERM_PROGRAM",
+                "TMPDIR",
+                "TZ",
+                "USER",
+                "VISUAL",
+            ]
+        );
+        let mut prefixes = SAFE_ENV_PREFIXES.to_vec();
+        prefixes.sort_unstable();
+        assert_eq!(prefixes, ["LC_", "XDG_"]);
     }
 
     // ========================================================================

@@ -183,7 +183,7 @@ fn a_file_of_the_host_never_takes_the_answer_of_its_sibling() -> TestResult {
     );
     std::fs::set_permissions(&area, std::fs::Permissions::from_mode(0o755))?;
     if made.is_ok() {
-        eprintln!("skip: the host lets this user write in a read-only directory");
+        crate::test_support::skip("the host lets this user write in a read-only directory");
         return Ok(());
     }
     assert!(lock(&tree.stand_ins).is_empty());

@@ -60,6 +60,11 @@ jobs:
             echo "this kernel has no apparmor_restrict_unprivileged_userns knob"
           fi
 
+      # A login session has a runtime directory; the runner can have none.
+      # The test of the runtime directory (test_runtime_dir_masked) needs it.
+      - name: Make the runtime directory
+        run: sudo install -d -m 0700 -o "$(id -u)" -g "$(id -g)" "/run/user/$(id -u)"
+
       - name: Build
         run: cargo build --workspace --tests
 

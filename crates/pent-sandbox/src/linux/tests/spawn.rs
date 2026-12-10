@@ -15,7 +15,8 @@ fn test_spawn_with_landlock_true_command() -> TestResult {
         dirs.workspace.clone(),
     );
     let Some(true_bin) = which("true") else {
-        return Ok(()); // skip: no `true` in PATH
+        crate::test_support::skip("no true in PATH");
+        return Ok(());
     };
     let path_dirs = test_path_dirs(&true_bin);
     let env = HashMap::new();
@@ -54,7 +55,8 @@ fn test_spawn_with_landlock_echo_command() -> TestResult {
         dirs.workspace.clone(),
     );
     let Some(echo_bin) = which("echo") else {
-        return Ok(()); // skip: no `echo` in PATH
+        crate::test_support::skip("no echo in PATH");
+        return Ok(());
     };
     let path_dirs = test_path_dirs(&echo_bin);
     let env = HashMap::new();
@@ -128,10 +130,12 @@ fn test_write_helper_writes_all() -> TestResult {
 fn test_spawn_keeps_real_uid() -> TestResult {
     use std::collections::HashMap;
     if check_available().is_err() {
+        crate::test_support::skip("Landlock is not available");
         return Ok(());
     }
     let (Some(sh), Some(id_bin)) = (which("sh"), which("id")) else {
-        return Ok(()); // skip: no sh or id in PATH
+        crate::test_support::skip("no sh or id in PATH");
+        return Ok(());
     };
     let dirs = make_test_dirs();
     let config = SandboxConfig::new(
@@ -169,10 +173,12 @@ fn test_spawn_keeps_real_uid() -> TestResult {
 fn test_proxy_only_passes_the_listeners() -> TestResult {
     use std::io::Read as _;
     if check_available().is_err() || check_user_namespaces().is_err() {
+        crate::test_support::skip("no Landlock or no user namespaces");
         return Ok(());
     }
     let Some(bash) = which("bash") else {
-        return Ok(()); // skip: the test uses /dev/tcp of bash
+        crate::test_support::skip("the test uses /dev/tcp of bash");
+        return Ok(());
     };
     let dirs = make_test_dirs();
     let config = SandboxConfig::new(

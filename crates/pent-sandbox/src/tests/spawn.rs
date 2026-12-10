@@ -29,7 +29,8 @@ fn make_test_config() -> TestDirs {
 #[cfg(target_os = "linux")]
 fn test_spawn_sandboxed_native_linux() -> TestResult {
     let Some(true_bin) = which("true") else {
-        return Ok(()); // skip: no `true` in PATH
+        crate::test_support::skip("no true in PATH");
+        return Ok(());
     };
     let dirs = make_test_config();
     let result = spawn_sandboxed(&dirs.config, &true_bin.to_string_lossy(), &[]);
@@ -93,6 +94,7 @@ fn test_linux_landlock_workspace_file_readable() -> TestResult {
     // Verifies that spawn_with_landlock grants rw access to the workspace:
     // a file written before spawning must be readable by the child process.
     if check_availability().is_err() {
+        crate::test_support::skip("Landlock is not available");
         return Ok(());
     }
     let temp = tempfile::tempdir().map_err(|e| format!("tempdir: {e}"))?;
@@ -101,7 +103,8 @@ fn test_linux_landlock_workspace_file_readable() -> TestResult {
     std::fs::write(&test_file, "hello landlock").map_err(|e| format!("write: {e}"))?;
 
     let Some(cat) = which("cat") else {
-        return Ok(()); // skip: no `cat` in PATH
+        crate::test_support::skip("no cat in PATH");
+        return Ok(());
     };
     let config = linux_test_config(workspace, NetworkMode::LocalhostOnly);
     let code = match sandboxed_exit(
@@ -113,6 +116,7 @@ fn test_linux_landlock_workspace_file_readable() -> TestResult {
         Err(SandboxError::SpawnFailed(err))
             if err.kind() == std::io::ErrorKind::PermissionDenied =>
         {
+            crate::test_support::skip("the sandbox cannot run the probe here");
             return Ok(());
         }
         Err(e) => return Err(format!("spawn_sandboxed failed: {e:?}").into()),
@@ -130,34 +134,39 @@ fn test_linux_landlock_workspace_file_readable() -> TestResult {
 #[cfg(target_os = "linux")]
 fn test_linux_landlock_sysfs_blocked() -> TestResult {
     // /sys is not in the allowed read set, so access must fail.
-    // /sys/kernel/version is present on every Linux kernel and readable
-    // without root — it's a reliable blocked-path canary.
+    // /sys/kernel/uevent_seqnum is on each kernel since 2.6, each user can
+    // read it, and the base does not give it: a reliable canary.
     if check_availability().is_err() {
+        crate::test_support::skip("Landlock is not available");
         return Ok(());
     }
-    // Skip if /sys/kernel/version doesn't exist on this kernel build.
-    if !std::path::Path::new("/sys/kernel/version").exists() {
+    let canary = "/sys/kernel/uevent_seqnum";
+    // The positive control: the host can read the canary.
+    if std::fs::read_to_string(canary).is_err() {
+        crate::test_support::skip("the host cannot read /sys/kernel/uevent_seqnum");
         return Ok(());
     }
     let temp = tempfile::tempdir().map_err(|e| format!("tempdir: {e}"))?;
     let workspace = temp.path().to_path_buf();
 
     let Some(cat) = which("cat") else {
-        return Ok(()); // skip: no `cat` in PATH
+        crate::test_support::skip("no cat in PATH");
+        return Ok(());
     };
     let config = linux_test_config(workspace, NetworkMode::LocalhostOnly);
-    let code = match sandboxed_exit(&config, &cat.to_string_lossy(), &["/sys/kernel/version"]) {
+    let code = match sandboxed_exit(&config, &cat.to_string_lossy(), &[canary]) {
         Ok(code) => code,
         Err(SandboxError::SpawnFailed(err))
             if err.kind() == std::io::ErrorKind::PermissionDenied =>
         {
+            crate::test_support::skip("the sandbox cannot run cat here");
             return Ok(());
         }
         Err(e) => return Err(format!("spawn_sandboxed failed: {e:?}").into()),
     };
     assert!(
         code != Some(0),
-        "cat /sys/kernel/version should fail because /sys is not in the Landlock allow set"
+        "cat {canary} should fail because /sys is not in the Landlock allow set"
     );
     Ok(())
 }
@@ -170,10 +179,11 @@ fn test_linux_landlock_network_blocked() -> TestResult {
     // pre_exec, leaving the child in an empty network namespace with no
     // external connectivity.
     if check_availability().is_err() {
+        crate::test_support::skip("Landlock is not available");
         return Ok(());
     }
-    // Skip if bash is not available (needed for /dev/tcp redirection).
     let Some(bash) = which("bash") else {
+        crate::test_support::skip("the test uses /dev/tcp of bash");
         return Ok(());
     };
     let temp = tempfile::tempdir().map_err(|e| format!("tempdir: {e}"))?;
@@ -192,6 +202,7 @@ fn test_linux_landlock_network_blocked() -> TestResult {
         Err(SandboxError::SpawnFailed(err))
             if err.kind() == std::io::ErrorKind::PermissionDenied =>
         {
+            crate::test_support::skip("the sandbox cannot run the probe here");
             return Ok(());
         }
         Err(e) => return Err(format!("spawn_sandboxed failed: {e:?}").into()),
@@ -212,9 +223,11 @@ fn test_linux_landlock_network_localhost_allows_loopback() -> TestResult {
     // We check ECONNREFUSED (port not listening), which proves the loopback
     // interface is up — contrast with ENETUNREACH in the blocked test.
     if check_availability().is_err() {
+        crate::test_support::skip("Landlock is not available");
         return Ok(());
     }
     let Some(bash) = which("bash") else {
+        crate::test_support::skip("the test uses /dev/tcp of bash");
         return Ok(());
     };
     let temp = tempfile::tempdir().map_err(|e| format!("tempdir: {e}"))?;
@@ -233,6 +246,7 @@ fn test_linux_landlock_network_localhost_allows_loopback() -> TestResult {
         Err(SandboxError::SpawnFailed(err))
             if err.kind() == std::io::ErrorKind::PermissionDenied =>
         {
+            crate::test_support::skip("the sandbox cannot run the probe here");
             return Ok(());
         }
         Err(e) => return Err(format!("spawn_sandboxed failed: {e:?}").into()),

@@ -99,12 +99,7 @@ struct Trees {
 fn trees() -> Result<Option<Trees>, Box<dyn std::error::Error>> {
     if !fuse_available() {
         let reason = "no unprivileged FUSE mount in a user namespace";
-        // The pipelines set the variable: there a skip is a defect.
-        assert!(
-            std::env::var_os("PENT_REQUIRE_ALL_TESTS").is_none(),
-            "the test does not run, and PENT_REQUIRE_ALL_TESTS is set: {reason}"
-        );
-        eprintln!("skip: {reason}");
+        crate::test_support::skip(reason);
         return Ok(None);
     }
     let tmp = tempfile::tempdir()?;

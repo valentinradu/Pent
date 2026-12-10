@@ -118,11 +118,7 @@ fn a_write_through_a_shared_mmap_becomes_visible() -> TestResult {
     // only when the attributes expired.
     if Command::new("python3").arg("-V").output().is_err() {
         let reason = "no python3 in PATH";
-        assert!(
-            std::env::var_os("PENT_REQUIRE_ALL_TESTS").is_none(),
-            "the test does not run, and PENT_REQUIRE_ALL_TESTS is set: {reason}"
-        );
-        eprintln!("skip: {reason}");
+        crate::test_support::skip(reason);
         return Ok(());
     }
     let file = t.real.join("f");

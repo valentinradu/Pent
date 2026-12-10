@@ -105,59 +105,108 @@ fn test_check_available_matches_the_abi_of_the_kernel() {
     }
 }
 
-#[test]
-fn test_build_landlock_ruleset_basic() {
-    let config = make_test_config();
-    let result = build_landlock_ruleset(&config, &[]);
-    // May fail if Landlock not available, that's ok
-    if check_available().is_ok() {
-        assert!(
-            result.is_ok(),
-            "Should build ruleset on Landlock-enabled system"
-        );
+/// The rules of `config` as a policy, as Landlock gets them: a rule on a
+/// path that does not exist is skipped. The policy needs no kernel.
+fn policy_of(config: &SandboxConfig, path_dirs: &[PathBuf]) -> AccessPolicy {
+    let mut policy = AccessPolicy::default();
+    add_ruleset_rules(&mut policy, config, path_dirs, &[], None);
+    policy
+}
+
+/// The rights of the rules on exactly `path`. The rights of a parent do not
+/// count: the base gives `/tmp` each right, and a test directory is there.
+fn rule_on(policy: &AccessPolicy, path: &Path) -> u64 {
+    policy
+        .rules()
+        .iter()
+        .filter(|(p, _)| p == path)
+        .fold(0, |acc, (_, a)| acc | a)
+}
+
+/// Build the real ruleset when the kernel has Landlock. Else say why the
+/// check does not run.
+fn assert_ruleset_builds(config: &SandboxConfig, path_dirs: &[PathBuf]) {
+    if let Err(e) = check_available() {
+        crate::test_support::skip(&format!("no Landlock for the real ruleset: {e}"));
+        return;
     }
+    let result = build_landlock_ruleset(config, path_dirs);
+    assert!(result.is_ok(), "the kernel refused the ruleset: {result:?}");
 }
 
 #[test]
-fn test_build_landlock_ruleset_with_path_dirs() {
-    let config = make_test_config();
-    let path_dirs = vec![PathBuf::from("/usr/bin"), PathBuf::from("/bin")];
-    let result = build_landlock_ruleset(&config, &path_dirs);
-    if check_available().is_ok() {
-        assert!(result.is_ok());
+fn test_build_landlock_ruleset_basic() -> TestResult {
+    let ws = TempDir::new()?;
+    let config = private_test_config(ws.path());
+    let policy = policy_of(&config, &[]);
+    // The workspace gets each right; a system path gets read and execute.
+    assert_eq!(rule_on(&policy, ws.path()), access::ALL);
+    let system = SYSTEM_PATHS.iter().map(Path::new).find(|p| p.is_dir());
+    if let Some(system) = system {
+        let rights = rule_on(&policy, system);
+        assert_eq!(rights & access::READ_EXECUTE, access::READ_EXECUTE);
+        assert_eq!(rights & access::WRITE_FILE, 0, "{system:?}");
     }
+    // A path outside each rule gets nothing.
+    assert_eq!(
+        policy.rights(Path::new("/root/.ssh")) & access::READ_FILE,
+        0
+    );
+    assert_ruleset_builds(&config, &[]);
+    Ok(())
 }
 
 #[test]
-fn test_build_landlock_ruleset_with_mounts() {
+fn test_build_landlock_ruleset_with_path_dirs() -> TestResult {
+    let ws = TempDir::new()?;
+    let tools = TempDir::new()?;
+    let config = private_test_config(ws.path());
+    let path_dirs = vec![tools.path().to_path_buf()];
+    let policy = policy_of(&config, &path_dirs);
+    // A directory of `PATH` gets read and execute, not write.
+    let rights = rule_on(&policy, tools.path());
+    assert_eq!(rights & access::READ_EXECUTE, access::READ_EXECUTE);
+    assert_eq!(rights & access::WRITE_FILE, 0);
+    assert_eq!(rule_on(&policy_of(&config, &[]), tools.path()), 0);
+    assert_ruleset_builds(&config, &path_dirs);
+    Ok(())
+}
+
+#[test]
+fn test_build_landlock_ruleset_with_mounts() -> TestResult {
     use crate::Mount;
-    let config = make_test_config()
+    let ws = TempDir::new()?;
+    let ro = TempDir::new()?;
+    let rw = TempDir::new()?;
+    let config = private_test_config(ws.path())
         .with_mount(Mount {
-            path: PathBuf::from("/opt/tools"),
+            path: ro.path().to_path_buf(),
             readonly: true,
         })
         .with_mount(Mount {
-            path: PathBuf::from("/var/data"),
+            path: rw.path().to_path_buf(),
             readonly: false,
         });
-    let result = build_landlock_ruleset(&config, &[]);
-    if check_available().is_ok() {
-        assert!(result.is_ok());
-    }
+    let policy = policy_of(&config, &[]);
+    assert_eq!(rule_on(&policy, ro.path()), access::READ);
+    assert_eq!(rule_on(&policy, rw.path()), access::ALL);
+    assert_ruleset_builds(&config, &[]);
+    Ok(())
 }
 
 #[test]
 fn test_build_landlock_ruleset_skips_nonexistent_paths() {
-    let config = SandboxConfig::new(
-        PathBuf::from("/nonexistent/workspace/12345"),
-        SandboxPaths::default(),
-        PathBuf::from("/tmp"),
+    let missing = PathBuf::from("/nonexistent/workspace/12345");
+    let config = SandboxConfig::new(missing.clone(), SandboxPaths::default(), missing.clone());
+    let policy = policy_of(&config, &[]);
+    // Landlock skips a rule on a path that does not exist, and so does the
+    // policy: no rule names the workspace.
+    assert!(
+        policy.rules().iter().all(|(p, _)| !p.starts_with(&missing)),
+        "{:?}",
+        policy.rules()
     );
-    let result = build_landlock_ruleset(&config, &[]);
-    // Should not fail due to nonexistent paths - they're skipped
-    if check_available().is_ok() {
-        assert!(result.is_ok());
-    }
+    assert_ruleset_builds(&config, &[]);
 }
 
 /// Execute-only access must NOT include `ReadFile`.
@@ -236,7 +285,7 @@ fn the_limit_files_come_from_the_cgroup_and_its_parents() -> TestResult {
 #[test]
 fn the_base_holds_a_path_dir_only_inside_a_system_path() -> TestResult {
     let Some(system) = SYSTEM_PATHS.iter().map(Path::new).find(|p| p.is_dir()) else {
-        eprintln!("skip: this host has no system path");
+        crate::test_support::skip("this host has no system path");
         return Ok(());
     };
     let temp = tempfile::tempdir()?;

@@ -16,11 +16,14 @@ pub(crate) const REQUIRE_ALL: &str = "PENT_REQUIRE_ALL_TESTS";
 /// is a defect.
 #[track_caller]
 pub(crate) fn skip(reason: &str) {
+    // libtest runs each test in a thread with the name of the test.
+    let current = std::thread::current();
+    let test = current.name().unwrap_or("an unnamed test");
     assert!(
         std::env::var_os(REQUIRE_ALL).is_none(),
-        "the test does not run, and {REQUIRE_ALL} is set: {reason}"
+        "{test} does not run, and {REQUIRE_ALL} is set: {reason}"
     );
-    println!("SKIP: {reason}");
+    println!("SKIP {test}: {reason}");
 }
 
 /// The variable that sets the number of rounds of a property test.
