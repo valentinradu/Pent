@@ -1,3 +1,5 @@
+use super::agent::*;
+use pent_rules::AgentReply;
 use std::num::NonZeroU16;
 
 use pent_rules::{

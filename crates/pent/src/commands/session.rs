@@ -2,109 +2,19 @@
 //! signal relay, the wait for the child, the event forwarders, the cleanup
 //! and the exit.
 
+mod cleanup;
+mod proxy;
+
 use std::path::Path;
 use std::time::Duration;
 
-use pent_proxy::ExternalListeners;
-use pent_proxy::{ProxyConfig, ProxyHandle, ProxyServer};
-use pent_sandbox::NetworkMode;
-use pent_sandbox::ProxyListeners;
-use pent_settings::ProxySettings;
 use tokio::signal::unix::{signal, Signal, SignalKind};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
 use crate::error::CliError;
-use crate::ui;
 
-// ── Proxy ────────────────────────────────────────────────────────────────────
-
-/// A running proxy and the network mode that sends the child through it.
-pub(crate) struct ProxySession {
-    /// The handle of the proxy server.
-    pub handle: ProxyHandle,
-    /// The `ProxyOnly` mode with the address of the proxy.
-    pub network: NetworkMode,
-}
-
-impl ProxySession {
-    /// Give the proxy the listeners that the child made in its network
-    /// namespace (Linux). Call this right after the spawn. Connections that
-    /// arrive before the call wait in the queue of the listener.
-    ///
-    /// # Errors
-    /// Returns an error if the spawn returned no listeners, or if the proxy
-    /// cannot use them.
-    pub fn attach(&self, listeners: Option<ProxyListeners>) -> Result<(), CliError> {
-        let listeners = listeners.ok_or_else(|| {
-            CliError::Other("the sandbox did not make the proxy listeners".to_string())
-        })?;
-        self.handle.attach_listeners(ExternalListeners {
-            tcp: listeners.tcp,
-            dns_udp: listeners.dns_udp,
-            dns_tcp: Some(listeners.dns_tcp),
-        })?;
-        Ok(())
-    }
-
-    /// Stop the proxy. A failure is not fatal: pent shows a warning.
-    pub async fn shutdown(self) {
-        if let Err(e) = self.handle.shutdown().await {
-            ui::warn(format!("proxy shutdown failed: {e}"));
-        }
-    }
-}
-
-/// The channels that the proxy sends its events to.
-pub(crate) struct ProxyChannels {
-    /// The structured events (each DNS query and each connection).
-    pub events: Option<UnboundedSender<pent_rules::WatchEvent>>,
-}
-
-/// Start the proxy with `domains` and the ports `localhost_ports` on the
-/// loopback of the host. `decider` decides a domain off the list
-/// (`pent run`); without it, the list alone decides.
-///
-/// The proxy has no host listener. The child unshares its network
-/// namespace and makes the listeners there (127.0.0.1:3128 for SOCKS5 and
-/// HTTP CONNECT, 127.0.0.1:53 for DNS). Then it sends them to pent. Call
-/// [`ProxySession::attach`] after the spawn. The child can reach only its
-/// own loopback, so all its traffic goes through the proxy. No privilege is
-/// necessary.
-///
-/// # Errors
-/// Returns an error if the settings are not valid or the proxy cannot start.
-pub(crate) async fn start_proxy(
-    settings: &ProxySettings,
-    domains: Vec<String>,
-    localhost_ports: pent_rules::LocalhostPorts,
-    channels: ProxyChannels,
-    decider: Option<std::sync::Arc<dyn pent_proxy::DomainDecider>>,
-) -> Result<ProxySession, CliError> {
-    let mut config = ProxyConfig::try_from(settings).map_err(|e| CliError::Other(e.to_string()))?;
-    config.domain_allowlist = domains;
-    config.localhost_ports = localhost_ports;
-    config.event_tx = channels.events;
-    config.decider = decider;
-    let server = ProxyServer::new(config)?;
-
-    let (handle, proxy_addr, dns_port) = (
-        server.start_unbound()?,
-        pent_sandbox::child_proxy_addr(),
-        pent_sandbox::CHILD_DNS_PORT,
-    );
-    tracing::debug!(
-        proxy = %proxy_addr,
-        dns_port,
-        "proxy started (HTTP CONNECT + SOCKS5h on same port); DNS resolved server-side"
-    );
-    Ok(ProxySession {
-        handle,
-        network: NetworkMode::ProxyOnly {
-            proxy_addr,
-            dns_port,
-        },
-    })
-}
+pub(crate) use cleanup::SessionCleanup;
+pub(crate) use proxy::{start_proxy, ProxyChannels, ProxySession};
 
 // ── Event forwarders ─────────────────────────────────────────────────────────
 
@@ -304,7 +214,7 @@ fn send_signal(pid: u32, sig: libc::c_int) {
 }
 
 /// Synthesize exit code 1 for a `wait()` that failed.
-pub(crate) fn failed_wait_status() -> std::process::ExitStatus {
+fn failed_wait_status() -> std::process::ExitStatus {
     // wait() can only fail if the child was already waited on.
     std::os::unix::process::ExitStatusExt::from_raw(1 << 8)
 }
@@ -390,127 +300,6 @@ pub(crate) fn exit_like_child(status: std::process::ExitStatus) -> ! {
         std::process::exit(128_i32.saturating_add(sig));
     }
     std::process::exit(status.code().unwrap_or(1));
-}
-
-// ── Cleanup ──────────────────────────────────────────────────────────────────
-
-/// The time that the child has to end after the request of
-/// [`SessionCleanup`], before pent sends `SIGKILL`.
-const END_GRACE: Duration = Duration::from_secs(2);
-
-/// Stops the child when the session ends early.
-///
-/// Call [`SessionCleanup::finish`] after the child exits. If the value drops
-/// before `finish` (for example on an error or during a panic), the drop
-/// ends the child: it asks the child to end (`pent_sandbox::request_end`),
-/// and it sends `SIGKILL` only when the child is still there after
-/// [`END_GRACE`]. The request lets the stub of the sandbox kill the command
-/// and end its orphans before it exits; a `SIGKILL` at once would end the
-/// stub first, and the orphans would live on.
-pub(crate) struct SessionCleanup {
-    /// The child PID while the child can still run.
-    running_child: Option<u32>,
-    /// A pidfd of the child: it becomes readable when the child exits.
-    /// `None` when the kernel gives none.
-    pidfd: Option<std::os::fd::OwnedFd>,
-    /// The time between the request and the `SIGKILL`.
-    grace: Duration,
-}
-
-impl SessionCleanup {
-    /// Track the child `child_pid`. Call it before anything can reap the
-    /// child, so that the pidfd names the child.
-    pub fn new(child_pid: u32) -> Self {
-        Self::with_grace(child_pid, END_GRACE)
-    }
-
-    /// Track the child `child_pid`, with `grace` between the request and
-    /// the `SIGKILL`.
-    fn with_grace(child_pid: u32, grace: Duration) -> Self {
-        Self {
-            running_child: Some(child_pid),
-            pidfd: open_pidfd(child_pid),
-            grace,
-        }
-    }
-
-    /// Mark the child as exited.
-    pub fn finish(mut self) {
-        self.running_child = None;
-    }
-}
-
-impl Drop for SessionCleanup {
-    fn drop(&mut self) {
-        let Some(pid) = self.running_child.take() else {
-            return;
-        };
-        if let Err(error) = pent_sandbox::request_end(pid) {
-            // ESRCH: the child is already gone.
-            tracing::debug!(pid, %error, "could not ask the child to end");
-        }
-        if !exits_within(self.pidfd.as_ref(), pid, self.grace) {
-            send_signal(pid, libc::SIGKILL);
-        }
-    }
-}
-
-/// A pidfd of the process `pid`, or `None` when the kernel gives none.
-fn open_pidfd(pid: u32) -> Option<std::os::fd::OwnedFd> {
-    use std::os::fd::FromRawFd as _;
-    let pid = libc::pid_t::try_from(pid).ok()?;
-    // SAFETY: pidfd_open(2) takes integers.
-    let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
-    let fd = libc::c_int::try_from(fd).ok().filter(|fd| *fd >= 0)?;
-    // SAFETY: pidfd_open(2) gave a new descriptor that nothing else owns.
-    Some(unsafe { std::os::fd::OwnedFd::from_raw_fd(fd) })
-}
-
-/// Whether the child `pid` exits (also as a zombie) within `limit`.
-fn exits_within(pidfd: Option<&std::os::fd::OwnedFd>, pid: u32, limit: Duration) -> bool {
-    use std::os::fd::AsRawFd as _;
-    let deadline = std::time::Instant::now() + limit;
-    loop {
-        let left = deadline.saturating_duration_since(std::time::Instant::now());
-        match pidfd {
-            Some(fd) => {
-                let mut poll = libc::pollfd {
-                    fd: fd.as_raw_fd(),
-                    events: libc::POLLIN,
-                    revents: 0,
-                };
-                // Round up, so that the wait is never shorter than `limit`.
-                let ms = libc::c_int::try_from(left.as_nanos().div_ceil(1_000_000))
-                    .unwrap_or(libc::c_int::MAX);
-                // SAFETY: `poll` is one valid entry.
-                let n = unsafe { libc::poll(&raw mut poll, 1, ms) };
-                if n > 0 {
-                    return true;
-                }
-                let failed = n < 0
-                    && std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted;
-                if failed || std::time::Instant::now() >= deadline {
-                    return false;
-                }
-            }
-            None => {
-                // Without a pidfd a zombie still answers, so the wait can
-                // take all of `limit`; the `SIGKILL` then does no harm.
-                let Ok(raw) = libc::pid_t::try_from(pid) else {
-                    return true;
-                };
-                // SAFETY: kill(2) with signal 0 only asks whether the
-                // process is there.
-                if unsafe { libc::kill(raw, 0) } != 0 {
-                    return true;
-                }
-                if left.is_zero() {
-                    return false;
-                }
-                std::thread::sleep(left.min(Duration::from_millis(50)));
-            }
-        }
-    }
 }
 
 // ── Misc ─────────────────────────────────────────────────────────────────────

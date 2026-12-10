@@ -8,6 +8,22 @@ use crate::error::CliError;
 use crate::ui;
 
 pub(crate) async fn check(cwd: PathBuf) -> Result<(), CliError> {
+    // Each check runs, also after a failure: `&=` does not stop early.
+    let mut all_ok = check_system();
+    all_ok &= check_proxy().await;
+    all_ok &= check_paths(&cwd);
+    all_ok &= check_advisor_settings().await;
+
+    if !all_ok {
+        return Err(CliError::Other("one or more checks failed".to_string()));
+    }
+
+    Ok(())
+}
+
+/// Show the platform, and check the sandbox, the user namespaces and the PID
+/// namespace. Return false when a check fails.
+fn check_system() -> bool {
     let mut all_ok = true;
 
     // 1. Platform info
@@ -49,28 +65,41 @@ pub(crate) async fn check(cwd: PathBuf) -> Result<(), CliError> {
             }
         }
     }
+    all_ok
+}
 
+/// Start and stop the proxy one time. Return false when a step fails.
+async fn check_proxy() -> bool {
     // 3. Proxy smoke-test
     let proxy_config = ProxyConfig::default();
     match ProxyServer::new(proxy_config) {
         Ok(server) => match server.start().await {
             Ok(handle) => match handle.shutdown().await {
-                Ok(()) => ui::ok("proxy"),
+                Ok(()) => {
+                    ui::ok("proxy");
+                    true
+                }
                 Err(e) => {
                     ui::error(format!("proxy shutdown: {e}"));
-                    all_ok = false;
+                    false
                 }
             },
             Err(e) => {
                 ui::error(format!("proxy start: {e}"));
-                all_ok = false;
+                false
             }
         },
         Err(e) => {
             ui::error(format!("proxy init: {e}"));
-            all_ok = false;
+            false
         }
     }
+}
+
+/// Show the paths of the configuration and of the rules, and load the
+/// configuration of `cwd`. Return false when a step fails.
+fn check_paths(cwd: &std::path::Path) -> bool {
+    let mut all_ok = true;
 
     // 4. Config and rule paths
     match ConfigLoader::global_config_path(pent_settings::PentDirs::from_env().as_ref()) {
@@ -92,14 +121,19 @@ pub(crate) async fn check(cwd: PathBuf) -> Result<(), CliError> {
         }
     }
 
-    match ConfigLoader::load(&cwd, pent_settings::PentDirs::from_env().as_ref()) {
+    match ConfigLoader::load(cwd, pent_settings::PentDirs::from_env().as_ref()) {
         Ok(_) => ui::ok("config"),
         Err(e) => {
             ui::error(format!("config: {e}"));
             all_ok = false;
         }
     }
+    all_ok
+}
 
+/// Check the settings of the advisor, its protected paths and its server.
+/// Return false when the settings or the server are not valid.
+async fn check_advisor_settings() -> bool {
     // The advisor: the settings, the key file, and the list of models of the
     // server. A server that does not answer is only a warning: pentd then
     // sends each question to the human.
@@ -113,25 +147,25 @@ pub(crate) async fn check(cwd: PathBuf) -> Result<(), CliError> {
                 ui::warn(line);
             }
             match crate::advisor::server::from_settings(&settings) {
-                Ok(None) => ui::status("advisor", "none (no [advisor] server in pent.toml)"),
-                Ok(Some(advisor)) => check_advisor(&settings, advisor).await,
+                Ok(None) => {
+                    ui::status("advisor", "none (no [advisor] server in pent.toml)");
+                    true
+                }
+                Ok(Some(advisor)) => {
+                    check_advisor(&settings, advisor).await;
+                    true
+                }
                 Err(e) => {
                     ui::error(e.to_string());
-                    all_ok = false;
+                    false
                 }
             }
         }
         Err(e) => {
             ui::error(format!("advisor: {e}"));
-            all_ok = false;
+            false
         }
     }
-
-    if !all_ok {
-        return Err(CliError::Other("one or more checks failed".to_string()));
-    }
-
-    Ok(())
 }
 
 /// The warnings for `[advisor] protect`, for the home directory `home` and the

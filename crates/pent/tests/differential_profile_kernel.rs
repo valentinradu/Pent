@@ -7,7 +7,7 @@
 //!
 //! The table holds a profile for each row. The test translates the
 //! profile into the rule file of the key, with the map of `Grants::of`
-//! (`crates/pent/src/commands/decide.rs`):
+//! (`crates/pent/src/commands/decide/grants.rs`):
 //!
 //! - `read`, `read_write` and `execute` become the rule kinds `read`,
 //!   `write` and `exec`;

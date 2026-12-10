@@ -14,7 +14,7 @@ since 2026-12-06.
 
 | ID | Finding | State now |
 |---|---|---|
-| D1 | `request_of` (`decide.rs`) used the loopback check of std: `::ffff:127.0.0.1` and `x.localhost` got the wrong kind of request. | **Fixed:** `pent_rules::is_loopback` and `is_localhost_name`. RN-30, `decide::tests::a_loopback_connection_is_a_port_request`. |
+| D1 | `request_of` (`decide/events.rs`) used the loopback check of std: `::ffff:127.0.0.1` and `x.localhost` got the wrong kind of request. | **Fixed:** `pent_rules::is_loopback` and `is_localhost_name`. RN-30, `decide::tests::events::a_loopback_connection_is_a_port_request`. |
 | D2 | The grant of the directory of the command (`is_too_broad`, `pent-sandbox`) had its own list of 11 home paths and missed most of the guard list. | **Fixed:** `Classifier::subtree_holds_guard_for` (an exec grant) and `holds_pent_dir`, on the resolved directory, with the directories of pent of the XDG variables. `tests::grants::a_grant_never_covers_a_location_of_the_guard_list`, `tests::grants::a_grant_resolves_a_relative_or_linked_directory`. |
 | D3 | Two `PrivateDestinations` enums (settings, proxy). | **Fixed:** `pent-proxy` re-exports the type of the settings. |
 | D4 | The map of an operation to a guard access, twice in the old flow. | **Removed** with the old flow. |

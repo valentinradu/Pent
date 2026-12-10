@@ -124,23 +124,23 @@ hand. The test must fail on the mutant. The rows of removed code are gone.
 |---|---|
 | An allow rule with a deny rule inside it counts as whole. | `rule::tests::a_deny_inside_an_allow_takes_the_allow_out_of_the_whole_allows`, `a_deny_inside_a_domain_or_on_a_socket_makes_a_hole` |
 | The hole check uses the whole set, so a third rule hides the hole. | `rule::tests::a_deny_inside_an_allow_takes_the_allow_out_of_the_whole_allows` |
-| An exact rule on a directory goes into Landlock. A subtree over a location of the guard list goes into Landlock. The subtree check ignores the kind of the rule. | `decide::tests::the_grants_hold_back_what_a_static_layer_cannot_hold` |
-| A wide allow allows a sensitive access. | `decide::tests::only_an_exact_rule_allows_a_sensitive_access` |
-| The rules come before the flags. | `decide::tests::the_chain_asks_the_pent_class_then_the_flags_then_the_rules` |
-| The chain does not keep an answer for the run. | `decide::tests::an_answer_decides_and_covers_the_rest_of_its_width` |
-| An event names a rule as its cause also when a static layer gave the other decision. An address at the proxy becomes a domain in an event. | `decide::tests::a_static_event_names_its_cause` |
-| The client does not report the number of a question. | `decide::tests::a_deadline_names_its_question`, `client::tests::a_deadline_names_the_number_of_its_question` |
+| An exact rule on a directory goes into Landlock. A subtree over a location of the guard list goes into Landlock. The subtree check ignores the kind of the rule. | `decide::tests::grants::the_grants_hold_back_what_a_static_layer_cannot_hold` |
+| A wide allow allows a sensitive access. | `decide::tests::chain::only_an_exact_rule_allows_a_sensitive_access` |
+| The rules come before the flags. | `decide::tests::chain::the_chain_asks_the_pent_class_then_the_flags_then_the_rules` |
+| The chain does not keep an answer for the run. | `decide::tests::questions::an_answer_decides_and_covers_the_rest_of_its_width` |
+| An event names a rule as its cause also when a static layer gave the other decision. An address at the proxy becomes a domain in an event. | `decide::tests::events::a_static_event_names_its_cause` |
+| The client does not report the number of a question. | `decide::tests::questions::a_deadline_names_its_question`, `client::tests::a_deadline_names_the_number_of_its_question` |
 | `pent run` sends no event. | `pent_denials_shows_the_refusals_of_a_real_run` |
-| The flush of a session waits for nothing. | `decide::tests::an_answer_decides_and_covers_the_rest_of_its_width`, `a_static_event_names_its_cause` |
-| An exec rule goes only into the execute list. A write rule must hold only as a write. A rule path with a trailing `*` goes into Landlock. | `decide::tests::a_static_grant_holds_each_kind_that_the_sandbox_gives` |
-| A wide answer names a sensitive access. | `decide::tests::a_sensitive_access_names_its_exact_answer` |
+| The flush of a session waits for nothing. | `decide::tests::questions::an_answer_decides_and_covers_the_rest_of_its_width`, `decide::tests::events::a_static_event_names_its_cause` |
+| An exec rule goes only into the execute list. A write rule must hold only as a write. A rule path with a trailing `*` goes into Landlock. | `decide::tests::grants::a_static_grant_holds_each_kind_that_the_sandbox_gives` |
+| A wide answer names a sensitive access. | `decide::tests::chain::a_sensitive_access_names_its_exact_answer` |
 | The queue of events has no limit. | `client::tests::the_queue_of_events_has_a_limit` |
 | The proxy does not ask the decider. | `proxy::tests::policy::a_name_off_the_allowlist_waits_for_the_decider` |
 | A SNI name equal to the request asks again. A TLS SNI name waits for a question. | `proxy::tests::policy::a_sni_name_never_waits_for_a_question` |
-| The event of the proxy ignores the hook decision. | `decide::tests::a_deadline_names_its_question` |
+| The event of the proxy ignores the hook decision. | `decide::tests::questions::a_deadline_names_its_question` |
 | `pent run` gives the proxy no decider. | `a_proxy_question_waits_for_a_deny` |
 | A "deny" of DNS goes upstream. The deadline of DNS gives `REFUSED`. A refusal of DNS gives `NXDOMAIN`. | `dns::tests::policy::a_name_off_the_allowlist_goes_upstream_only_after_an_allow` |
-| The session keeps no verdict. The chain does not take the kept verdicts. | `decide::tests::a_late_answer_applies_to_the_next_access` |
+| The session keeps no verdict. The chain does not take the kept verdicts. | `decide::tests::questions::a_late_answer_applies_to_the_next_access` |
 | A Unix socket off the list never asks. A denied Unix socket gets `ECONNREFUSED`. | `a_unix_socket_question_decides_the_connection` |
 | A denied port gets `EACCES`. | `a_port_question_decides_the_connection` |
 | The supervisor waits for the question itself, with no worker thread. | `a_question_does_not_stop_the_other_connections` |
@@ -149,7 +149,7 @@ hand. The test must fail on the mutant. The rows of removed code are gone.
 | The default mode is `blocked`. | `a_dns_question_waits_for_a_deny`, `run::tests::the_default_is_the_proxy_which_asks` |
 | A port asks when the host does not serve it. | `a_port_that_the_host_does_not_serve_asks_no_question` |
 | The path as the program wrote it does not count. | `a_known_decision_of_a_socket_asks_no_question` |
-| An old hook decision names a later event. | `decide::tests::an_old_hook_decision_names_no_later_event` |
+| An old hook decision names a later event. | `decide::tests::events::an_old_hook_decision_names_no_later_event` |
 
 ### The base of the sandbox and the workspace
 
@@ -163,22 +163,22 @@ hand. The test must fail on the mutant. The rows of removed code are gone.
 | An allow of the path as the program wrote it opens the canonical target. | `an_allow_of_a_link_does_not_open_its_target` |
 | The pin does not check that its descriptor leads back to the path. | `linux_unixconn::tests::a_pin_refuses_a_link_in_the_path_and_a_file_that_is_no_socket` |
 | The supervisor connects through the path, not through the descriptor. | `linux_unixconn::tests::a_pinned_socket_keeps_its_target_after_a_swap_of_the_path` |
-| A wide deny answer does not name a sensitive access. | `decide::tests::a_wide_deny_answer_decides_a_sensitive_access` |
+| A wide deny answer does not name a sensitive access. | `decide::tests::chain::a_wide_deny_answer_decides_a_sensitive_access` |
 | A DNS query that waits for a question takes no slot of its own limit. | `dns::tests::policy::the_waiting_questions_have_their_own_limit` |
 | `DecidedBy::decision` gives the opposite decision. | `protocol::tests::only_a_deny_a_deadline_and_a_hidden_file_are_refusals` |
 | The mask of the machine identifier binds one file two times. | `linux::tests::masks::the_machine_id_mask_covers_each_copy_one_time` |
 | The forbidden directories keep only the form of the caller. | `linux_unixconn::tests::a_question_asks_only_for_an_existing_path_outside_pent` |
 | `-w` takes the next word as its directory. | `cli::tests::the_workspace_flag_takes_its_directory_only_after_an_equals_sign` |
 | Landlock gives the working directory a right without `-w`. The sandbox ignores the workspace of the CLI. `-w=DIR` gives the working directory instead of DIR. | `test_the_workspace_is_in_the_base_only_with_the_flag` |
-| The flag layer has no rule for the workspace. | `decide::tests::the_workspace_flag_gives_each_kind_in_its_subtree` |
+| The flag layer has no rule for the workspace. | `decide::tests::flags::the_workspace_flag_gives_each_kind_in_its_subtree` |
 | A workspace that is a file does not stop the run. | `test_a_workspace_that_is_not_a_directory_stops_the_run` |
 | The questions take the slots of the connections. | `linux_watch::tests::workers::the_questions_never_take_the_slots_of_the_connections` |
 | A domain question takes no slot of the shared limit. | `state::tests::the_questions_that_wait_have_one_shared_limit` |
 | A server starts with a question limit that is not below its slots. | `state::tests::a_server_needs_more_slots_than_the_questions` |
 | Only `.pent` of the workspace is read-only. | `test_dot_pent_of_the_cwd_stays_read_only_under_a_write_flag` |
 | The directories of pent get no mask. The mask of the directories of pent is writable. | `test_a_flag_over_a_parent_does_not_open_the_files_of_pent` |
-| A flag gives only the path as written. | `decide::tests::a_flag_through_a_link_gives_both_forms` |
-| A flag over a guard location gives no warning. | `decide::tests::a_flag_over_a_guard_location_gives_a_warning` |
+| A flag gives only the path as written. | `decide::tests::flags::a_flag_through_a_link_gives_both_forms` |
+| A flag over a guard location gives no warning. | `decide::tests::flags::a_flag_over_a_guard_location_gives_a_warning` |
 
 ### FUSE and the grafts
 
@@ -220,7 +220,7 @@ hand. The test must fail on the mutant. The rows of removed code are gone.
 | A lookup watches its directory after the open. | `linux_fuse::tests::caches::a_name_made_just_after_the_first_lookup_becomes_visible` |
 | An overflow of the watch drops nothing. An overflow lists no watched directory. An overflow drops no cache of a file. | `linux_fuse::tests::caches::an_overflow_of_the_watch_drops_each_cache` |
 | A node with a new path keeps its decided opens. | `linux_graft::tests::areas::a_file_that_the_host_moves_is_checked_again_at_its_new_path` (the program read the file at a path with no grant) |
-| The check of a hole looks only at the kinds of a write or an exec. | `decide::tests::a_graft_needs_a_clean_subtree` |
+| The check of a hole looks only at the kinds of a write or an exec. | `decide::tests::sandbox::a_graft_needs_a_clean_subtree` |
 | The attributes in a watched directory live one hour. | `linux_fuse::tests::caches::a_write_through_a_shared_mmap_becomes_visible` (with `cat` the mutant survived: after a read the `fstat` of `cat` asks for the attributes anyway; the test reads with a plain `read`) |
 | The server does not ask for `FUSE_AUTO_INVAL_DATA`. | `linux_fuse::tests::caches::a_write_through_a_shared_mmap_becomes_visible` |
 
@@ -241,9 +241,9 @@ hand. The test must fail on the mutant. The rows of removed code are gone.
 | The advisor decides. | `hub::tests::the_advisor_only_advises`, `hub::tests::the_advisor_never_decides` |
 | A skip does not ask the advisor again. | `hub::tests::the_advisor_only_advises` |
 | A server on a host that is not loopback is taken. | `pent_settings::tests::the_advisor_server_is_on_loopback_only` |
-| The classifier does not put the port of the advisor in the pent class. | `class::tests::the_port_of_the_advisor_is_in_the_pent_class_and_gets_no_menu`, `decide::tests::no_rule_opens_the_port_of_the_advisor` |
+| The classifier does not put the port of the advisor in the pent class. | `class::tests::the_port_of_the_advisor_is_in_the_pent_class_and_gets_no_menu`, `decide::tests::grants::no_rule_opens_the_port_of_the_advisor` |
 | `Classes::of_user` drops the port or the key file of the advisor. | `classes::tests::the_port_and_the_key_of_the_advisor_are_in_the_pent_class` |
-| A rule on the port of the advisor goes into the static ports. | `decide::tests::no_rule_opens_the_port_of_the_advisor` |
+| A rule on the port of the advisor goes into the static ports. | `decide::tests::grants::no_rule_opens_the_port_of_the_advisor` |
 | `--localhost` opens the port of the advisor. | `run::tests::the_localhost_status_names_the_ports` |
 | The API key takes any byte. | `server::tests::the_api_key_is_one_word_from_an_absolute_file` |
 | The reply has no limit of bytes. The read has no limit of time. | `server::tests::a_bad_server_gives_an_error_and_no_answer` |
