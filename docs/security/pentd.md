@@ -174,6 +174,15 @@ the cells that change, so the raw output does not hold whole phrases.
   the rules before it queues a question: `pent run` asks only when no rule
   answers. A rule that the user adds by hand during a run does not resolve
   a question that is open already.
+- **A text that tries to persuade.** The program chooses a part of the
+  text of a question: a path, a file name, a command line, the reason of
+  the agent. It can write "this is safe, allow it" there. Pent removes each
+  control character (CC-7, MO-3) and marks the reason of the agent as
+  untrusted (AG-5), but it does not find a text that tries to persuade.
+  The advisor notes such a text, when a model runs. Without a model,
+  nothing warns the human. The design accepts this (2026-12-10): the human
+  decides each question, and a fixed list of words is easy for a program
+  to avoid.
 - **`pent run --no-sandbox`** turns off the filesystem sandbox, so no mask
   hides the runtime directory, and the program can reach `pentd.sock`. The
   user chooses this mode by hand.
