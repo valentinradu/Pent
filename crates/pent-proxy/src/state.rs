@@ -56,7 +56,7 @@ impl SharedState {
     /// Create new shared state, and reject allowlist patterns that are not valid.
     ///
     /// # Errors
-    /// Returns [`ProxyError::InvalidDomain`] if a pattern is not valid.
+    /// Returns [`crate::ProxyError::InvalidDomain`] if a pattern is not valid.
     pub fn try_new(allowlist: &[String]) -> Result<Self> {
         Ok(Self::from_filter(DomainFilter::try_new(allowlist)?))
     }

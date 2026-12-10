@@ -3,8 +3,7 @@
 //! Pent has one settings file: the global `pent.toml` in the pent config
 //! directory (`$XDG_CONFIG_HOME/pent/pent.toml`, default
 //! `~/.config/pent/pent.toml`). Pent has no project or local settings file.
-//! The paths and the domains are in the profiles (see
-//! [`crate::ProfileStore`]).
+//! The paths and the domains are in the rules (see [`crate::RuleStore`]).
 
 use crate::{PentConfig, PentDirs, SettingsError};
 use std::path::{Path, PathBuf};
