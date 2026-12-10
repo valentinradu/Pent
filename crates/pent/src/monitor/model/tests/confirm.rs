@@ -130,3 +130,45 @@ fn a_move_just_after_the_selection_moved_by_itself_confirms_nothing() {
     assert_eq!(m.selected().map(|q| q.id.0), Some(3));
     assert!(answered(&m.key(Key::Char('a'))).is_empty());
 }
+
+/// SEC-1 with the settle time: a change that stayed on the screen for
+/// [`crate::monitor::model::confirm::SETTLE_TIME`] was there to see, so the first key
+/// answers. This holds for the first question, for a question that took
+/// the place of an answered one, and for a new group.
+#[test]
+fn a_change_that_stayed_on_the_screen_needs_no_confirmation() {
+    let settled = |m: &mut Model| {
+        let later = m.now() + crate::monitor::model::confirm::SETTLE_TIME;
+        m.set_now(later);
+    };
+    let mut m = model_with(vec![read(1, "cargo", "/h/r/a", "/h/r")]);
+    settled(&mut m);
+    assert_eq!(answered(&m.key(Key::Char('a'))), [QuestionId(1)]);
+    let mut m = model_with(vec![
+        read(1, "cargo", "/h/r/a", "/h/r"),
+        read(2, "node", "/h/s/b", "/h/s"),
+    ]);
+    m.key(Key::Enter);
+    m.apply(verdict(1, Scope::Run));
+    settled(&mut m);
+    assert_eq!(answered(&m.key(Key::Char('a'))), [QuestionId(2)]);
+    let mut m = model_with(vec![read(1, "cargo", "/h/r/a", "/h/r")]);
+    m.key(Key::Enter);
+    m.apply(Message::Question(read(2, "cargo", "/h/r/b", "/h/r")));
+    settled(&mut m);
+    assert_eq!(answered(&m.key(Key::Char('A'))), [QuestionId(1)]);
+}
+
+/// SEC-1: pentd sends the selected question again when its facts come
+/// (the process chain, the directory). The facts change nothing that
+/// the answer allows, so the key answers at once.
+#[test]
+fn new_facts_of_the_selected_question_need_no_confirmation() {
+    let mut m = model_with(vec![read(1, "cargo", "/h/r/a", "/h/r")]);
+    m.key(Key::Enter);
+    let mut again = read(1, "cargo", "/h/r/a", "/h/r");
+    again.ask.context = pent_rules::Context::new(Vec::new(), Some("/h/r".to_string()), Vec::new());
+    again.ask.asked = Timestamp(1_795_348_801_000);
+    m.apply(Message::Question(again));
+    assert_eq!(answered(&m.key(Key::Char('a'))), [QuestionId(1)]);
+}

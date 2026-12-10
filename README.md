@@ -68,9 +68,10 @@ after a deadline, and the question stays open.
 | `Tab` | Go to the events tab or the rules tab. |
 | `q` | Quit. |
 
-When the selection moves without a key from you, the first `a` or `d` does
-not answer. It shows the change, and you press the key again. Thus you
-never answer a question that you did not select.
+When the selection moves without a key from you, an `a` or `d` in the
+next 1.5 seconds does not answer. It shows the change, and you press the
+key again. Thus a key that you pressed for one question never answers
+another.
 
 ## Things to try
 

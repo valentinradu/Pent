@@ -69,8 +69,11 @@ fn verdict(id: u64, scope: Scope) -> Message {
     })
 }
 
+/// A model with `questions`, and a clock that stands still: each key
+/// comes at the moment of the last change.
 fn model_with(questions: Vec<Question>) -> Model {
     let mut m = Model::default();
+    m.set_now(std::time::Instant::now());
     for q in questions {
         m.apply(Message::Question(q));
     }

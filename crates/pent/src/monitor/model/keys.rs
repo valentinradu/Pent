@@ -35,37 +35,18 @@ impl Model {
 
     /// A key on the questions tab.
     ///
-    /// An answer key acts only on what the human chose (SEC-1). After the
-    /// selection changed with no key of the human, the first answer key
-    /// only shows that, and Enter, `i` or the same answer key again
-    /// confirms. A move key does not confirm. A group answer goes only when the group of the selection
-    /// is the one of the last key of the human. A human who moved to a
-    /// question answers it at once.
+    /// An answer key acts only on what the human chose (SEC-1). Less than
+    /// [`super::confirm::SETTLE_TIME`] after the selection changed with no
+    /// key of the human, the first answer key only shows that, and Enter,
+    /// `i` or the same answer key again confirms. A move key does not
+    /// confirm. A group answer goes at once only when the group of the
+    /// selection is the one of the last key of the human, or did not
+    /// change in that time. A human who moved to a question answers it at
+    /// once.
     fn question_key(&mut self, key: Key) -> Vec<Action> {
         let actions = self.question_key_inner(key);
         self.seen_group = self.selected_group().cloned();
         actions
-    }
-
-    /// Return true if an answer key may answer now. Else the key shows why
-    /// not, and the same key again answers.
-    fn confirmed(&mut self, group: bool) -> bool {
-        if self.selected.is_none() {
-            return true;
-        }
-        if self.unconfirmed {
-            self.unconfirmed = false;
-            self.status = Some(
-                "the selection changed: check the question, then press the key again".to_string(),
-            );
-            return false;
-        }
-        if group && self.selected_group() != self.seen_group.as_ref() {
-            self.status =
-                Some("the group changed: check the group, then press the key again".to_string());
-            return false;
-        }
-        true
     }
 
     /// [`Model::question_key`] without the record of the group.

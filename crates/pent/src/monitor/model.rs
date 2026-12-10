@@ -20,6 +20,7 @@
 //!   them, so the screen shows each loss.
 
 mod answer;
+mod confirm;
 mod keys;
 
 use std::collections::{HashMap, VecDeque};
@@ -149,6 +150,12 @@ pub(crate) struct Model {
     /// The group of the selection at the last key of the human. A group
     /// answer goes only when the group is still the same (SEC-1).
     seen_group: Option<Group>,
+    /// The time of the last change of the selection or of its group with
+    /// no key of the human (see [`confirm`]).
+    changed_at: Option<std::time::Instant>,
+    /// The time of a test, in place of the clock.
+    #[cfg(test)]
+    fixed_now: Option<std::time::Instant>,
 }
 
 impl Default for Model {
@@ -174,6 +181,9 @@ impl Default for Model {
             status: None,
             unconfirmed: false,
             seen_group: None,
+            changed_at: None,
+            #[cfg(test)]
+            fixed_now: None,
         }
     }
 }
@@ -368,17 +378,30 @@ impl Model {
 
     // ── What changes the model ──────────────────────────────────────────
 
-    /// Take a message of pentd.
+    /// Take a message of pentd. A change of the selection or of its group
+    /// is a change that the human did not make (SEC-1).
     pub(crate) fn apply(&mut self, message: Message) -> Vec<Action> {
+        let before = self.selected_group().cloned();
+        let actions = self.apply_inner(message);
+        if self.selected_group() != before.as_ref() {
+            self.mark_changed();
+        }
+        actions
+    }
+
+    /// [`Model::apply`] without the record of a change of the group.
+    fn apply_inner(&mut self, message: Message) -> Vec<Action> {
         match message {
             Message::Question(question) => {
                 let id = question.id;
                 match self.questions.iter_mut().find(|q| q.id == id) {
                     Some(old) => {
-                        if *old != question && self.selected == Some(id) {
-                            self.unconfirmed = true;
-                        }
+                        let changed = !confirm::same_answer(old, &question);
                         *old = question;
+                        if changed && self.selected == Some(id) {
+                            self.unconfirmed = true;
+                            self.mark_changed();
+                        }
                     }
                     None => self.questions.push(question),
                 }
@@ -386,6 +409,7 @@ impl Model {
                 if self.selected.is_none() {
                     self.selected = Some(id);
                     self.unconfirmed = true;
+                    self.mark_changed();
                 }
             }
             Message::Verdict(verdict) => {
@@ -457,6 +481,7 @@ impl Model {
             .or_else(|| place.checked_sub(1).and_then(|p| ordered.get(p)))
             .copied();
         self.unconfirmed = self.selected.is_some();
+        self.mark_changed();
     }
 }
 

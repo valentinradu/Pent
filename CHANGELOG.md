@@ -50,6 +50,9 @@ Your profiles of 0.2.x are not used: each program starts from the base.
 
 ### Fixed
 
+- **The monitor says "the selection changed" less often.** A change that
+  stayed on the screen for 1.5 s needs no second key. New facts of the
+  selected question (the process chain, the directory) are no change.
 - **Ctrl-C stops a program that waits for a question about a file.**
   Before, the program stayed until the deadline (120 s). A program that
   catches SIGINT itself (Python, Node) still waits until the deadline.
