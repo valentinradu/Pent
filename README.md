@@ -3,51 +3,109 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 ![Platform: Linux](https://img.shields.io/badge/Platform-Linux-blue.svg)
 
-Run a program with almost no access. When it needs more, pent asks you
-while it runs, and it remembers your answer.
+Pent runs a program in a sandbox that starts almost empty. The program
+can use the system programs and libraries, `/etc` and its own `/tmp`.
+Your home directory, the network and the sockets of your machine are
+closed.
 
-## Quick start
-
-```bash
-yay -S pent                 # Arch Linux; for Debian and Ubuntu, see below
-
-pent run -w -- claude       # -w: the program may change the current directory
-pent monitor                # in a second terminal: answer the questions
-```
-
-The first run asks more. Each answer becomes a rule, so the next run
+When the program tries to open something more, the access waits, and pent
+asks you. You allow or deny it in a second terminal. Then the program
+continues. Pent keeps your answer as a rule if you want, so the next run
 asks less.
 
-## How it works
+Use pent for a tool that you do not fully trust: a coding agent, a build
+script, a package that you just installed.
 
-- **The program starts with the base:** the system programs and libraries,
-  `/etc`, and its own empty `/tmp`. Your home directory, the workspace, the
-  network and the sockets of your machine are closed.
-- **A new access waits for an answer.** The program does not see a
-  difference, except the time.
-- **The answers come from a chain:** your rules, then you in
-  `pent monitor`. An optional local model only advises; you decide. A
-  question that nobody answers in time fails like a refusal, and it stays
-  open for the next run.
-- **Each answer has a width:** one file, a directory, a subtree, or a domain
-  such as `*.example.com`.
-- **Pent never lies to the program.** It allows, refuses or asks. It does
-  not write to the terminal of the program.
-- **No root, no containers.** Pent uses Linux namespaces, Landlock, FUSE and
-  a proxy for the network.
+## A first run
 
-| The program wants to | Pent asks |
+Open three terminals.
+
+**Terminal 1** runs pentd, the daemon that holds the questions. `-v` shows
+what it does. (`pent run` also starts pentd when it does not run.)
+
+```bash
+pent daemon -v
+```
+
+**Terminal 2** shows the questions:
+
+```bash
+pent monitor
+```
+
+**Terminal 3** runs a program in the sandbox:
+
+```bash
+pent run -- ls ~
+```
+
+`ls` stops, because it must list your home directory. The monitor shows
+the question. `pent questions` shows the same question as text:
+
+```
+m6whwr  ls  list /home/you
+    program ls, session dqq2r7, asked 2026-12-10T20:40:56Z
+    place: the home directory of the user
+    process: "ls" "/home/you"
+    directory: "/home/you/projects/demo"
+    --width 0  list /home/you
+```
+
+Press `a` in the monitor, and `ls` prints your home directory. Press `d`,
+and `ls` gets "Permission denied". If nobody answers, the access fails
+after a deadline, and the question stays open.
+
+## The monitor
+
+| Key | Action |
 |---|---|
-| read, write or run a file outside the base | "may claude read `~/.cargo/registry/**`?" |
-| list a directory | "may claude list `~`?" |
-| reach a domain | "may claude reach `api.anthropic.com`?" |
-| connect to a Unix socket or a port on localhost | "may claude connect to `localhost:5432`?" |
+| `j` / `k` | Select the next or the previous question. |
+| `h` / `l`, or `0`–`9` | Change the width: the file, the directory, the subtree, or a domain such as `*.example.com`. |
+| `s` | Change the scope: this run, `remember` (a rule), or `remember here` (a rule for this workspace only). |
+| `a` / `d` | Allow or deny the question. |
+| `A` / `D` | Allow or deny the group of the question. |
+| `Enter` or `i` | Show the facts: the place, the process chain, the earlier accesses. |
+| `Tab` | Go to the events tab or the rules tab. |
+| `q` | Quit. |
 
-**Sensitive paths** (keys, tokens, shell start files) and strong sockets
-(Docker, `ssh-agent`) always go to you, with a warning. The files of pent are
-never visible to the program. With `-w` the program writes the whole
-workspace, also `.git` and the build files: review its work before you run a
-tool on it.
+When the selection moves without a key from you, the first `a` or `d` does
+not answer. It shows the change, and you press the key again. Thus you
+never answer a question that you did not select.
+
+## Things to try
+
+| Command | What pent asks |
+|---|---|
+| `pent run -- cat /etc/os-release` | Nothing: `/etc` is in the base. |
+| `pent run -- cat ~/.bashrc` | A read of a sensitive file. It shows a warning, and only an answer for that exact file opens it. |
+| `pent run -- curl -sI https://example.com` | The DNS query, then the connection to `example.com`. |
+| `pent run -- curl -s localhost:8000` | A port on localhost. Start `python3 -m http.server 8000` first. |
+| `pent run -- ssh-add -l` | The socket of your SSH agent, with a warning. |
+| `pent run -w -- cargo build` | `~/.cargo`, the registry and `crates.io`. `-w` gives the program the current directory. |
+
+Answer the `cargo build` questions with `remember`, then run it again. The
+second run asks much less.
+
+Flags answer in advance for one run: `--read PATH`, `--write PATH`,
+`--allow DOMAIN`, `--localhost PORT`, `--unix-socket PATH`. With
+`--network blocked`, each network access fails with no question. Run
+`pent run --help` for each flag.
+
+## Rules
+
+Each program has its own rules, in `~/.local/state/pent/rules/`. The key
+is the name of the program (`cargo`, `claude`); `--key NAME` sets another.
+
+```bash
+pent rules list                             # the keys that have rules
+pent rules show cargo                       # the rules of cargo, with numbers
+pent rules forget cargo 3                   # remove rule 3
+pent rules profile save rust --from cargo   # copy the rules of cargo into the profile "rust"
+pent rules profile use rust rustc           # rustc uses the rules of "rust" too
+```
+
+To answer from a script, use `pent questions`, then
+`pent allow ID [--width N] [--remember [--here]]` or `pent deny ID`.
 
 ## Agents
 
@@ -57,48 +115,22 @@ pent run -w -- claude
 
 The agent and each program that it starts run in one sandbox. The agent
 cannot allow anything. Inside the sandbox, `pent denials` shows what pent
-refused, and `pent skip ID REASON` sends a question to you with a reason.
-[examples/claude-code](examples/claude-code) has a hook that tells Claude Code
-what pent refused, after each tool call.
+refused, and `pent skip ID "reason"` sends a question to you with a
+reason. [examples/claude-code](examples/claude-code) has a hook that tells
+Claude Code what pent refused after each tool call.
 
-## Configuration
+With `-w`, the agent can change each file of the workspace, also `.git`
+and the build files. Review its work before you run a tool on it.
 
-`~/.config/pent/pent.toml`:
+## Install
 
-```toml
-# Optional: a model behind a local llama.cpp server (llama-server, llama-swap)
-# advises on each question; you decide. `pent check` tells if the server answers.
-[advisor]
-server = "http://127.0.0.1:8012"
-model  = "qwen3.6-35b-a3b"
-api_key_file = "~/.config/llama-swap/api-key"   # only when the server has a key
-protect = ["~/.storage/models"]   # the model files and the server configuration
-ports   = [5800]                  # the other ports of the server (llama-swap)
+On Arch Linux:
 
-# Optional: a command that pent runs when questions wait.
-[notify]
-command = ["sh", "-c", "notify-send -A open=Open pent \"$PENT_PENDING programs need your attention\" | grep -q open && foot -e pent monitor"]
+```bash
+yay -S pent
 ```
 
-| Command | Description |
-|---|---|
-| `pent run [-w[=DIR]] -- CMD` | Run a command. `--read`, `--write`, `--allow DOMAIN` and the other flags answer in advance for one run. |
-| `pent monitor` | Answer the questions, with the advice of the advisor. |
-| `pent questions`, `pent allow ID`, `pent deny ID` | Answer from a script. |
-| `pent rules list` / `show KEY` / `forget KEY` | Read and change your rules. |
-| `pent daemon` | Run pentd in the foreground (it also starts on demand, or as a systemd user unit). |
-| `pent check` | Show what your kernel gives. |
-
-The rules are in `~/.local/state/pent/rules/`, one TOML file
-for each program.
-
-## Requirements
-
-- Linux with Landlock (6.2 or later) and unprivileged user namespaces.
-- `/dev/fuse`.
-- `pent check` tells you what is missing.
-
-## Install on Debian and Ubuntu
+On Debian and Ubuntu:
 
 ```bash
 curl -fsSL https://valentinradu.github.io/Pent/apt/KEY.gpg \
@@ -109,12 +141,41 @@ echo "deb [signed-by=/etc/apt/keyrings/pent.gpg arch=$(dpkg --print-architecture
 sudo apt update && sudo apt install pent
 ```
 
+From the source, with Rust installed:
+
+```bash
+make install    # pent goes to ~/.cargo/bin, the man pages to ~/.local/share/man
+```
+
+Pent needs Linux with Landlock (kernel 6.2 or later), unprivileged user
+namespaces and `/dev/fuse`. It needs no root. `pent check` tells you what
+your system gives.
+
+## Configuration
+
+`pent config init` writes `~/.config/pent/pent.toml`. Both sections are
+optional.
+
+```toml
+# A local model that writes one sentence about each question. You still decide.
+[advisor]
+server = "http://127.0.0.1:8012"            # llama-server or llama-swap
+model  = "qwen3.6-35b-a3b"
+api_key_file = "~/.config/llama-swap/api-key"
+protect = ["~/.storage/models"]             # the files of the model server
+ports   = [5800]                            # the other ports of the server
+
+# A command that pent runs when questions wait.
+[notify]
+command = ["notify-send", "pent", "a program waits for your answer"]
+```
+
 ## Security
 
 Pent is a guard rail, not a guarantee. For a program that you believe is
 hostile, use a VM. [docs/design/pent.md](docs/design/pent.md) is the
-design, and [docs/security](docs/security/) holds the claims and their
-tests.
+design, and [docs/security](docs/security/) holds each claim with its
+test.
 
 ## License
 
