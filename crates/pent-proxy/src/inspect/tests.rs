@@ -164,44 +164,21 @@ async fn test_read_initial_reads_split_record() {
     drop(writer.await.unwrap());
 }
 
-/// The lock of the ports of the process. A test that changes the ports
-/// holds it, so that two tests do not see the ports of each other.
-static PORT_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-/// The ports of the process, for one test. The drop gives the usual
-/// ports back.
-///
-/// The field holds the lock for the life of the guard. Nothing reads
-/// it, thus the `allow`.
-pub(crate) struct PortGuard(#[allow(dead_code)] std::sync::MutexGuard<'static, ()>);
-
-impl PortGuard {
-    /// Take the lock and set `ports`.
-    pub(crate) fn set(ports: InspectPorts) -> Self {
-        let lock = PORT_LOCK
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        set_inspect_ports(ports);
-        Self(lock)
-    }
-}
-
-impl Drop for PortGuard {
-    fn drop(&mut self) {
-        set_inspect_ports(InspectPorts::default());
-    }
-}
-
 /// The proxy inspects the host name on port 443 and on port 80. If this
 /// selection gives `None`, the proxy relays without any check of the SNI
 /// or of the `Host` header, and domain fronting works.
 #[test]
 fn inspection_runs_on_port_443_and_on_port_80() {
-    let _guard = PortGuard::set(InspectPorts::default());
-    assert_eq!(Inspect::for_port(443), Some(Inspect::Tls));
-    assert_eq!(Inspect::for_port(80), Some(Inspect::Http));
-    assert_eq!(Inspect::for_port(8443), None);
-    assert_eq!(Inspect::for_port(22), None);
+    assert_eq!(
+        Inspect::for_port_in(443, InspectPorts::default()),
+        Some(Inspect::Tls)
+    );
+    assert_eq!(
+        Inspect::for_port_in(80, InspectPorts::default()),
+        Some(Inspect::Http)
+    );
+    assert_eq!(Inspect::for_port_in(8443, InspectPorts::default()), None);
+    assert_eq!(Inspect::for_port_in(22, InspectPorts::default()), None);
 }
 
 /// The end-to-end proof against domain fronting: the client asks for a
@@ -210,8 +187,9 @@ fn inspection_runs_on_port_443_and_on_port_80() {
 /// destination must get no byte of the client.
 ///
 /// The test needs a server on the port that the proxy inspects. An
-/// unprivileged process cannot bind the port 443, thus the test sets
-/// the port of the inspection to the port of its own server.
+/// unprivileged process cannot bind the port 443, thus the configuration
+/// of the proxy sets the port of the inspection to the port of its own
+/// server.
 #[test]
 fn the_proxy_does_not_relay_a_fronted_host() {
     use std::net::SocketAddr;
@@ -226,10 +204,6 @@ fn the_proxy_does_not_relay_a_fronted_host() {
         crate::test_support::skip("this machine gives no address for a TCP listener");
         return;
     };
-    let _guard = PortGuard::set(InspectPorts {
-        tls: dest_addr.port(),
-        ..InspectPorts::default()
-    });
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -258,6 +232,10 @@ fn the_proxy_does_not_relay_a_fronted_host() {
         let state = Arc::new(crate::SharedState::new(vec!["localhost".to_string()]));
         let config = crate::TcpProxyConfig {
             private_destinations: crate::PrivateDestinations::Allow,
+            inspect_ports: InspectPorts {
+                tls: dest_addr.port(),
+                ..InspectPorts::default()
+            },
             ..crate::TcpProxyConfig::default()
         };
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -406,11 +384,17 @@ async fn test_read_initial_keeps_bytes_on_timeout() {
 /// for data of the client.
 #[test]
 fn only_the_two_ports_of_a_first_client_message_get_an_inspection() {
-    assert_eq!(Inspect::for_port(443), Some(Inspect::Tls));
-    assert_eq!(Inspect::for_port(80), Some(Inspect::Http));
+    assert_eq!(
+        Inspect::for_port_in(443, InspectPorts::default()),
+        Some(Inspect::Tls)
+    );
+    assert_eq!(
+        Inspect::for_port_in(80, InspectPorts::default()),
+        Some(Inspect::Http)
+    );
     for port in [0u16, 22, 25, 8080, 8443, 65535] {
         assert_eq!(
-            Inspect::for_port(port),
+            Inspect::for_port_in(port, InspectPorts::default()),
             None,
             "port {port} must get no inspection"
         );

@@ -87,6 +87,7 @@ pub use decider::{DecisionFuture, DomainDecider, DomainVerdict};
 pub(crate) use dns::{DnsServer, DnsServerConfig};
 pub use error::ProxyError;
 pub use filter::{DomainFilter, DomainMatch};
+pub use inspect::InspectPorts;
 pub use netaddr::PrivateDestinations;
 pub(crate) use pent_rules::{DomainName, DomainNameError};
 pub(crate) use proxy::{TcpProxy, TcpProxyConfig};

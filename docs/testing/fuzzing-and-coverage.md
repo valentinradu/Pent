@@ -175,8 +175,8 @@ in `dns.rs` (NOTIMP, NXDOMAIN, SERVFAIL, a datagram that does not match, a
 message with the QR bit, the TCP limits), `proxy.rs` (the 502 reply),
 `server.rs` (each setting, `add_domain`), `inspect.rs` (port 80) and
 `event.rs`. Later seams closed two more: `DnsServerConfig::read_resolvers`
-takes the path of the resolver file, and `InspectPorts` lets
-`the_proxy_does_not_relay_a_fronted_host` drive the inspection branch of
+takes the path of the resolver file, and the field `inspect_ports` of
+`TcpProxyConfig` lets `the_proxy_does_not_relay_a_fronted_host` drive the inspection branch of
 `serve` (see [mutation.md](mutation.md)).
 
 ### The open gaps

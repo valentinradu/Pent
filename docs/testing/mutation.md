@@ -359,7 +359,7 @@ A test kills each one now.
 |---|---|
 | `private_file.rs` | `create_new_private_from` takes the source of the names; `create_new_private` gives it `temp_names`. `nonce_from` takes the value of the clock. |
 | `dns/config.rs` | `DnsServerConfig::read_resolvers` takes the path of the resolver file; `read_system_resolvers` gives it `/etc/resolv.conf`. |
-| `inspect.rs` | `InspectPorts` holds the two ports of the inspection (443 and 80 by default). `Inspect::for_port_in` takes the value; `Inspect::for_port` reads the value of the process. |
+| `inspect.rs` | `InspectPorts` holds the two ports of the inspection (443 and 80 by default). It is a field of `ProxyConfig` and of `TcpProxyConfig`, and `Inspect::for_port_in` takes it (2026-12-10: before, it was a value of the process). |
 | `cache.rs` (`pent-proxy`) | `ResolutionCache` takes the time: `insert_at`, `lookup_at`, `lookup_all_at`. Thus `test_resolution_cache_drops_an_entry_that_expires_at_the_time_of_the_check` reaches an expiry equal to the time of the check. |
 | `loader.rs` | `ConfigLoader::load` and `global_config_path` take the directories (`Option<&PentDirs>`), and `PentDirs::from_vars` is public. |
 | `pent-settings` | The helper program `pent-dirs-probe` prints the pent directories. A test of `tests/dirs_without_home.rs` runs it in a child process with the environment that it wants. |
@@ -385,10 +385,6 @@ No run measured these mutants again.
 
 ## The open points
 
-- **The ports of the inspection are not a setting of the session.**
-  `InspectPorts` is a value of the process, and only a test changes it.
-  The fix: put the field in `ProxyConfig`, and give the value to
-  `TcpProxy`.
 - **No full run covers the code after 2026-10-25.** This is most of
   `pent-rules`, the store of the rules, all of `pent` and all of
   `pent-sandbox`. The tests of `pent-sandbox` unshare namespaces, mount

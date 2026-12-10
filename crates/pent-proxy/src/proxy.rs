@@ -64,7 +64,7 @@ mod record;
 mod relay;
 mod socks5;
 
-use crate::inspect::{self, Inspect};
+use crate::inspect::{self, Inspect, InspectPorts};
 use crate::netaddr::PrivateDestinations;
 use crate::{DomainName, ProxyError, Result, SharedState};
 use check::LocalTarget;
@@ -119,6 +119,11 @@ pub struct TcpProxyConfig {
     /// connects to `bind_addr`.
     /// Default: no port
     pub own_ports: Vec<u16>,
+
+    /// The ports where the proxy reads the host name of the client (the
+    /// SNI of TLS, the `Host` header of HTTP).
+    /// Default: 443 for TLS and 80 for HTTP
+    pub inspect_ports: InspectPorts,
 }
 
 impl Default for TcpProxyConfig {
@@ -134,6 +139,7 @@ impl Default for TcpProxyConfig {
             private_destinations: PrivateDestinations::Deny,
             localhost_ports: LocalhostPorts::default(),
             own_ports: Vec::new(),
+            inspect_ports: InspectPorts::default(),
         }
     }
 }
@@ -352,7 +358,9 @@ impl TcpProxy {
         send_success(&mut client, protocol, &destination).await?;
 
         // A port on the loopback has no name to check: the port is the rule.
-        if let Some(kind) = Inspect::for_port(target.port()).filter(|_| !is_local) {
+        if let Some(kind) =
+            Inspect::for_port_in(target.port(), self.config.inspect_ports).filter(|_| !is_local)
+        {
             initial =
                 inspect::read_initial(&mut client, initial, kind, self.config.handshake_timeout)
                     .await

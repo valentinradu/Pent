@@ -17,7 +17,6 @@
 //! - A client that sends no SNI, or a ClientHello that the parser cannot
 //!   read, gets only the IP-cache check.
 
-use std::sync::atomic::{AtomicU16, Ordering};
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt};
 
@@ -47,16 +46,17 @@ const HTTP_PORT_DEFAULT: u16 = 80;
 
 /// The ports where the proxy inspects the first bytes of the client.
 ///
-/// The usual ports are the default. A test gives other ports, because an
-/// unprivileged process cannot bind a port below 1024.
+/// The usual ports are the default. A session can give other ports in
+/// [`crate::ProxyConfig`]; a test does, because an unprivileged process
+/// cannot bind a port below 1024.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct InspectPorts {
+pub struct InspectPorts {
     /// The port of TLS. The proxy reads the first TLS record there and
     /// takes the host name from the SNI extension.
-    pub(crate) tls: u16,
+    pub tls: u16,
     /// The port of HTTP. The proxy reads the request head there and takes
     /// the host name from the `Host` header.
-    pub(crate) http: u16,
+    pub http: u16,
 }
 
 impl Default for InspectPorts {
@@ -66,30 +66,6 @@ impl Default for InspectPorts {
             http: HTTP_PORT_DEFAULT,
         }
     }
-}
-
-/// The port of TLS of this process.
-static TLS_PORT: AtomicU16 = AtomicU16::new(TLS_PORT_DEFAULT);
-
-/// The port of HTTP of this process.
-static HTTP_PORT: AtomicU16 = AtomicU16::new(HTTP_PORT_DEFAULT);
-
-/// The ports that the proxy inspects in this process.
-fn inspect_ports() -> InspectPorts {
-    InspectPorts {
-        tls: TLS_PORT.load(Ordering::Relaxed),
-        http: HTTP_PORT.load(Ordering::Relaxed),
-    }
-}
-
-/// Set the ports that the proxy inspects in this process.
-///
-/// Only a test calls this function. The proxy of a session keeps the usual
-/// ports, because [`crate::ProxyConfig`] has no setting for them yet.
-#[cfg(test)]
-fn set_inspect_ports(ports: InspectPorts) {
-    TLS_PORT.store(ports.tls, Ordering::Relaxed);
-    HTTP_PORT.store(ports.http, Ordering::Relaxed);
 }
 
 /// The protocol that the proxy expects on a tunnel.
@@ -102,19 +78,13 @@ pub(crate) enum Inspect {
 }
 
 impl Inspect {
-    /// Select the inspection for a destination port.
+    /// Select the inspection for a destination port and a set of ports.
     ///
     /// The proxy inspects only ports where the client always sends data
     /// first. On other ports the proxy must not wait for client data,
-    /// because the server can speak first.
-    pub(crate) fn for_port(port: u16) -> Option<Self> {
-        Self::for_port_in(port, inspect_ports())
-    }
-
-    /// Select the inspection for a destination port and a set of ports.
-    ///
-    /// The port of TLS comes first: when the two ports of `ports` are the
-    /// same, the proxy reads a TLS record.
+    /// because the server can speak first. The port of TLS comes first:
+    /// when the two ports of `ports` are the same, the proxy reads a TLS
+    /// record.
     pub(crate) const fn for_port_in(port: u16, ports: InspectPorts) -> Option<Self> {
         if port == ports.tls {
             Some(Self::Tls)

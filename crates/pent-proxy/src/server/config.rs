@@ -74,6 +74,11 @@ pub struct ProxyConfig {
     /// The decider of a connection to a domain that the allowlist does not
     /// hold (`pent run`). Default: none.
     pub decider: Option<Arc<dyn crate::DomainDecider>>,
+
+    /// The ports where the proxy reads the host name of the client (the
+    /// SNI of TLS, the `Host` header of HTTP).
+    /// Default: 443 for TLS and 80 for HTTP
+    pub inspect_ports: crate::InspectPorts,
 }
 
 impl Default for ProxyConfig {
@@ -94,6 +99,7 @@ impl Default for ProxyConfig {
             handshake_timeout: std::time::Duration::from_secs(10),
             private_destinations: PrivateDestinations::Deny,
             localhost_ports: LocalhostPorts::default(),
+            inspect_ports: crate::InspectPorts::default(),
         }
     }
 }
@@ -139,6 +145,7 @@ impl ProxyConfig {
             handshake_timeout: self.handshake_timeout,
             private_destinations: self.private_destinations,
             localhost_ports: self.localhost_ports.clone(),
+            inspect_ports: self.inspect_ports,
             ..Default::default()
         }
     }
