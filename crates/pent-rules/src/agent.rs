@@ -18,7 +18,7 @@ use crate::protocol::{
 };
 
 /// The version of the protocol of `agent.sock`.
-pub const AGENT_PROTOCOL_VERSION: u32 = 1;
+pub(crate) const AGENT_PROTOCOL_VERSION: u32 = 1;
 
 /// A request of the agent.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -338,7 +338,7 @@ mod tests {
             .unwrap_or_else(|e| panic!("{e}"));
         assert!(AgentRequest::decode_line(&line).is_err(), "{line}");
         let line = line.replacen(
-            &format!("\"v\":{}", crate::PROTOCOL_VERSION),
+            &format!("\"v\":{}", crate::protocol::PROTOCOL_VERSION),
             &format!("\"v\":{AGENT_PROTOCOL_VERSION}"),
             1,
         );

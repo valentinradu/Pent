@@ -37,9 +37,7 @@ pub mod rule;
 pub mod rule_file;
 pub mod text;
 
-pub use agent::{
-    AgentDenial, AgentFailure, AgentReply, AgentRequest, Mark, MarkError, AGENT_PROTOCOL_VERSION,
-};
+pub use agent::{AgentDenial, AgentFailure, AgentReply, AgentRequest, Mark, MarkError};
 pub use authority::{parse_authority, Authority, AuthorityError, AuthorityHost};
 pub use class::{
     exact_target, Class, Classifier, GuardSpot, Sensitive, AGENT_DIR_PREFIX, ESCAPE_SOCKETS,
@@ -47,19 +45,18 @@ pub use class::{
 };
 pub use context::{
     Context, ContextTooLong, Earlier, ProcessFacts, MAX_ARGS, MAX_CHAIN, MAX_CONTEXT_LEN,
-    MAX_EARLIER, MAX_TEXT_LEN,
+    MAX_EARLIER,
 };
 pub use event::{FsOp, NetProtocol, Outcome, ProcessInfo, WatchEvent};
-pub use localhost::{control_port, is_localhost_name, is_loopback, LocalhostPorts, CONTROL_PORTS};
+pub use localhost::{is_localhost_name, is_loopback, LocalhostPorts, CONTROL_PORTS};
 pub use path::{lexical_normal, PathForms};
 pub use place::{describe_place, tool_root};
 pub use protocol::{
     Advice, AdvisorNote, AgentReason, Answer, Ask, BadCode, BadNote, BadReason, Deadline,
     DeadlineTooLong, DecidedBy, Denial, Event, EventsDropped, Forget, Forgotten, Hold, MenuIndex,
     Message, ProtocolError, Question, QuestionId, RejectReason, Rejected, Request, Scope,
-    SessionId, SessionInfo, Skip, Timestamp, Verdict, CODE_ALPHABET, CODE_LEN, CODE_SPACE,
-    DNS_DEADLINE, FILE_DEADLINE, MAX_DEADLINE, MAX_LINE_LEN, MAX_NOTE_LEN, MAX_REASON_LEN,
-    PROTOCOL_VERSION, PROXY_DEADLINE,
+    SessionId, SessionInfo, Skip, Timestamp, Verdict, CODE_SPACE, DNS_DEADLINE, FILE_DEADLINE,
+    MAX_DEADLINE, MAX_LINE_LEN, MAX_NOTE_LEN, MAX_REASON_LEN, PROXY_DEADLINE,
 };
 pub use rule::{
     Access, Decision, Depth, DomainName, DomainNameError, DomainWidth, FileKind, PathWidth, Rule,
@@ -68,7 +65,5 @@ pub use rule::{
 pub use rule_file::{format_date, EntryError, Kind as RuleFileKind, RuleFileError};
 pub use text::{is_format_char, is_unsafe_char, safe};
 
-#[cfg(test)]
-mod fixture;
 #[cfg(test)]
 mod guard_list;

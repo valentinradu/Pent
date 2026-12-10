@@ -220,7 +220,7 @@ fn suffix_starts(name: &str) -> impl Iterator<Item = usize> + '_ {
 /// `name` must be a normalized domain name (lowercase ASCII, no trailing
 /// dot).
 #[must_use]
-pub fn public_suffix(name: &str) -> &str {
+pub(crate) fn public_suffix(name: &str) -> &str {
     // The first match is the longest suffix, because the offsets grow.
     suffix_starts(name)
         .filter_map(|start| name.get(start..))
@@ -231,7 +231,7 @@ pub fn public_suffix(name: &str) -> &str {
 /// Return true if `name` is a public suffix (for example `co.uk`, `com` or
 /// `github.io`).
 #[must_use]
-pub fn is_public_suffix(name: &str) -> bool {
+pub(crate) fn is_public_suffix(name: &str) -> bool {
     public_suffix(name) == name
 }
 
@@ -258,7 +258,7 @@ pub fn registrable_domain(name: &str) -> Option<&str> {
 
 /// Return true if the summary can make the wildcard `*.domain`.
 #[must_use]
-pub fn wildcard_allowed(domain: &str) -> bool {
+pub(crate) fn wildcard_allowed(domain: &str) -> bool {
     if domain.is_empty() || !domain.contains('.') || is_public_suffix(domain) {
         return false;
     }

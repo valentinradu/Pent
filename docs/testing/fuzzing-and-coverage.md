@@ -51,7 +51,7 @@ PENT_PROPERTY_ROUNDS=1000000 cargo test --workspace --lib -- _properties
 ```
 
 Each property test has a seeded generator (`xorshift64*`, `Rng` and
-`rounds` in `pent-proxy/src/test_support.rs` and `pent-rules/src/fixture.rs`),
+`rounds` in `pent-proxy/src/test_support.rs`),
 so each run reads the same inputs, and a failure repeats with no corpus
 file. Each test counts the inputs that reach the property, and it fails
 when too few reach it: a generator that stops to make valid input fails the
@@ -142,7 +142,6 @@ normal `cargo test` short.
 | `pent-proxy/src/inspect.rs` | `inspect_properties` | The inspector finds the server name of a valid ClientHello, never reports a name that is not in the record, and always stops on a full record; the `Host` reader never reports an IP address. |
 | `pent-proxy/src/filter.rs` | `filter_properties` | A normalized name follows the rules, and the normalization is idempotent; a wildcard matches only a name below its suffix. |
 | `pent-proxy/src/netaddr.rs` | `netaddr_properties` | The IPv4 ranges agree with a second table; each boundary of each range holds; the IPv4-mapped and NAT64 forms keep the class of their IPv4 address. |
-| `pent-rules/src/event.rs` | `event_properties` | One event is one line, and the line reads back as the same event; a changed line gives an error or the same event. |
 
 Each generator builds a message that looks real and then breaks it in one
 place. Thus the parser sees a valid input often, and a broken input in each

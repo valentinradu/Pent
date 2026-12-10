@@ -27,36 +27,29 @@
 //! `path`), `domain` (with `domain`), `unix-socket` (with `path`) and
 //! `localhost` (with `port`). Each rule can have a `workspace`, an absolute
 //! path: then the rule holds only for a run in that workspace
-//! ([`Rule::holds_in`]). An unknown field, a missing field and a field
-//! of another kind are errors. The date has whole seconds: pent drops a
+//! ([`Rule::holds_in`](crate::rule::Rule::holds_in)). An unknown field, a
+//! missing field and a field of another kind are errors. The date has whole seconds: pent drops a
 //! fraction of a second when it reads the file.
 //!
 //! [`RuleSet::update_toml`] changes an existing file and keeps the comments
 //! and the form of each rule that stays. The file does not hold the key: the
 //! file name gives it.
 
-use std::fmt;
-use std::num::NonZeroU16;
-use std::path::PathBuf;
-use std::time::{Duration, SystemTime};
-
 use serde::{Deserialize, Serialize};
-use toml::value::{Date, Datetime, Offset, Time};
+use toml::value::Datetime;
 use toml_edit::{ArrayOfTables, DocumentMut, Item};
 
-use crate::rule::{
-    Decision, DomainWidth, FileKind, PathWidth, Rule, RuleError, RuleKey, RulePath, RuleSet,
-    Source, Target,
-};
+use crate::rule::{RuleError, RuleKey, RuleSet};
+
+mod date;
+mod entry;
+
+pub use date::format_date;
+use entry::Entry;
+pub use entry::Kind;
 
 /// The version of the format that this code reads and writes.
 const VERSION: u32 = 1;
-
-/// The last second that a TOML date can hold: 9999-12-31T23:59:59Z.
-const MAX_SECS: u64 = 253_402_300_799;
-
-/// The number of seconds in a day.
-const DAY_SECS: u64 = 86_400;
 
 /// The name of the array of rules in the file.
 const RULE_TABLE: &str = "rule";
@@ -132,103 +125,6 @@ pub enum EntryError {
     Date(Datetime),
 }
 
-/// The kind of a rule in the file.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Kind {
-    /// A file rule of the kind [`FileKind::List`].
-    List,
-    /// A file rule of the kind [`FileKind::Read`].
-    Read,
-    /// A file rule of the kind [`FileKind::Write`].
-    Write,
-    /// A file rule of the kind [`FileKind::Exec`].
-    Exec,
-    /// A [`Target::Domain`] rule.
-    Domain,
-    /// A [`Target::UnixSocket`] rule.
-    UnixSocket,
-    /// A [`Target::Localhost`] rule.
-    Localhost,
-}
-
-/// The group of a kind: the shape of its target.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Group {
-    File(FileKind),
-    Domain,
-    UnixSocket,
-    Localhost,
-}
-
-impl Kind {
-    /// The kind of a rule with this target.
-    const fn of_target(target: &Target) -> Self {
-        match target {
-            Target::File { kind, .. } => match kind {
-                FileKind::List => Self::List,
-                FileKind::Read => Self::Read,
-                FileKind::Write => Self::Write,
-                FileKind::Exec => Self::Exec,
-            },
-            Target::Domain(_) => Self::Domain,
-            Target::UnixSocket(_) => Self::UnixSocket,
-            Target::Localhost(_) => Self::Localhost,
-        }
-    }
-
-    /// The group of this kind.
-    const fn group(self) -> Group {
-        match self {
-            Self::List => Group::File(FileKind::List),
-            Self::Read => Group::File(FileKind::Read),
-            Self::Write => Group::File(FileKind::Write),
-            Self::Exec => Group::File(FileKind::Exec),
-            Self::Domain => Group::Domain,
-            Self::UnixSocket => Group::UnixSocket,
-            Self::Localhost => Group::Localhost,
-        }
-    }
-
-    /// The name in the file.
-    const fn name(self) -> &'static str {
-        match self {
-            Self::List => "list",
-            Self::Read => "read",
-            Self::Write => "write",
-            Self::Exec => "exec",
-            Self::Domain => "domain",
-            Self::UnixSocket => "unix-socket",
-            Self::Localhost => "localhost",
-        }
-    }
-
-    /// The fields that a rule of this kind has, other than `kind`,
-    /// `decision`, `source` and `created`.
-    const fn fields(self) -> &'static [&'static str] {
-        match self.group() {
-            Group::File(_) => &["width", "path"],
-            Group::Domain => &["domain"],
-            Group::UnixSocket => &["path"],
-            Group::Localhost => &["port"],
-        }
-    }
-}
-
-impl fmt::Display for Kind {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.name())
-    }
-}
-
-/// The width of a file rule in the file.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-enum Width {
-    Exact,
-    Subtree,
-}
-
 /// The version alone. Pent reads it before the strict parse.
 #[derive(Debug, Deserialize)]
 struct VersionOnly {
@@ -242,114 +138,6 @@ struct FileDoc {
     version: u32,
     #[serde(default, rename = "rule", skip_serializing_if = "Vec::is_empty")]
     rules: Vec<Entry>,
-}
-
-/// One `[[rule]]` table.
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Entry {
-    kind: Kind,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    width: Option<Width>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    path: Option<PathBuf>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    domain: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    port: Option<NonZeroU16>,
-    decision: Decision,
-    source: Source,
-    created: Datetime,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    workspace: Option<PathBuf>,
-}
-
-impl Entry {
-    /// Make the entry of `rule`.
-    fn from_rule(rule: &Rule) -> Result<Self, RuleFileError> {
-        let mut entry = Self {
-            kind: Kind::of_target(&rule.target),
-            width: None,
-            path: None,
-            domain: None,
-            port: None,
-            decision: rule.decision,
-            source: rule.source,
-            created: to_datetime(rule.created)?,
-            workspace: rule.workspace.as_ref().map(|w| w.as_path().to_path_buf()),
-        };
-        match &rule.target {
-            Target::File { width, .. } => {
-                let (width, path) = match width {
-                    PathWidth::Exact(p) => (Width::Exact, p),
-                    PathWidth::Subtree(p) => (Width::Subtree, p),
-                };
-                entry.width = Some(width);
-                entry.path = Some(path.as_path().to_path_buf());
-            }
-            Target::Domain(width) => entry.domain = Some(width.to_string()),
-            Target::UnixSocket(p) => entry.path = Some(p.as_path().to_path_buf()),
-            Target::Localhost(port) => entry.port = Some(*port),
-        }
-        Ok(entry)
-    }
-
-    /// Check the entry and make its rule.
-    fn into_rule(self) -> Result<Rule, EntryError> {
-        let kind = self.kind;
-        let present = [
-            ("width", self.width.is_some()),
-            ("path", self.path.is_some()),
-            ("domain", self.domain.is_some()),
-            ("port", self.port.is_some()),
-        ];
-        if let Some((field, _)) = present
-            .iter()
-            .find(|(field, here)| *here && !kind.fields().contains(field))
-        {
-            return Err(EntryError::NotPermitted { field, kind });
-        }
-        let missing = |field| EntryError::Missing { field };
-        let target = match kind.group() {
-            Group::File(file_kind) => {
-                let path = RulePath::new(self.path.ok_or_else(|| missing("path"))?)?;
-                let width = match self.width.ok_or_else(|| missing("width"))? {
-                    Width::Exact => PathWidth::Exact(path),
-                    Width::Subtree => PathWidth::Subtree(path),
-                };
-                Target::File {
-                    kind: file_kind,
-                    width,
-                }
-            }
-            Group::Domain => Target::Domain(
-                self.domain
-                    .ok_or_else(|| missing("domain"))?
-                    .parse::<DomainWidth>()
-                    .map_err(RuleError::from)?,
-            ),
-            Group::UnixSocket => {
-                Target::UnixSocket(RulePath::new(self.path.ok_or_else(|| missing("path"))?)?)
-            }
-            Group::Localhost => Target::Localhost(self.port.ok_or_else(|| missing("port"))?),
-        };
-        Ok(Rule {
-            target,
-            decision: self.decision,
-            source: self.source,
-            created: from_datetime(&self.created).ok_or(EntryError::Date(self.created))?,
-            workspace: self.workspace.map(RulePath::new).transpose()?,
-        })
-    }
-
-    /// The entry as a TOML table for `[[rule]]`.
-    fn to_table(&self) -> Result<toml_edit::Table, RuleFileError> {
-        let doc = toml_edit::ser::to_document(self)?;
-        let mut table = doc.as_table().clone();
-        table.set_implicit(false);
-        table.decor_mut().set_prefix("\n");
-        Ok(table)
-    }
 }
 
 impl RuleSet {
@@ -470,105 +258,6 @@ impl RuleSet {
         }
         Ok(doc.to_string())
     }
-}
-
-// ── Dates ───────────────────────────────────────────────────────────────────
-//
-// The functions below use the algorithms of Howard Hinnant ("chrono-Compatible
-// Low-Level Date Algorithms"). The years stay from 1970 to 9999, so the
-// arithmetic on `i64` cannot overflow.
-
-/// The date in UTC of `time` as the rule file writes it, for example
-/// `2026-11-22T12:00:00Z`. Returns `None` for a time before 1970 or after
-/// the year 9999.
-#[must_use]
-pub fn format_date(time: SystemTime) -> Option<String> {
-    to_datetime(time).ok().map(|date| date.to_string())
-}
-
-/// The date in UTC of `time`, in whole seconds.
-fn to_datetime(time: SystemTime) -> Result<Datetime, RuleFileError> {
-    let secs = time
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .map_err(|_| RuleFileError::TimeOutOfRange)?
-        .as_secs();
-    if secs > MAX_SECS {
-        return Err(RuleFileError::TimeOutOfRange);
-    }
-    let days = i64::try_from(secs / DAY_SECS).map_err(|_| RuleFileError::TimeOutOfRange)?;
-    let rest = secs % DAY_SECS;
-    let (year, month, day) = civil_from_days(days);
-    let narrow = |v: u64| u8::try_from(v).map_err(|_| RuleFileError::TimeOutOfRange);
-    Ok(Datetime {
-        date: Some(Date {
-            year: u16::try_from(year).map_err(|_| RuleFileError::TimeOutOfRange)?,
-            month,
-            day,
-        }),
-        time: Some(Time {
-            hour: narrow(rest / 3600)?,
-            minute: narrow(rest % 3600 / 60)?,
-            second: narrow(rest % 60)?,
-            nanosecond: 0,
-        }),
-        offset: Some(Offset::Z),
-    })
-}
-
-/// The time of a full TOML date with an offset, in whole seconds. Returns
-/// `None` for a date that does not exist, a time before 1970 or after
-/// [`MAX_SECS`] in UTC, or a value without a date, a time or an offset.
-fn from_datetime(dt: &Datetime) -> Option<SystemTime> {
-    let date = dt.date?;
-    let time = dt.time?;
-    let offset_minutes = match dt.offset? {
-        Offset::Z => 0,
-        Offset::Custom { minutes } => i64::from(minutes),
-    };
-    let days = days_from_civil(i64::from(date.year), date.month, date.day);
-    if civil_from_days(days) != (i64::from(date.year), date.month, date.day)
-        || time.hour > 23
-        || time.minute > 59
-        || time.second > 60
-    {
-        return None;
-    }
-    let secs = days * 86_400
-        + i64::from(time.hour) * 3600
-        + i64::from(time.minute) * 60
-        + i64::from(time.second)
-        - offset_minutes * 60;
-    let secs = u64::try_from(secs).ok().filter(|s| *s <= MAX_SECS)?;
-    // The fraction of a second is dropped, as in `to_datetime`, so a load
-    // and a save give the same rule.
-    SystemTime::UNIX_EPOCH.checked_add(Duration::from_secs(secs))
-}
-
-/// The number of days from 1970-01-01 to the date.
-fn days_from_civil(year: i64, month: u8, day: u8) -> i64 {
-    let (month, day) = (i64::from(month), i64::from(day));
-    let year = if month <= 2 { year - 1 } else { year };
-    let era = year.div_euclid(400);
-    let yoe = year.rem_euclid(400);
-    let doy = (153 * ((month + 9) % 12) + 2) / 5 + day - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
-}
-
-/// The date of the day `days` after 1970-01-01.
-fn civil_from_days(days: i64) -> (i64, u8, u8) {
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = yoe + era * 400 + i64::from(month <= 2);
-    // The day is from 1 to 31 and the month from 1 to 12, so they fit.
-    let narrow = |v: i64| u8::try_from(v).unwrap_or(0);
-    (year, narrow(month), narrow(day))
 }
 
 #[cfg(test)]

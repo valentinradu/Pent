@@ -657,7 +657,7 @@ fn build_run_env(args_env: &[String]) -> HashMap<String, String> {
 /// Counts the distinct refusals of this run.
 #[derive(Default)]
 struct DeniedCount {
-    seen: HashSet<String>,
+    seen: HashSet<WatchEvent>,
 }
 
 impl DeniedCount {
@@ -666,9 +666,7 @@ impl DeniedCount {
         if event.outcome() == Outcome::Allowed {
             return;
         }
-        if let Ok(line) = event.to_json_line() {
-            self.seen.insert(line);
-        }
+        self.seen.insert(event.clone());
     }
 
     /// The number of distinct refusals.

@@ -75,16 +75,6 @@ pub const CONTROL_PORTS: &[(u16, &str)] = &[
     (9229, "Node.js inspector"),
 ];
 
-/// Return the name of the service of a control port, or `None` for another
-/// port. See [`CONTROL_PORTS`].
-#[must_use]
-pub fn control_port(port: u16) -> Option<&'static str> {
-    CONTROL_PORTS
-        .iter()
-        .find(|(p, _)| *p == port)
-        .map(|(_, name)| *name)
-}
-
 /// Return true for an address that reaches the loopback: `127.0.0.0/8`,
 /// `::1` and the IPv4-mapped form `::ffff:127.0.0.0/104`.
 ///
@@ -158,12 +148,5 @@ mod tests {
         let docker = LocalhostPorts::new([port(2375)]);
         assert!(docker.permits(2375));
         assert!(!docker.permits(2376));
-    }
-
-    #[test]
-    fn control_ports_have_a_name() {
-        assert_eq!(control_port(2375), Some("Docker API"));
-        assert_eq!(control_port(9222), Some("browser debug port"));
-        assert_eq!(control_port(5432), None);
     }
 }

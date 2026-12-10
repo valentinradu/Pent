@@ -21,7 +21,7 @@ since 2026-12-06.
 | D5 | Two lists of the directories of pent (`class::PENT_HOME_DIRS`, `guard.rs`). A menu could not offer `~/.local/share/**` (`a_file_menu_offers_no_subtree_that_holds_pent_or_a_credential`). | **Fixed:** `guard.rs` reads `PENT_HOME_DIRS`. |
 | D6 | The codec of a line twice (`protocol.rs`, `agent.rs`), and three line readers; the client of `agent.sock` had no limit. | **Fixed:** one codec (`encode_frame`, `decode_frame`) and one bounded reader (`daemon::read_line`). AG-7. |
 | D7 | Two types for a domain wildcard and three matchers. | **Fixed:** `DomainWidth` and `DomainWidth::covers` of the rules, also for the proxy. |
-| D8 | Three domain validators: the proxy took `_dmarc.example.com`, the rules refused it, and the access got a refusal with no question. | **Fixed:** one validator, `DomainName`; a label may hold `_`. RU-5, `rule::tests::a_domain_name_is_normalized_and_checked`. A label that starts or ends with `-` gets a refusal with no question: it is no valid host name. |
+| D8 | Three domain validators: the proxy took `_dmarc.example.com`, the rules refused it, and the access got a refusal with no question. | **Fixed:** one validator, `DomainName`; a label may hold `_`. RU-5, `rule::tests::domain::a_domain_name_is_normalized_and_checked`. A label that starts or ends with `-` gets a refusal with no question: it is no valid host name. |
 | D9 | The home directory of the child, computed in five ways. | **Fixed:** `pent_settings::child_home`. |
 | D10 | "Expand `~`, then join with a base", five times. | **Fixed:** `pent_settings::expand_and_join`. |
 | D11 | The path as written and its resolved form, built in several places. | **Fixed:** `pent_rules::PathForms`. |

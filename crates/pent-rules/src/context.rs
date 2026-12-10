@@ -26,7 +26,7 @@ pub const MAX_CHAIN: usize = 8;
 pub const MAX_ARGS: usize = 12;
 
 /// The most bytes of one text (a name, a path, a word of a command line).
-pub const MAX_TEXT_LEN: usize = 256;
+pub(crate) const MAX_TEXT_LEN: usize = 256;
 
 /// The most earlier accesses in a context.
 pub const MAX_EARLIER: usize = 8;

@@ -176,54 +176,97 @@ pub(crate) fn guard_rules(home: &Path) -> Vec<GuardRule> {
 /// use the default location. `$XDG_CONFIG_HOME` does not move them.
 #[must_use]
 pub(crate) fn guard_rules_with(home: &Path, pent_dirs: &[PathBuf]) -> Vec<GuardRule> {
-    use GuardAccess::{ExecName, Read, Write};
+    let roots = GuardRoots::new(home, pent_dirs);
+    let mut rules = Vec::new();
+    ssh_key_rules(&mut rules, &roots);
+    credential_file_rules(&mut rules, &roots);
+    credential_dir_rules(&mut rules, &roots);
+    persistence_file_rules(&mut rules, &roots);
+    persistence_dir_rules(&mut rules, &roots);
+    python_startup_rules(&mut rules, &roots);
+    scheduler_rules(&mut rules);
+    pent_file_rules(&mut rules, &roots, pent_dirs);
+    privilege_escalation_rules(&mut rules);
+    rules
+}
 
-    // The rules below `.config` and `.local/state` must follow the XDG
-    // variables: a user who sets `XDG_CONFIG_HOME` keeps the same files in
-    // another place, and a guard that looks only below the home directory
-    // then protects nothing. `pent_dirs` holds the directories of pent
-    // itself (`<config>/pent` and `<state>/pent`), so their parents are the
-    // roots that the user chose.
-    let extra_config: Vec<PathBuf> = pent_dirs
-        .iter()
-        .filter(|d| d.file_name().is_some_and(|n| n == "pent"))
-        .filter_map(|d| d.parent().map(Path::to_path_buf))
-        .filter(|root| *root != home.join(".config") && *root != home.join(".local/state"))
-        .collect();
+/// The roots of the paths of the guard rules: the home directory, and each
+/// root that the user chose with the XDG variables.
+struct GuardRoots<'a> {
+    /// The home directory.
+    home: &'a Path,
+    /// The roots of `.config` and `.local/state` that the user chose.
+    extra_config: Vec<PathBuf>,
+}
 
-    // Each path of a rule, below the home directory and below each root
-    // that the user chose.
-    let paths = |rel: &str| -> Vec<PathBuf> {
-        let mut out = vec![home.join(rel)];
+impl<'a> GuardRoots<'a> {
+    /// The roots for the home directory `home` and the pent directories
+    /// `pent_dirs`.
+    fn new(home: &'a Path, pent_dirs: &[PathBuf]) -> Self {
+        // The rules below `.config` and `.local/state` must follow the XDG
+        // variables: a user who sets `XDG_CONFIG_HOME` keeps the same files in
+        // another place, and a guard that looks only below the home directory
+        // then protects nothing. `pent_dirs` holds the directories of pent
+        // itself (`<config>/pent` and `<state>/pent`), so their parents are the
+        // roots that the user chose.
+        let extra_config: Vec<PathBuf> = pent_dirs
+            .iter()
+            .filter(|d| d.file_name().is_some_and(|n| n == "pent"))
+            .filter_map(|d| d.parent().map(Path::to_path_buf))
+            .filter(|root| *root != home.join(".config") && *root != home.join(".local/state"))
+            .collect();
+        Self { home, extra_config }
+    }
+
+    /// Each path of a rule, below the home directory and below each root
+    /// that the user chose.
+    fn paths(&self, rel: &str) -> Vec<PathBuf> {
+        let mut out = vec![self.home.join(rel)];
         for prefix in [".config/", ".local/state/"] {
             if let Some(rest) = rel.strip_prefix(prefix) {
-                out.extend(extra_config.iter().map(|root| root.join(rest)));
+                out.extend(self.extra_config.iter().map(|root| root.join(rest)));
             }
         }
         out
-    };
-    let h = |rel: &str| home.join(rel);
-    let mut rules = Vec::new();
-    let mut add = |class, access, target| {
-        rules.push(GuardRule {
-            class,
-            access,
-            target,
-        });
-    };
+    }
 
-    // ── Credential reads ─────────────────────────────────────────────────────
+    /// The path `rel` below the home directory only.
+    fn in_home(&self, rel: &str) -> PathBuf {
+        self.home.join(rel)
+    }
+}
+
+/// Add one guard rule to `rules`.
+fn add(rules: &mut Vec<GuardRule>, class: Class, access: GuardAccess, target: GuardTarget) {
+    rules.push(GuardRule {
+        class,
+        access,
+        target,
+    });
+}
+
+/// The credential reads: the SSH private keys.
+fn ssh_key_rules(rules: &mut Vec<GuardRule>, roots: &GuardRoots<'_>) {
+    use GuardAccess::Read;
+
     for pattern in SSH_KEY_PATTERNS {
         add(
+            rules,
             CREDENTIAL,
             Read,
             GuardTarget::FilesInDir {
-                dir: h(".ssh"),
+                dir: roots.in_home(".ssh"),
                 prefix: (*pattern).to_string(),
                 exclude_suffix: Some(".pub".to_string()),
             },
         );
     }
+}
+
+/// The credential reads: the files that hold a credential.
+fn credential_file_rules(rules: &mut Vec<GuardRule>, roots: &GuardRoots<'_>) {
+    use GuardAccess::Read;
+
     for exact in [
         ".aws/credentials",
         ".netrc",
@@ -257,10 +300,16 @@ pub(crate) fn guard_rules_with(home: &Path, pent_dirs: &[PathBuf]) -> Vec<GuardR
         ".psql_history",
         ".local/share/fish/fish_history",
     ] {
-        for path in paths(exact) {
-            add(CREDENTIAL, Read, GuardTarget::Exact(path));
+        for path in roots.paths(exact) {
+            add(rules, CREDENTIAL, Read, GuardTarget::Exact(path));
         }
     }
+}
+
+/// The credential reads: the directories that hold credentials.
+fn credential_dir_rules(rules: &mut Vec<GuardRule>, roots: &GuardRoots<'_>) {
+    use GuardAccess::Read;
+
     for subtree in [
         ".aws/sso/cache",
         ".config/gcloud",
@@ -275,12 +324,16 @@ pub(crate) fn guard_rules_with(home: &Path, pent_dirs: &[PathBuf]) -> Vec<GuardR
         ".config/chromium",
         ".config/BraveSoftware",
     ] {
-        for path in paths(subtree) {
-            add(CREDENTIAL, Read, GuardTarget::Subtree(path));
+        for path in roots.paths(subtree) {
+            add(rules, CREDENTIAL, Read, GuardTarget::Subtree(path));
         }
     }
+}
 
-    // ── Persistence writes ───────────────────────────────────────────────────
+/// The persistence writes: the files that run code later.
+fn persistence_file_rules(rules: &mut Vec<GuardRule>, roots: &GuardRoots<'_>) {
+    use GuardAccess::Write;
+
     for exact in [
         // Shell start files.
         ".bashrc",
@@ -319,10 +372,16 @@ pub(crate) fn guard_rules_with(home: &Path, pent_dirs: &[PathBuf]) -> Vec<GuardR
         ".direnvrc",
         ".config/direnv/direnvrc",
     ] {
-        for path in paths(exact) {
-            add(PERSISTENCE, Write, GuardTarget::Exact(path));
+        for path in roots.paths(exact) {
+            add(rules, PERSISTENCE, Write, GuardTarget::Exact(path));
         }
     }
+}
+
+/// The persistence writes: the directories that hold code that runs later.
+fn persistence_dir_rules(rules: &mut Vec<GuardRule>, roots: &GuardRoots<'_>) {
+    use GuardAccess::Write;
+
     for subtree in [
         // Shell and session configuration.
         ".config/fish",
@@ -347,52 +406,79 @@ pub(crate) fn guard_rules_with(home: &Path, pent_dirs: &[PathBuf]) -> Vec<GuardR
         ".git-templates",
         ".config/git/hooks",
     ] {
-        for path in paths(subtree) {
-            add(PERSISTENCE, Write, GuardTarget::Subtree(path));
+        for path in roots.paths(subtree) {
+            add(rules, PERSISTENCE, Write, GuardTarget::Subtree(path));
         }
     }
+}
+
+/// The persistence writes: the files that run code at the start of a
+/// Python process.
+fn python_startup_rules(rules: &mut Vec<GuardRule>, roots: &GuardRoots<'_>) {
+    use GuardAccess::Write;
+
     for dir in PYTHON_USER_SITE_DIRS {
         for pattern in PYTHON_STARTUP_PATTERNS {
             add(
+                rules,
                 PERSISTENCE,
                 Write,
                 GuardTarget::FilesInDir {
-                    dir: h(dir),
+                    dir: roots.in_home(dir),
                     prefix: (*pattern).to_string(),
                     exclude_suffix: None,
                 },
             );
         }
     }
+}
+
+/// The persistence execs: the schedulers.
+fn scheduler_rules(rules: &mut Vec<GuardRule>) {
+    use GuardAccess::ExecName;
+
     // Schedulers that keep their state outside of the home directory.
     for name in ["crontab", "at", "batch", "systemd-run"] {
         add(
+            rules,
             PERSISTENCE,
             ExecName,
             GuardTarget::BinaryName(name.to_string()),
         );
     }
+}
 
-    // ── Pent's own files ─────────────────────────────────────────────────────
+/// The files of pent: the pent class.
+fn pent_file_rules(rules: &mut Vec<GuardRule>, roots: &GuardRoots<'_>, pent_dirs: &[PathBuf]) {
+    use GuardAccess::Write;
+
     // The same list as the pent class (`class::PENT_HOME_DIRS`), so a menu
     // never offers a subtree that holds one of them.
     for subtree in crate::class::PENT_HOME_DIRS {
-        add(Class::Pent, Write, GuardTarget::Subtree(h(subtree)));
+        add(
+            rules,
+            Class::Pent,
+            Write,
+            GuardTarget::Subtree(roots.in_home(subtree)),
+        );
     }
     for dir in pent_dirs {
-        add(Class::Pent, Write, GuardTarget::Subtree(dir.clone()));
+        add(rules, Class::Pent, Write, GuardTarget::Subtree(dir.clone()));
     }
+}
 
-    // ── Privilege escalation ─────────────────────────────────────────────────
+/// The execs of the tools of privilege escalation.
+fn privilege_escalation_rules(rules: &mut Vec<GuardRule>) {
+    use GuardAccess::ExecName;
+
     for name in ["sudo", "su", "pkexec", "doas", "run0"] {
         add(
+            rules,
             PRIVILEGE_ESCALATION,
             ExecName,
             GuardTarget::BinaryName(name.to_string()),
         );
     }
-
-    rules
 }
 
 #[cfg(test)]
