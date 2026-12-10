@@ -198,6 +198,7 @@ impl TcpProxy {
     /// # Errors
     /// * `ProxyError::Bind` - If binding to `config.bind_addr` fails.
     /// * `ProxyError::Internal` - Fatal proxy error during operation.
+    #[cfg(test)]
     pub async fn run(&self) -> Result<()> {
         use tokio::net::TcpListener;
 
@@ -250,12 +251,6 @@ impl TcpProxy {
                 drop(client);
                 continue;
             }
-
-            // Count every accepted connection so callers can detect whether the
-            // sandboxed process is routing traffic through the proxy at all.
-            self.state
-                .connections_accepted
-                .fetch_add(1, Ordering::Relaxed);
 
             // Increment connection count. The guard decrements it when the
             // task ends or is aborted.

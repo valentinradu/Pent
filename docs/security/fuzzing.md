@@ -8,7 +8,7 @@ The scope is each parser that reads bytes which an attacker chooses:
 
 | Parser | File | Who writes the bytes |
 |--------|------|----------------------|
-| The DNS message parser and builder | `crates/pent-proxy/src/dns.rs` | The program in the sandbox (the query) and the upstream server (the answer) |
+| The DNS message parser and builder | `crates/pent-proxy/src/dns/wire.rs`, `crates/pent-proxy/src/dns/upstream.rs` | The program in the sandbox (the query) and the upstream server (the answer) |
 | The SOCKS5 and HTTP CONNECT readers | `crates/pent-proxy/src/proxy/socks5.rs`, `crates/pent-proxy/src/proxy/http.rs` | The program in the sandbox |
 | The TLS ClientHello reader | `crates/pent-proxy/src/inspect.rs` | The program in the sandbox |
 | The domain filter and the host normalization | `crates/pent-proxy/src/filter.rs` | The program in the sandbox |

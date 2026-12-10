@@ -47,13 +47,14 @@ pub enum DomainMatch {
 impl DomainMatch {
     /// Returns `true` if the domain is allowed (exact or wildcard match).
     #[must_use]
-    pub const fn is_allowed(&self) -> bool {
+    pub(crate) const fn is_allowed(&self) -> bool {
         !matches!(self, Self::Blocked)
     }
 
     /// Returns the matched domain if allowed.
+    #[cfg(test)]
     #[must_use]
-    pub fn domain(&self) -> Option<&str> {
+    pub(crate) fn domain(&self) -> Option<&str> {
         match self {
             Self::Exact(d) => Some(d),
             Self::Wildcard { domain, .. } => Some(domain),
@@ -154,7 +155,7 @@ impl DomainFilter {
 
     /// Check a name that is already in normal form against the allowlist.
     #[must_use]
-    pub fn matches_name(&self, name: &DomainName) -> DomainMatch {
+    pub(crate) fn matches_name(&self, name: &DomainName) -> DomainMatch {
         // Check exact matches first (O(1) lookup)
         if self.exact_matches.contains(name) {
             return DomainMatch::Exact(name.to_string());
@@ -183,13 +184,14 @@ impl DomainFilter {
 
     /// Return true if the allowlist permits `name`.
     #[must_use]
-    pub fn allows(&self, name: &DomainName) -> bool {
+    pub(crate) fn allows(&self, name: &DomainName) -> bool {
         self.matches_name(name).is_allowed()
     }
 
     /// Get the number of patterns in the filter.
+    #[cfg(test)]
     #[must_use]
-    pub const fn pattern_count(&self) -> usize {
+    pub(crate) const fn pattern_count(&self) -> usize {
         self.widths.len()
     }
 
@@ -206,7 +208,7 @@ impl DomainFilter {
     /// # Errors
     /// Returns a [`DomainNameError`] if the pattern is not valid. The filter
     /// does not change in this case.
-    pub fn push(&mut self, domain: String) -> Result<(), DomainNameError> {
+    pub(crate) fn push(&mut self, domain: String) -> Result<(), DomainNameError> {
         let width = domain.parse::<DomainWidth>()?;
         if let DomainWidth::Exact(name) = &width {
             // Index the normalized form, because `matches` looks up the

@@ -18,7 +18,7 @@ secure assertion and has the mark `#[ignore = "OPEN VULN NET-<n>: ..."]`.
 
 The test files:
 
-- `crates/pent-proxy/tests/security_network.rs`: the proxy, with a fake
+- `crates/pent-proxy/tests/security_network/`: the proxy, with a fake
   upstream DNS server and local listeners. No internet.
 - `crates/pent/tests/security_network_e2e.rs`: the real `pent` binary with
   an isolated `HOME` and XDG. A test skips when the sandbox or a host socket
@@ -155,7 +155,7 @@ the host as data. `test_proxy_only_passes_the_listeners` and
 
 Each item has a test that passes and stays as a regression test.
 
-The proxy (`crates/pent-proxy/tests/security_network.rs`, unless named):
+The proxy (`crates/pent-proxy/tests/security_network/`, unless named):
 
 - A name off the list gets `REFUSED`, never `NXDOMAIN`, and does not go
   upstream. (`disallowed_name_gets_refused_and_is_not_forwarded_upstream`)

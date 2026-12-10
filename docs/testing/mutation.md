@@ -139,7 +139,7 @@ hand. The test must fail on the mutant. The rows of removed code are gone.
 | A SNI name equal to the request asks again. A TLS SNI name waits for a question. | `proxy::tests::policy::a_sni_name_never_waits_for_a_question` |
 | The event of the proxy ignores the hook decision. | `decide::tests::a_deadline_names_its_question` |
 | `pent run` gives the proxy no decider. | `a_proxy_question_waits_for_a_deny` |
-| A "deny" of DNS goes upstream. The deadline of DNS gives `REFUSED`. A refusal of DNS gives `NXDOMAIN`. | `dns::tests::a_name_off_the_allowlist_goes_upstream_only_after_an_allow` |
+| A "deny" of DNS goes upstream. The deadline of DNS gives `REFUSED`. A refusal of DNS gives `NXDOMAIN`. | `dns::tests::policy::a_name_off_the_allowlist_goes_upstream_only_after_an_allow` |
 | The session keeps no verdict. The chain does not take the kept verdicts. | `decide::tests::a_late_answer_applies_to_the_next_access` |
 | A Unix socket off the list never asks. A denied Unix socket gets `ECONNREFUSED`. | `a_unix_socket_question_decides_the_connection` |
 | A denied port gets `EACCES`. | `a_port_question_decides_the_connection` |
@@ -164,7 +164,7 @@ hand. The test must fail on the mutant. The rows of removed code are gone.
 | The pin does not check that its descriptor leads back to the path. | `linux_unixconn::tests::a_pin_refuses_a_link_in_the_path_and_a_file_that_is_no_socket` |
 | The supervisor connects through the path, not through the descriptor. | `linux_unixconn::tests::a_pinned_socket_keeps_its_target_after_a_swap_of_the_path` |
 | A wide deny answer does not name a sensitive access. | `decide::tests::a_wide_deny_answer_decides_a_sensitive_access` |
-| A DNS query that waits for a question takes no slot of its own limit. | `dns::tests::the_waiting_questions_have_their_own_limit` |
+| A DNS query that waits for a question takes no slot of its own limit. | `dns::tests::policy::the_waiting_questions_have_their_own_limit` |
 | `DecidedBy::decision` gives the opposite decision. | `protocol::tests::only_a_deny_a_deadline_and_a_hidden_file_are_refusals` |
 | The mask of the machine identifier binds one file two times. | `linux::tests::the_machine_id_mask_covers_each_copy_one_time` |
 | The forbidden directories keep only the form of the caller. | `linux_unixconn::tests::a_question_asks_only_for_an_existing_path_outside_pent` |
@@ -173,8 +173,8 @@ hand. The test must fail on the mutant. The rows of removed code are gone.
 | The flag layer has no rule for the workspace. | `decide::tests::the_workspace_flag_gives_each_kind_in_its_subtree` |
 | A workspace that is a file does not stop the run. | `test_a_workspace_that_is_not_a_directory_stops_the_run` |
 | The questions take the slots of the connections. | `linux_watch::tests::the_questions_never_take_the_slots_of_the_connections` |
-| A domain question takes no slot of the shared limit. | `lib::tests::the_questions_that_wait_have_one_shared_limit` |
-| A server starts with a question limit that is not below its slots. | `lib::tests::a_server_needs_more_slots_than_the_questions` |
+| A domain question takes no slot of the shared limit. | `state::tests::the_questions_that_wait_have_one_shared_limit` |
+| A server starts with a question limit that is not below its slots. | `state::tests::a_server_needs_more_slots_than_the_questions` |
 | Only `.pent` of the workspace is read-only. | `test_dot_pent_of_the_cwd_stays_read_only_under_a_write_flag` |
 | The directories of pent get no mask. The mask of the directories of pent is writable. | `test_a_flag_over_a_parent_does_not_open_the_files_of_pent` |
 | A flag gives only the path as written. | `decide::tests::a_flag_through_a_link_gives_both_forms` |
@@ -357,9 +357,9 @@ A test kills each one now.
 | File | Seam |
 |---|---|
 | `private_file.rs` | `create_new_private_from` takes the source of the names; `create_new_private` gives it `temp_names`. `nonce_from` takes the value of the clock. |
-| `dns.rs` | `DnsServerConfig::read_resolvers` takes the path of the resolver file; `read_system_resolvers` gives it `/etc/resolv.conf`. |
+| `dns/config.rs` | `DnsServerConfig::read_resolvers` takes the path of the resolver file; `read_system_resolvers` gives it `/etc/resolv.conf`. |
 | `inspect.rs` | `InspectPorts` holds the two ports of the inspection (443 and 80 by default). `Inspect::for_port_in` takes the value; `Inspect::for_port` reads the value of the process. |
-| `lib.rs` (`pent-proxy`) | `ResolutionCache` takes the time: `insert_at`, `lookup_at`, `lookup_all_at`. Thus `test_resolution_cache_drops_an_entry_that_expires_at_the_time_of_the_check` reaches an expiry equal to the time of the check. |
+| `cache.rs` (`pent-proxy`) | `ResolutionCache` takes the time: `insert_at`, `lookup_at`, `lookup_all_at`. Thus `test_resolution_cache_drops_an_entry_that_expires_at_the_time_of_the_check` reaches an expiry equal to the time of the check. |
 | `loader.rs` | `ConfigLoader::load` and `global_config_path` take the directories (`Option<&PentDirs>`), and `PentDirs::from_vars` is public. |
 | `pent-settings` | The helper program `pent-dirs-probe` prints the pent directories. A test of `tests/dirs_without_home.rs` runs it in a child process with the environment that it wants. |
 

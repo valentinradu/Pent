@@ -137,7 +137,7 @@ normal `cargo test` short.
 
 | File | Module | The property |
 |------|--------|--------------|
-| `pent-proxy/src/dns.rs` | `wire_properties` | `read_name` keeps its rules for each message and each start position; `read_question` never ends after the message; an error response has the QR bit and the right question count; `process_upstream_response` clamps each TTL; the server forwards the name that it checks. |
+| `pent-proxy/src/dns/wire_properties.rs` | `wire_properties` | `read_name` keeps its rules for each message and each start position; `read_question` never ends after the message; an error response has the QR bit and the right question count; `process_upstream_response` clamps each TTL; the server forwards the name that it checks. |
 | `pent-proxy/src/proxy/handshake_properties.rs` | `handshake_properties` | A SOCKS5 request gives back the bytes of the client; an HTTP CONNECT target that the parser calls a domain is never an IP address; the parser takes only `CONNECT` and never changes the port. |
 | `pent-proxy/src/inspect/inspect_properties.rs` | `inspect_properties` | The inspector finds the server name of a valid ClientHello, never reports a name that is not in the record, and always stops on a full record; the `Host` reader never reports an IP address. |
 | `pent-proxy/src/filter.rs` | `filter_properties` | A normalized name follows the rules, and the normalization is idempotent; a wildcard matches only a name below its suffix. |
@@ -183,9 +183,9 @@ takes the path of the resolver file, and `InspectPorts` lets
 
 | Where | The path | Why it is open |
 |---|---|---|
-| `dns.rs`, `run_on`, `serve_tcp`, `query_upstream` | A receive, send, write, bind or connect error; a task that panicked; a response too long for TCP. | A test cannot make the I/O fail on a loopback socket. |
+| `dns/serve.rs`, `run_on`, `serve_tcp`; `dns/upstream.rs`, `query_upstream` | A receive, send, write, bind or connect error; a task that panicked; a response too long for TCP. | A test cannot make the I/O fail on a loopback socket. |
 | `proxy.rs`, `serve` | A read error of the first client data; a write error of the first bytes to the destination. | Same reason. |
 | `proxy/check.rs`, `check_target` | A domain on the allowlist that does not resolve. | The result depends on the resolver of the host; a test would be a ghost on a host with a wildcard resolver. |
-| `server.rs`, `ProxyHandle::attach_listeners`, `ProxyServer::start` | `ProxyError::Shutdown` after a stop; an error of `local_addr` on a new socket. | No caller can reach them: defensive code. |
+| `server/handle.rs`, `ProxyHandle::attach_listeners`; `server.rs`, `ProxyServer::start` | `ProxyError::Shutdown` after a stop; an error of `local_addr` on a new socket. | No caller can reach them: defensive code. |
 | `pent-sandbox` (`linux_landlock.rs`, `linux_proxynet.rs`, `linux.rs`) | The errors of `landlock(2)`, `mount(2)` and `unshare(2)`. | They need a kernel that refuses the call. |
 | `pent/src/commands/check.rs`, `config.rs` | The branches for a host with no Landlock and no user namespace. | Not parsers and not security decisions. |

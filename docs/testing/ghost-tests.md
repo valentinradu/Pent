@@ -83,7 +83,7 @@ The three `OPEN` tests of the audit pass now, with no mark:
 `a_rule_path_below_a_private_dir_keeps_its_siblings_hidden` (NET-3) and
 `p4_persistence_rules_follow_the_xdg_config_directory` (H-14, now in
 `crates/pent-rules/src/guard_list.rs`).
-`crates/pent-proxy/tests/security_network.rs`,
+`crates/pent-proxy/tests/security_network/`,
 `crates/pent/tests/security_network_e2e.rs`,
 `crates/pent/tests/security_linux_sandbox.rs`,
 `crates/pent/tests/containment_doc_claims.rs` and
@@ -96,7 +96,7 @@ disagreement of a table gets one test with `#[ignore = "OPEN DIFF-<n>: ..."]`
 
 The audit found these suites exact, with guards that probe and print a
 reason: `crates/pent-proxy/src/filter.rs`, `netaddr.rs` and `inspect.rs`;
-`crates/pent-proxy/tests/security_network.rs` (a fake upstream DNS server;
+`crates/pent-proxy/tests/security_network/` (a fake upstream DNS server;
 the `inherent_*` tests assert a limit of the design); the guard list and
 the escapes of `crates/pent-rules`; the atomic write and the link traps of
 `crates/pent-settings`; `crates/pent/tests/e2e_linux.rs`; and the tests of
