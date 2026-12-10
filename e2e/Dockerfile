@@ -36,7 +36,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     sudo \
     python3 \
     dbus \
+    jq \
     && rm -rf /var/lib/apt/lists/*
+
+# A system with systemd has a machine ID; the image has none. The test of
+# the private machine ID (test_machine_id_is_random_for_each_run) needs it.
+RUN dbus-uuidgen --ensure=/etc/machine-id
 
 RUN useradd --create-home tester
 # A login session has a runtime directory; the image has no session. The
