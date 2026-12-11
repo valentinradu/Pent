@@ -39,7 +39,7 @@ mod net_table {
     /// names in `HTTPS_PROXY`.
     const PROBE: &str = r#"printf 'PENT_CHILD_RAN\n'
 if getent hosts "$1" > /dev/null 2>&1; then printf 'DNS=yes\n'; else printf 'DNS=no\n'; fi
-code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 20 "$2" 2>&1)
+code=$(curl -sS -o /dev/null -w '%{http_connect} %{http_code}' --max-time 20 "$2" 2>&1)
 printf 'CURL=%s\n' "$?"
 printf 'CODE=%s\n' "$code"
 "#;
@@ -64,16 +64,26 @@ printf 'CODE=%s\n' "$code"
     }
 
     /// The HTTP code that the proxy answered, from either shape of the
-    /// output of curl: the field `%{http_code}`, or the text that curl
-    /// prints when the proxy refuses the tunnel.
+    /// output of curl: the fields `%{http_connect} %{http_code}`, or the
+    /// text that curl prints when the proxy refuses the tunnel. The code of the
+    /// server behind the tunnel (`%{http_code}`) is not a decision of
+    /// pent: `api.github.com` answers 403 to a CI machine over its rate
+    /// limit.
     fn proxy_answer(text: &str) -> Option<u16> {
         let field = text
             .lines()
             .find_map(|l| l.strip_prefix("CODE="))
             .map(str::trim)
             .unwrap_or_default();
-        if let Ok(code) = field.parse::<u16>() {
-            if (100..600).contains(&code) {
+        // The field holds the code of CONNECT, then the code of the
+        // request. A URL with `https` gives a CONNECT, and only its code is
+        // the decision; a URL with `http` gives no CONNECT (code 000), and
+        // the proxy answers the request itself.
+        let mut codes = field
+            .split_whitespace()
+            .map(|c| c.parse::<u16>().ok().filter(|c| (100..600).contains(c)));
+        if let (Some(connect), Some(request)) = (codes.next(), codes.next()) {
+            if let Some(code) = connect.or(request) {
                 return Some(code);
             }
         }
@@ -114,9 +124,9 @@ printf 'CODE=%s\n' "$code"
         } else {
             Verdict::Deny
         };
-        // The proxy answers with an HTTP code, and that answer is its
-        // decision. Curl shows the code in two shapes: the field
-        // `%{http_code}` when the request went through the tunnel, and the
+        // The proxy answers CONNECT with an HTTP code, and that answer is
+        // its decision. Curl shows the code in two shapes: the field
+        // `%{http_connect} %{http_code}` when the proxy answered, and the
         // text "response <code>" when the proxy refused the tunnel itself
         // and curl stopped with the status 7. Read both.
         //

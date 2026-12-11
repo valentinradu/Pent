@@ -64,6 +64,9 @@ fn pent_timeout(dir: &Path, home: &Path, args: &[&str], timeout_secs: u64) -> (b
         match child.try_wait().expect("try_wait failed") {
             Some(_) => break true,
             None if Instant::now() >= deadline => {
+                // The facts of the hang, before the kill ends them.
+                let facts = hang_facts(child.id(), &runtime, home);
+                eprintln!("{facts}");
                 child.kill().ok();
                 child.wait().ok();
                 break false;
@@ -76,6 +79,79 @@ fn pent_timeout(dir: &Path, home: &Path, args: &[&str], timeout_secs: u64) -> (b
         .recv_timeout(Duration::from_secs(1))
         .unwrap_or_default();
     (exited, stderr)
+}
+
+/// The facts of a run that hangs: each process below `root` with its
+/// state, its wait channel and its system call, then the open questions
+/// of pentd. A test prints them before it stops the run.
+fn hang_facts(root: u32, runtime: &TempDir, home: &Path) -> String {
+    let read = |pid: u32, name: &str| {
+        std::fs::read_to_string(format!("/proc/{pid}/{name}"))
+            .map(|t| t.trim().to_string())
+            .unwrap_or_else(|e| format!("({e})"))
+    };
+    // The parent of each process, from the field after the name in `stat`.
+    let parent = |pid: u32| -> Option<u32> {
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+        let rest = stat.rsplit_once(')')?.1;
+        rest.split_whitespace().nth(1)?.parse().ok()
+    };
+    let pids: Vec<u32> = std::fs::read_dir("/proc")
+        .map(|dir| {
+            dir.filter_map(Result::ok)
+                .filter_map(|e| e.file_name().to_str()?.parse().ok())
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut tree = vec![root];
+    let mut grew = true;
+    while grew {
+        grew = false;
+        for pid in &pids {
+            if !tree.contains(pid) && parent(*pid).is_some_and(|p| tree.contains(&p)) {
+                tree.push(*pid);
+                grew = true;
+            }
+        }
+    }
+    let mut text = String::from("the run hangs; its processes:\n");
+    for pid in tree {
+        let state = read(pid, "status")
+            .lines()
+            .find(|l| l.starts_with("State:"))
+            .unwrap_or_default()
+            .to_string();
+        text.push_str(&format!(
+            "  {pid} {} {state} wchan={} syscall={}\n    cmdline={}\n",
+            read(pid, "comm"),
+            read(pid, "wchan"),
+            read(pid, "syscall"),
+            read(pid, "cmdline").replace('\0', " "),
+        ));
+    }
+    let questions = common::use_runtime(&mut Command::new(PENT), runtime)
+        .args(["questions"])
+        .env("HOME", home)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn();
+    if let Ok(mut questions) = questions {
+        let end = Instant::now() + Duration::from_secs(3);
+        while questions.try_wait().ok().flatten().is_none() && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        // A `pent questions` that hangs too is a fact; the kill ends it.
+        let _ = questions.kill();
+        if let Ok(out) = questions.wait_with_output() {
+            text.push_str(&format!(
+                "pent questions:\n{}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            ));
+        }
+    }
+    text
 }
 
 /// Make a temp `$HOME` with the rule file of `key`. The rule file has
