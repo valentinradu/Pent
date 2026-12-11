@@ -166,7 +166,14 @@ async fn accept_loop(
     if let Some(advisor) = &advisor {
         crate::advisor::configure(&hub, advisor);
     }
-    let _notifier = NotifyTask(tokio::spawn(super::notify::run(Arc::clone(&hub))));
+    // The hook watches the new questions from here, before the first
+    // connection: a subscription inside the task could come after the
+    // first question, and that question would start no hook.
+    let new_questions = hub.watch_new_questions();
+    let _notifier = NotifyTask(tokio::spawn(super::notify::run(
+        Arc::clone(&hub),
+        new_questions,
+    )));
     let mut changes = hub.subscribe();
     let own_uid = pent_settings::current_uid();
     let mut idle_since = (!holds_itself).then(tokio::time::Instant::now);

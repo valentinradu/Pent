@@ -31,8 +31,9 @@ const HOOK_WAIT: Duration = Duration::from_secs(5 * 60);
 const PENDING_VAR: &str = "PENT_PENDING";
 
 /// Run the hook for each burst of new questions, until the task stops.
-pub(crate) async fn run(hub: Arc<Hub>) {
-    let mut new_questions = hub.watch_new_questions();
+/// `new_questions` comes from [`Hub::watch_new_questions`] before the
+/// first connection, so the first question also starts the hook.
+pub(crate) async fn run(hub: Arc<Hub>, mut new_questions: tokio::sync::watch::Receiver<u64>) {
     loop {
         if new_questions.changed().await.is_err() {
             return;
