@@ -10,6 +10,13 @@ use tokio::io::AsyncWriteExt;
 /// A DNS server whose questions go to a new [`Gate`], with an upstream
 /// that answers.
 async fn gated_server() -> Option<(DnsServer, Arc<Gate>, tokio::task::JoinHandle<()>)> {
+    gated_server_with(Duration::from_secs(60)).await
+}
+
+/// [`gated_server`] with the UDP wait `udp_wait`.
+async fn gated_server_with(
+    udp_wait: Duration,
+) -> Option<(DnsServer, Arc<Gate>, tokio::task::JoinHandle<()>)> {
     let (upstream, task) = fake_upstream("127.0.0.1:0").await?;
     let gate = Arc::new(Gate::default());
     let decider: Arc<dyn crate::DomainDecider> = Arc::clone(&gate) as _;
@@ -17,6 +24,7 @@ async fn gated_server() -> Option<(DnsServer, Arc<Gate>, tokio::task::JoinHandle
     let config = DnsServerConfig {
         upstream: Some(vec![upstream]),
         resolve_timeout: Duration::from_secs(3),
+        udp_wait,
         ..Default::default()
     };
     Some((DnsServer::new(config, state).unwrap(), gate, task))
@@ -61,8 +69,44 @@ async fn a_retry_of_a_waiting_query_waits_with_it() {
     run.abort();
 }
 
+/// UDP gives no sign that the resolver of the client stopped. So a UDP
+/// query waits at most `udp_wait`, then gets `SERVFAIL`, and its wait (and
+/// its slot) ends; the question stays open in pentd (RN-19).
+#[tokio::test]
+async fn a_udp_query_waits_at_most_the_udp_wait() {
+    let Some((server, gate, _upstream)) = gated_server_with(Duration::from_millis(400)).await
+    else {
+        return;
+    };
+    let Some(socket) = udp_bind_or_skip("127.0.0.1:0").await else {
+        return;
+    };
+    let bound = socket.local_addr().unwrap();
+    let run = tokio::spawn(async move {
+        // The task ends with the test; its result does not matter here.
+        let _ = server.run_on(socket).await;
+    });
+    let client = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let query = build_test_dns_query("asked.example", rtype::A);
+    client.send_to(&query, bound).await.unwrap();
+    assert!(eventually(|| gate.calls.load(Ordering::SeqCst) == 1).await);
+    let mut buf = [0u8; 512];
+    let len = tokio::time::timeout(Duration::from_secs(5), client.recv(&mut buf))
+        .await
+        .expect("no reply after the UDP wait")
+        .unwrap();
+    assert_eq!(buf.get(..2), query.get(..2), "the reply has another ID");
+    assert_eq!(rcode_of(&buf[..len]), rcode::SERVFAIL);
+    assert!(
+        eventually(|| gate.dropped.load(Ordering::SeqCst) == 1).await,
+        "the wait did not end"
+    );
+    run.abort();
+}
+
 /// A TCP client that closes the connection while its query waits ends
-/// the wait; the question itself stays open in pentd.
+/// the wait, also with a second query that the server did not read yet;
+/// the question itself stays open in pentd.
 #[tokio::test]
 async fn a_tcp_client_that_closes_ends_its_wait() {
     let Some((server, gate, _upstream)) = gated_server().await else {
@@ -81,7 +125,11 @@ async fn a_tcp_client_that_closes_ends_its_wait() {
     let mut framed = u16::try_from(query.len()).unwrap().to_be_bytes().to_vec();
     framed.extend_from_slice(&query);
     let mut stream = tokio::net::TcpStream::connect(bound).await.unwrap();
-    stream.write_all(&framed).await.unwrap();
+    // glibc writes two queries (A and AAAA) before it reads: the second
+    // waits in the socket while the first waits for the question.
+    let mut two = framed.clone();
+    two.extend_from_slice(&framed);
+    stream.write_all(&two).await.unwrap();
     assert!(eventually(|| gate.calls.load(Ordering::SeqCst) == 1).await);
     // The control: while the client is open, the query waits.
     tokio::time::sleep(Duration::from_millis(300)).await;

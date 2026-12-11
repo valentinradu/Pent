@@ -1,6 +1,6 @@
 //! The protocol of `pentd.sock`: JSON lines.
 //!
-//! Each line is one frame, `{"v":2,"msg":{...}}`, and ends with `\n`. The
+//! Each line is one frame, `{"v":3,"msg":{...}}`, and ends with `\n`. The
 //! decoder reads only the version first, so a frame of a newer pent gives
 //! [`ProtocolError::Version`], also when the frame has new fields. A line
 //! has at most [`MAX_LINE_LEN`] bytes.
@@ -77,7 +77,7 @@ pub use session::{Hold, SessionInfo};
 pub use time::{Deadline, DeadlineTooLong, Timestamp, MAX_DEADLINE};
 
 /// The version of the protocol that this code speaks.
-pub(crate) const PROTOCOL_VERSION: u32 = 2;
+pub(crate) const PROTOCOL_VERSION: u32 = 3;
 
 /// The longest line, in bytes, without the `\n`. A question with a long
 /// path and its menu fits many times.

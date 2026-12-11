@@ -6,7 +6,10 @@ use crate::{
     DomainDecider, DomainFilter, DomainName, DomainVerdict, ResolutionCache, ResolvedAddress,
     Result,
 };
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Weak};
+
+use tokio::sync::OwnedSemaphorePermit;
 
 /// The default number of questions of the proxy and of DNS that wait at one
 /// time (see [`SharedState::question_limit`]).
@@ -36,6 +39,12 @@ pub(crate) struct SharedState {
 
     /// The number of slots of `questions`.
     question_limit: usize,
+
+    /// The slot of each name that waits. All the waits for one name share
+    /// one slot, which goes free when the last of them ends: a resolver
+    /// that sends each try with a new ID takes one slot, not one for each
+    /// try.
+    waiting_names: std::sync::Mutex<HashMap<DomainName, Weak<OwnedSemaphorePermit>>>,
 }
 
 impl SharedState {
@@ -69,6 +78,7 @@ impl SharedState {
             decider: None,
             questions: Arc::new(tokio::sync::Semaphore::new(MAX_WAITING_QUESTIONS)),
             question_limit: MAX_WAITING_QUESTIONS,
+            waiting_names: std::sync::Mutex::new(HashMap::new()),
         }
     }
 
@@ -151,12 +161,31 @@ impl SharedState {
         if let Some(verdict) = decider.known(name) {
             return verdict;
         }
-        // The access waits for a question: it takes a slot of the shared
-        // limit, which goes free when the decision comes.
-        let Ok(_slot) = Arc::clone(&self.questions).try_acquire_owned() else {
+        // The access waits for a question: it takes the slot of its name,
+        // which goes free when the last wait for the name ends.
+        let Some(_slot) = self.slot_of(name) else {
             return DomainVerdict::Busy;
         };
         decider.decide(name).await
+    }
+
+    /// The slot of the shared limit for a wait for `name`: the slot of
+    /// another wait for the same name, or a new one. `None` when the limit
+    /// has no free slot.
+    fn slot_of(&self, name: &DomainName) -> Option<Arc<OwnedSemaphorePermit>> {
+        let mut names = self
+            .waiting_names
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(slot) = names.get(name).and_then(Weak::upgrade) {
+            return Some(slot);
+        }
+        // A name whose waits all ended has no slot: it goes, so the map
+        // holds at most the names that wait, and one more.
+        names.retain(|_, slot| slot.strong_count() > 0);
+        let slot = Arc::new(Arc::clone(&self.questions).try_acquire_owned().ok()?);
+        names.insert(name.clone(), Arc::downgrade(&slot));
+        Some(slot)
     }
 
     /// Return true if the policy permits `name` with no question: the

@@ -95,3 +95,23 @@ fn a_directory_gives_its_names_with_a_limit() {
         None
     );
 }
+
+/// The list reads the directory that the check saw: a link that takes the
+/// place of the directory after the check (here, to a directory of
+/// secrets) changes nothing.
+#[test]
+fn the_names_come_from_the_checked_directory() {
+    let root = tempfile::tempdir().unwrap();
+    let work = root.path().join("d");
+    let secret = root.path().join("secret");
+    std::fs::create_dir(&work).unwrap();
+    std::fs::create_dir(&secret).unwrap();
+    std::fs::write(work.join("main.rs"), "").unwrap();
+    std::fs::write(secret.join("id_ed25519"), "").unwrap();
+    let dir = std::fs::File::open(&work).unwrap();
+    std::fs::rename(&work, root.path().join("moved")).unwrap();
+    std::os::unix::fs::symlink(&secret, &work).unwrap();
+    let names = names_in(&dir).unwrap();
+    assert!(names.contains("main.rs"), "{names}");
+    assert!(!names.contains("id_ed25519"), "{names}");
+}

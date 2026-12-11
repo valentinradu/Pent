@@ -351,7 +351,7 @@ mod tests {
             r#"{"v":1,"msg":"allow"}"#,
             r#"{"v":1,"msg":{"allow":"k3m9tx"}}"#,
             r#"{"v":1,"msg":{"deny":"k3m9tx"},"allow":true}"#,
-            r#"{"v":2,"msg":"denials"}"#,
+            r#"{"v":3,"msg":"denials"}"#,
         ] {
             assert!(AgentRequest::decode_line(line).is_err(), "{line}");
         }

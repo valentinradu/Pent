@@ -12,6 +12,49 @@ fn advice(id: u64, decision: Decision) -> Message {
     })
 }
 
+/// Move the clock of `m` past the settle time.
+fn settle(m: &mut Model) {
+    let later = m.now() + crate::monitor::model::confirm::SETTLE_TIME;
+    m.set_now(later);
+}
+
+/// The program can start a new advice just before the key (`pent skip`
+/// with a new reason). A recommendation of the selected question that
+/// changed less than the settle time ago thus makes `r` only say so; the
+/// next `r` answers. This also holds after the editor: the screen
+/// showed nothing while it ran.
+#[test]
+fn r_just_after_a_new_recommendation_needs_a_second_key() {
+    let mut m = model_with(vec![read(1, "cargo", "/h/r/a", "/h/r")]);
+    m.key(Key::Enter);
+    m.apply(advice(1, Decision::Deny));
+    settle(&mut m);
+    m.apply(advice(1, Decision::Allow));
+    assert!(answered(&m.key(Key::Char('r'))).is_empty());
+    assert!(
+        m.status()
+            .is_some_and(|s| s.contains("the recommendation changed")),
+        "{:?}",
+        m.status()
+    );
+    assert_eq!(sent(&m.key(Key::Char('r'))).decision, Decision::Allow);
+    // The same advice again is no change.
+    let mut m = model_with(vec![read(1, "cargo", "/h/r/a", "/h/r")]);
+    m.key(Key::Enter);
+    m.apply(advice(1, Decision::Deny));
+    settle(&mut m);
+    m.apply(advice(1, Decision::Deny));
+    assert_eq!(answered(&m.key(Key::Char('r'))), [QuestionId(1)]);
+    // A change while the editor ran counts when the editor ends.
+    let mut m = model_with(vec![read(1, "cargo", "/h/r/a", "/h/r")]);
+    m.key(Key::Enter);
+    m.apply(advice(1, Decision::Allow));
+    settle(&mut m);
+    m.editor_closed();
+    assert!(answered(&m.key(Key::Char('r'))).is_empty());
+    assert_eq!(answered(&m.key(Key::Char('r'))), [QuestionId(1)]);
+}
+
 /// `r` answers the selected question as the model recommends, with the
 /// selected width; with no recommendation it sends nothing.
 #[test]
@@ -20,6 +63,7 @@ fn r_accepts_the_recommendation_of_the_selected_request() {
     m.key(Key::Enter);
     assert!(answered(&m.key(Key::Char('r'))).is_empty());
     m.apply(advice(1, Decision::Deny));
+    settle(&mut m);
     m.key(Key::Right);
     let actions = m.key(Key::Char('r'));
     let answer = sent(&actions);

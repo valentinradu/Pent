@@ -60,6 +60,58 @@ async fn the_questions_that_wait_have_one_shared_limit() -> std::result::Result<
     Ok(())
 }
 
+/// A resolver can send each try of one name with a new ID (Go). The
+/// waits for one name share one slot, so the tries of one name never take
+/// the slots of the other names; the slot goes free with the last wait.
+#[tokio::test]
+async fn the_waits_for_one_name_share_one_slot() -> std::result::Result<(), DomainNameError> {
+    let (one, other) = (
+        "one.example".parse::<DomainName>()?,
+        "other.example".parse::<DomainName>()?,
+    );
+    let state = Arc::new(
+        SharedState::new(Vec::new())
+            .with_decider(Some(Arc::new(NeverDecider)))
+            .with_question_limit(2),
+    );
+    let waits: Vec<_> = (0..5)
+        .map(|_| {
+            let (state, one) = (Arc::clone(&state), one.clone());
+            tokio::spawn(async move { state.decide_domain(&one).await })
+        })
+        .collect();
+    let started = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while state.questions.available_permits() > 1 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await;
+    assert!(started.is_ok(), "the waits took no slot");
+    for _ in 0..20 {
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(state.questions.available_permits(), 1, "a try took a second slot");
+    let other_wait = {
+        let state = Arc::clone(&state);
+        tokio::spawn(async move { state.decide_domain(&other).await })
+    };
+    for _ in 0..20 {
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(state.questions.available_permits(), 0);
+    other_wait.abort();
+    // The aborted wait gives its slot back; its result does not matter.
+    let _ = other_wait.await;
+    for (i, wait) in waits.into_iter().enumerate() {
+        assert_eq!(state.questions.available_permits(), 1, "after {i} ends");
+        wait.abort();
+        // The aborted wait ends; its result does not matter.
+        let _ = wait.await;
+    }
+    assert_eq!(state.questions.available_permits(), 2);
+    Ok(())
+}
+
 #[test]
 fn a_server_needs_more_slots_than_the_questions() {
     let state = SharedState::new(Vec::new());

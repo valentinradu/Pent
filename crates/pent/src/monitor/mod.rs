@@ -100,12 +100,18 @@ pub(crate) async fn monitor() -> Result<(), CliError> {
                 Action::LoadRules => model.set_rules(load_rules(store.as_ref())),
                 Action::Open(path) => {
                     // The editor takes the terminal: the key thread stops
-                    // to read, and the screen goes back to normal.
+                    // to read, and the screen goes back to normal. A key
+                    // after `space` that the monitor did not use yet is
+                    // dropped: it must not answer after the editor.
                     keys.pause();
+                    keys.drop_waiting();
                     drop(terminal);
                     let opened = editor::open(&path).await;
                     terminal = Screen::enter()?;
                     keys.resume();
+                    // The screen showed nothing while the editor ran
+                    // (SEC-1).
+                    model.editor_closed();
                     if let Err(text) = opened {
                         model.set_status(text);
                     }
@@ -199,6 +205,9 @@ impl Keys {
     /// Stop the reads, and wait until the thread reads nothing, at most
     /// 1 s.
     fn pause(&self) {
+        // `idle` goes false first: a true from the last pause then cannot
+        // end the wait before the thread saw this pause.
+        self.idle.store(false, Ordering::Release);
         self.paused.store(true, Ordering::Release);
         let start = std::time::Instant::now();
         while !self.idle.load(Ordering::Acquire) && start.elapsed() < Duration::from_secs(1) {
@@ -206,10 +215,22 @@ impl Keys {
         }
     }
 
+    /// Drop the keys that wait: the keys in the channel, and the keys
+    /// that crossterm read from the terminal but did not give yet. Call it
+    /// after [`Keys::pause`].
+    fn drop_waiting(&mut self) {
+        while event::poll(Duration::ZERO).unwrap_or(false) {
+            if event::read().is_err() {
+                break;
+            }
+        }
+        while self.rx.try_recv().is_ok() {}
+    }
+
     /// Read the keys again.
     fn resume(&self) {
-        self.idle.store(false, Ordering::Release);
         self.paused.store(false, Ordering::Release);
+        self.idle.store(false, Ordering::Release);
     }
 }
 

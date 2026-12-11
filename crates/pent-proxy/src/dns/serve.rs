@@ -123,7 +123,7 @@ impl DnsServer {
                 continue;
             }
 
-            // A query can wait for a question with no deadline. The
+            // A query can wait for a question, at most `udp_wait`. The
             // resolver of the client sends the same query again on its own
             // timeout: the copy waits with the first query, whose reply
             // has the same ID, and takes no slot.
@@ -136,13 +136,21 @@ impl DnsServer {
                 .map_err(|e| ProxyError::Internal(format!("DNS query limiter closed: {e}")))?;
             let worker = Arc::clone(&worker);
             let socket = Arc::clone(&socket);
+            let wait = worker.config.udp_wait;
             tasks.spawn(async move {
                 let _permit = permit;
                 let _mark = mark;
-                let response = match worker.handle_query(&query).await {
-                    Ok(response) => response,
-                    Err(e) => {
+                // UDP gives no sign that the client stopped: the wait has
+                // a limit, and the question stays open (`udp_wait`).
+                let response = match tokio::time::timeout(wait, worker.handle_query(&query)).await
+                {
+                    Ok(Ok(response)) => response,
+                    Ok(Err(e)) => {
                         debug!(error = %e, "DNS query handling error");
+                        Self::build_servfail_response(&query)
+                    }
+                    Err(_) => {
+                        debug!("a UDP query waited longer than udp_wait");
                         Self::build_servfail_response(&query)
                     }
                 };

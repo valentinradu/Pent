@@ -41,6 +41,17 @@ impl Model {
         self.changed_at = Some(self.now());
     }
 
+    /// The editor gave the terminal back. The screen showed nothing while
+    /// the editor ran, so a change in that time was not there to see: it
+    /// counts as a change now.
+    pub(crate) fn editor_closed(&mut self) {
+        self.mark_changed();
+        let now = self.now();
+        if let Some((_, at)) = self.advice_changed.as_mut() {
+            *at = now;
+        }
+    }
+
     /// Return true if the last change came less than [`SETTLE_TIME`] ago.
     fn changed_recently(&self) -> bool {
         self.changed_at

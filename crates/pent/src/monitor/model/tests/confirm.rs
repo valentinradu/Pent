@@ -172,3 +172,32 @@ fn new_facts_of_the_selected_question_need_no_confirmation() {
     m.apply(Message::Question(again));
     assert_eq!(answered(&m.key(Key::Char('a'))), [QuestionId(1)]);
 }
+
+/// SEC-1: the screen shows nothing while the editor of `space` runs. A
+/// question that takes the place of the selected one in that time needs a
+/// confirmation after the editor, also when it came long before.
+#[test]
+fn a_change_while_the_editor_ran_needs_a_confirmation() {
+    let mut m = model_with(vec![
+        read(1, "cargo", "/h/r/a", "/h/r"),
+        read(2, "node", "/h/s/b", "/h/s"),
+    ]);
+    m.key(Key::Enter);
+    m.apply(verdict(1, Scope::Run));
+    let later = m.now() + crate::monitor::model::confirm::SETTLE_TIME * 4;
+    m.set_now(later);
+    m.editor_closed();
+    assert!(answered(&m.key(Key::Char('a'))).is_empty());
+    assert!(
+        m.status()
+            .is_some_and(|s| s.contains("the selection changed")),
+        "{:?}",
+        m.status()
+    );
+    assert_eq!(answered(&m.key(Key::Char('a'))), [QuestionId(2)]);
+    // With no change, the key after the editor answers.
+    let mut m = model_with(vec![read(1, "cargo", "/h/r/a", "/h/r")]);
+    m.key(Key::Enter);
+    m.editor_closed();
+    assert_eq!(answered(&m.key(Key::Char('a'))), [QuestionId(1)]);
+}

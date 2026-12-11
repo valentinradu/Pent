@@ -55,6 +55,9 @@ Your profiles of 0.2.x are not used: each program starts from the base.
 - **The rules** are one TOML file for each key in
   `~/.local/state/pent/rules/`. `pent rules list`, `show` and `forget`
   read and change them.
+- **The protocol of `pentd.sock` is version 3.** A pentd of an older
+  version and a new pent say that the versions differ. Stop the old pentd
+  after an upgrade.
 
 ### Fixed
 
@@ -68,8 +71,9 @@ Your profiles of 0.2.x are not used: each program starts from the base.
   failed after 120 s, a proxy connection after 20 s and a DNS query after
   4 s, while you read the question. Now each access waits until you
   answer, or until the program stops to wait: the process ends, a signal
-  ends the call, the client closes the connection, or the resolver gives
-  up.
+  ends the call, or the client closes the connection. A DNS query over
+  UDP waits at most 12 s, because UDP gives no sign that the resolver
+  stopped; the question stays open, and the next try gets the answer.
 - **The Debian package** installs the man page of each command. It named
   the pages of removed commands, so `cargo deb` failed on a clean build.
 

@@ -162,6 +162,10 @@ pub(crate) struct Model {
     /// The time of the last change of the selection or of its group with
     /// no key of the human (see [`confirm`]).
     changed_at: Option<std::time::Instant>,
+    /// The question and the time of the last change of the recommendation
+    /// of the selected question: `r` then needs a confirmation (see
+    /// [`advised`]).
+    advice_changed: Option<(QuestionId, std::time::Instant)>,
     /// The time of a test, in place of the clock.
     #[cfg(test)]
     fixed_now: Option<std::time::Instant>,
@@ -192,6 +196,7 @@ impl Default for Model {
             seen_group: None,
             accept_all_armed: None,
             changed_at: None,
+            advice_changed: None,
             #[cfg(test)]
             fixed_now: None,
         }

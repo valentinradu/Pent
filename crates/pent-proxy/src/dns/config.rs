@@ -82,6 +82,13 @@ pub struct DnsServerConfig {
     /// time. One slow upstream query does not block the other queries.
     /// Default: 256
     pub max_concurrent_queries: usize,
+
+    /// The most time that a UDP query waits for a question. UDP gives no
+    /// sign that the resolver of the client stopped, so the wait ends here
+    /// with `SERVFAIL`; the question stays open, and its answer reaches
+    /// the next try. glibc and Go stop after 10 s (two tries of 5 s).
+    /// Default: 12 seconds
+    pub udp_wait: Duration,
 }
 
 impl Default for DnsServerConfig {
@@ -95,6 +102,7 @@ impl Default for DnsServerConfig {
             min_ttl: Duration::from_secs(30),
             resolve_timeout: Duration::from_secs(5),
             max_concurrent_queries: 256,
+            udp_wait: Duration::from_secs(12),
         }
     }
 }

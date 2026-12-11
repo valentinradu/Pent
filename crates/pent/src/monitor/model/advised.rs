@@ -16,6 +16,7 @@
 
 use pent_rules::{Answer, Class, Decision, MenuIndex, Message, Source};
 
+use super::confirm::SETTLE_TIME;
 use super::{Action, Model};
 use crate::daemon::queue::Resolving;
 
@@ -26,8 +27,19 @@ impl Model {
         self.advice(question.id)?.recommendation
     }
 
-    /// `r`: answer the selected question as the advisor recommends.
+    /// `r`: answer the selected question as the advisor recommends. When
+    /// the recommendation of the selected question changed less than
+    /// [`SETTLE_TIME`] ago, the key only says so, and the next `r` answers:
+    /// the program can start a new advice just before the key.
     pub(super) fn accept_recommendation(&mut self) -> Vec<Action> {
+        if let Some((id, at)) = self.advice_changed.take() {
+            if self.selected == Some(id) && self.now().saturating_duration_since(at) < SETTLE_TIME {
+                self.status = Some(
+                    "the recommendation changed: check it, then press r again".to_string(),
+                );
+                return Vec::new();
+            }
+        }
         match self.selected_recommendation() {
             Some(decision) => self.answer(decision),
             None => {

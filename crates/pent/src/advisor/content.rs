@@ -87,7 +87,17 @@ fn names_of(path: &Path) -> Option<String> {
     if !same_path(&dir, path) {
         return None;
     }
-    let mut names: Vec<String> = std::fs::read_dir(path)
+    names_in(&dir)
+}
+
+/// The names in the open directory `dir`, sorted, at most [`MAX_NAMES`].
+/// The list reads the directory of the descriptor that [`same_path`]
+/// checked, not the path again: a link that the program puts in its place
+/// after the check changes nothing.
+fn names_in(dir: &std::fs::File) -> Option<String> {
+    use std::os::fd::AsRawFd as _;
+    // `/proc/self/fd/N` leads to the open directory itself, not to a name.
+    let mut names: Vec<String> = std::fs::read_dir(format!("/proc/self/fd/{}", dir.as_raw_fd()))
         .ok()?
         .filter_map(Result::ok)
         .map(|e| e.file_name().to_string_lossy().into_owned())
