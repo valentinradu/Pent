@@ -4,7 +4,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/1.1.0/),
 and the versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Pent is below 1.0, so a minor version can break what you have.
 
-## 0.3.0 — 2026-12-10
+## 0.3.0 — 2026-12-11
 
 This release replaces the flow of record, review and trust with questions
 while the program runs. See [docs/design/pent.md](docs/design/pent.md).
