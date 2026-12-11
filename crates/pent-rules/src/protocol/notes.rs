@@ -99,9 +99,11 @@ impl AdvisorNote {
     }
 }
 
-/// The annotation of the advisor for an open question, from pentd to each
-/// watcher: what the access is, and why the program can need it. It
-/// decides nothing: the human answers.
+/// The advice of the advisor for an open question, from pentd to each
+/// watcher: what the access is, what the file holds, why the program can
+/// need it, and the opinion of the model. It decides nothing: only a key of
+/// the human accepts the recommendation. The model reads text that the
+/// program controls, so the recommendation can be the work of an attacker.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Advice {
@@ -110,4 +112,7 @@ pub struct Advice {
     /// The annotation, in one line. A screen shows it through [`safe`](crate::text::safe),
     /// marked as the text of a model.
     pub note: AdvisorNote,
+    /// The opinion of the model: allow or deny. Untrusted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recommendation: Option<crate::Decision>,
 }

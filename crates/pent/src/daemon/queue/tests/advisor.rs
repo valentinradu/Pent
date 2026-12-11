@@ -14,6 +14,7 @@ fn only_the_newest_consult_keeps_its_advice() {
     let advice = |why: &str| Advice {
         id: a.id,
         note: pent_rules::AdvisorNote::try_from(why.to_string()).unwrap(),
+        recommendation: None,
     };
     let first = q.begin_consult(a.id).unwrap();
     let second = q.begin_consult(a.id).unwrap();

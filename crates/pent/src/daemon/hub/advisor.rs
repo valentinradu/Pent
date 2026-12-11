@@ -1,5 +1,6 @@
 //! The advisor in pentd: the call for each new question, and the advice
-//! that each watcher gets. The advisor only annotates; the human answers.
+//! that each watcher gets. The advisor gives an opinion; only a key of the
+//! human accepts it.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -92,6 +93,9 @@ impl Hub {
                     &ask.key,
                     workspace.as_ref(),
                 );
+                // The start of a normal file, or the names of a normal
+                // directory, for a summary of the content.
+                let content = crate::advisor::content::content_of(&ask.request, ask.class);
                 let case = crate::advisor::advice::Case {
                     key: &ask.key,
                     command: &command,
@@ -100,25 +104,32 @@ impl Hub {
                     class: ask.class,
                     rules: &rules,
                     reason: reason.as_ref(),
+                    content: content.as_deref(),
                 };
                 advisor.annotate(&case)
             })
             .await;
             match answer {
-                Ok(Ok(note)) => hub.advised(&question, note, ticket),
+                Ok(Ok(opinion)) => hub.advised(&question, opinion, ticket),
                 Ok(Err(e)) => tracing::warn!("question {}: {e}", question.id),
                 Err(e) => tracing::error!("question {}: the advisor failed: {e}", question.id),
             }
         });
     }
 
-    /// Take the annotation of the advisor for `question`: each watcher gets
-    /// it, and the open question keeps it. It decides nothing: the human
-    /// answers.
-    fn advised(&self, question: &pent_rules::Question, note: pent_rules::AdvisorNote, ticket: u32) {
+    /// Take the opinion of the advisor for `question`: each watcher gets
+    /// it, and the open question keeps it. It decides nothing: only a key of
+    /// the human accepts it.
+    fn advised(
+        &self,
+        question: &pent_rules::Question,
+        opinion: crate::advisor::advice::Opinion,
+        ticket: u32,
+    ) {
         let advice = pent_rules::Advice {
             id: question.id,
-            note,
+            note: opinion.note,
+            recommendation: Some(opinion.recommendation),
         };
         let mut state = self.lock();
         if !state.queue.set_advice(&advice, ticket) {
@@ -134,7 +145,7 @@ impl Hub {
 /// ([`run_rules`]): the own rules of the key, then the rules of its
 /// profiles, each only when it holds in the workspace. With no store of the
 /// profiles, only the own rules. A file that pent cannot read gives no
-/// rule: the advisor only annotates, and it decides nothing.
+/// rule: the advisor only advises, and it decides nothing.
 pub(super) fn advisor_rules(
     rules: Option<&RuleStore>,
     profiles: Option<&RuleStore>,

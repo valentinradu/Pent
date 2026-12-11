@@ -239,9 +239,12 @@ Each layer answers `allow`, `deny` or `skip` (the next layer decides).
 
 ## 8. The advisor model
 
-**The model never decides** (decision of the user, 2026-11-29). It reads
-text that the program controls, so it only annotates a question, and the
-human decides. There is no mode `auto`.
+**The model never decides by itself** (decisions of the user, 2026-11-29
+and 2026-12-11). It reads text that the program controls, so it gives an
+opinion, and only a key of the human accepts it: `r` for the selected
+question, `R` twice for each question with an opinion (never a sensitive
+one). There is no mode `auto`. A program can make the model recommend an
+allow (`docs/security/advisor.md`, Limits).
 
 ### 8.1 A local server
 
@@ -274,12 +277,15 @@ api_key_file = "~/.config/llama-swap/api-key"   # when the server has a key
 
 - **The input is typed fields:** the root program and its command line, the
   program that makes the access, the kind, the target, the class, the rules
-  of the key, and the reason of the agent. Each field can hold text of an
-  attacker, so the model gets it as untrusted data.
-- **The output is one sentence** of at most 240 bytes (the grammar forces
-  it): what the access is, and why the program can need it, or that it does
-  not fit the command, or that it is a secret. It has no choice and no
-  width. The facts of the question (section 11) come first.
+  of the key, the reason of the agent, and for a normal file the start of
+  the file or the names in the directory. Each field can hold text of an
+  attacker, so the model gets it as untrusted data. A sensitive file gives
+  no content.
+- **The output is an opinion and one sentence** of at most 240 bytes (the
+  grammar forces it): `allow:` or `deny:`, then what the access is, what
+  the file holds, and why the program can need it, or that it does not fit
+  the command, or that it is a secret. It has no width. The facts of the
+  question (section 11) come first.
 
 ## 9. Agents
 

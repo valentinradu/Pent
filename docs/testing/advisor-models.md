@@ -2,8 +2,10 @@
 
 This file lists the models that we tested as the advisor of pentd
 (`docs/design/pent.md`, section 8), with the time of each call and the
-annotations. The advisor never decides: it writes one note on each
-question. Pent downloads no model: the user installs the server and the
+annotations. The advisor never decides by itself: it writes one note on
+each question, and since 2026-12-11 also an opinion (allow or deny) that
+only a key of the human accepts. The annotations below are older than the
+opinion. Pent downloads no model: the user installs the server and the
 model. Until 2026-11-30 the advisor had the name "judge".
 
 ## The machine

@@ -281,7 +281,7 @@ impl ServerAdvisor {
 }
 
 impl super::Advisor for ServerAdvisor {
-    fn annotate(&self, case: &Case<'_>) -> Result<pent_rules::AdvisorNote, AdvisorError> {
+    fn annotate(&self, case: &Case<'_>) -> Result<advice::Opinion, AdvisorError> {
         let text = self.complete(
             advice::INSTRUCTIONS,
             &advice::case_json(case),

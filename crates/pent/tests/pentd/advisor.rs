@@ -14,8 +14,11 @@ use crate::common;
 use crate::common::e2e::{have_tools, sandbox_ready, stdout, TestEnv, TestResult};
 use crate::support::{question_for, Reap, Runtime};
 
-/// The annotation of the fake server.
-const FAKE_ADVICE: &str = "A file of the home directory; the command names it.";
+/// The answer of the fake server: an opinion, then the note.
+const FAKE_ADVICE: &str = "allow: A file of the home directory; the command names it.";
+
+/// The note in `FAKE_ADVICE`.
+const FAKE_NOTE: &str = "A file of the home directory; the command names it.";
 
 /// The `[advisor]` section of a test, with the server of the environment
 /// or a fake one, and `true` for a fake server.
@@ -157,7 +160,8 @@ fn the_advisor_advises_on_a_question_of_a_real_run() -> TestResult {
         Err(e) => return Err(format!("{e}; the run gave {out:?}").into()),
     };
     if fake {
-        assert_eq!(advice.note.as_str(), FAKE_ADVICE);
+        assert_eq!(advice.note.as_str(), FAKE_NOTE);
+        assert_eq!(advice.recommendation, Some(pent_rules::Decision::Allow));
     }
     assert!(!advice.note.as_str().is_empty());
     assert_eq!(stdout(&out), "NOTES\n", "{out:?}");

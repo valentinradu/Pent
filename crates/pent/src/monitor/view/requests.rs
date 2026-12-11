@@ -117,6 +117,14 @@ fn age(asked: Timestamp) -> String {
     }
 }
 
+/// The style of a recommendation of the model.
+fn recommendation_style(decision: Decision) -> Style {
+    match decision {
+        Decision::Allow => Style::new().fg(Color::Green),
+        Decision::Deny => Style::new().fg(Color::Red),
+    }
+}
+
 /// The line of one request in the list.
 fn request_line(
     model: &Model,
@@ -145,8 +153,14 @@ fn request_line(
     if model.reason(question.id).is_some() {
         spans.push(Span::styled("  the agent asks you", UNTRUSTED));
     }
-    if model.advice(question.id).is_some() {
-        spans.push(Span::styled("  note", DIM));
+    if let Some(advice) = model.advice(question.id) {
+        spans.push(match advice.recommendation {
+            Some(decision) => Span::styled(
+                format!("  model: {}", decision.name()),
+                recommendation_style(decision),
+            ),
+            None => Span::styled("  note", DIM),
+        });
     }
     spans.push(Span::styled(format!("  {}", age(question.ask.asked)), DIM));
     let line = Line::from(spans);
@@ -251,7 +265,17 @@ fn detail_lines(model: &Model) -> Vec<Line<'static>> {
     }
     if let Some(advice) = model.advice(question.id) {
         lines.push(Line::raw(""));
-        lines.push(section("Advisor"));
+        lines.push(section("Advisor (a model; untrusted)"));
+        if let Some(decision) = advice.recommendation {
+            lines.push(Line::from(vec![
+                Span::raw("the model recommends "),
+                Span::styled(
+                    decision.name().to_string(),
+                    recommendation_style(decision).add_modifier(Modifier::BOLD),
+                ),
+                Span::styled("  (r accepts it)", DIM),
+            ]));
+        }
         lines.push(Line::styled(
             format!(
                 "the model notes (untrusted): {}",

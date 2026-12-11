@@ -33,8 +33,11 @@ Your profiles of 0.2.x are not used: each program starts from the base.
   refusals of the run, `pent denials --new MARK_FILE` only the new ones,
   and `pent skip ID REASON` sends a question to you with a reason. The agent
   cannot allow. `examples/claude-code` has a hook for Claude Code.
-- **An optional advisor model** behind a local llama.cpp server. It writes
-  one sentence about each question; you decide.
+- **An optional advisor model** behind a local llama.cpp server. It says
+  what each request is, sums up the start of a normal file or the names of
+  a directory, and recommends allow or deny. `r` accepts its recommendation
+  for one request, and `R` twice for all (never a sensitive one). The
+  program can steer the model: read the request before you accept.
 - **The facts of a question and groups** in `pent monitor`: the place, the
   process chain, the earlier accesses, and one key for a group of questions.
 - **Profiles** (`pent rules profile`): named sets of rules that keys use.

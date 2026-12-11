@@ -1,5 +1,5 @@
 //! The tests of the advisor in pentd: the rules that it reads, its calls,
-//! and its advice, which never decides.
+//! and its advice, which never decides by itself.
 
 use super::super::advisor::advisor_rules;
 use super::*;
@@ -58,6 +58,7 @@ fn the_advisor_reads_the_rules_of_the_run() {
 /// An advisor for the tests: it gives `note` and keeps the reason of the
 /// agent of each case.
 struct FakeAdvisor {
+    recommendation: pent_rules::Decision,
     note: pent_rules::AdvisorNote,
     seen: std::sync::Mutex<Vec<Option<String>>>,
 }
@@ -66,12 +67,15 @@ impl crate::advisor::Advisor for FakeAdvisor {
     fn annotate(
         &self,
         case: &crate::advisor::advice::Case<'_>,
-    ) -> Result<pent_rules::AdvisorNote, crate::advisor::AdvisorError> {
+    ) -> Result<crate::advisor::advice::Opinion, crate::advisor::AdvisorError> {
         self.seen
             .lock()
             .unwrap()
             .push(case.reason.map(|r| r.as_str().to_string()));
-        Ok(self.note.clone())
+        Ok(crate::advisor::advice::Opinion {
+            recommendation: self.recommendation,
+            note: self.note.clone(),
+        })
     }
 }
 
@@ -88,7 +92,7 @@ impl crate::advisor::Advisor for SlowAdvisor {
     fn annotate(
         &self,
         _case: &crate::advisor::advice::Case<'_>,
-    ) -> Result<pent_rules::AdvisorNote, crate::advisor::AdvisorError> {
+    ) -> Result<crate::advisor::advice::Opinion, crate::advisor::AdvisorError> {
         use std::sync::atomic::Ordering::SeqCst;
         let now = self.now.fetch_add(1, SeqCst) + 1;
         self.most.fetch_max(now, SeqCst);
@@ -100,7 +104,13 @@ impl crate::advisor::Advisor for SlowAdvisor {
 }
 
 fn fake(note: &str) -> Arc<FakeAdvisor> {
+    fake_with(pent_rules::Decision::Allow, note)
+}
+
+/// A fake advisor that recommends `recommendation` with the note `note`.
+fn fake_with(recommendation: pent_rules::Decision, note: &str) -> Arc<FakeAdvisor> {
     Arc::new(FakeAdvisor {
+        recommendation,
         note: pent_rules::AdvisorNote::try_from(note.to_string()).unwrap(),
         seen: std::sync::Mutex::new(Vec::new()),
     })
@@ -264,14 +274,16 @@ async fn a_burst_of_questions_calls_the_advisor_a_few_at_a_time() {
     drop(held);
 }
 
-/// The advisor never decides: an annotation, also one that says "allow"
-/// or "deny", leaves the question open, sends no verdict, and writes no
-/// rule.
+/// The advisor never decides by itself: a recommendation of allow or of
+/// deny leaves the question open, sends no verdict, and writes no rule.
 #[tokio::test]
 async fn the_advisor_never_decides() {
     let state = tempfile::tempdir().unwrap();
-    for choice in ["allow 0 it fits.", "deny 1 a secret."] {
-        let hub = advised_hub(state.path(), fake(choice));
+    for (choice, note) in [
+        (pent_rules::Decision::Allow, "it fits."),
+        (pent_rules::Decision::Deny, "a secret."),
+    ] {
+        let hub = advised_hub(state.path(), fake_with(choice, note));
         let (_role, _session, mut rx, id) = ask_file(&hub, "/home/u/proj/a.rs").await;
         tokio::time::sleep(std::time::Duration::from_millis(300)).await;
         assert!(
@@ -281,7 +293,13 @@ async fn the_advisor_never_decides() {
             "{choice:?}"
         );
         assert!(hub.lock().queue.question(id).is_some(), "{choice:?}");
-        assert!(hub.lock().queue.advices().any(|a| a.id == id), "{choice:?}");
+        assert!(
+            hub.lock()
+                .queue
+                .advices()
+                .any(|a| a.id == id && a.recommendation == Some(choice)),
+            "{choice:?}"
+        );
     }
     let dirs = pent_settings::PentDirs::from_vars(
         None,

@@ -11,6 +11,7 @@ use pent_rules::{
 
 use super::*;
 
+mod advised;
 mod answers;
 mod confirm;
 mod open;

@@ -85,7 +85,10 @@ fn fixture() -> Fixture {
     }
 }
 
-fn advise(advisor: &ServerAdvisor, f: &Fixture) -> Result<pent_rules::AdvisorNote, AdvisorError> {
+fn advise(
+    advisor: &ServerAdvisor,
+    f: &Fixture,
+) -> Result<crate::advisor::advice::Opinion, AdvisorError> {
     let case = Case {
         key: &f.key,
         command: &[],
@@ -94,6 +97,7 @@ fn advise(advisor: &ServerAdvisor, f: &Fixture) -> Result<pent_rules::AdvisorNot
         class: Class::Normal,
         rules: &[],
         reason: None,
+        content: None,
     };
     advisor.annotate(&case)
 }
@@ -101,11 +105,12 @@ fn advise(advisor: &ServerAdvisor, f: &Fixture) -> Result<pent_rules::AdvisorNot
 #[test]
 fn an_annotation_goes_with_its_grammar_and_comes_back_parsed() {
     let (server, thread) = fake(
-        ok(&answer("A file of the workspace; cat reads it.")),
+        ok(&answer("allow: A file of the workspace; cat reads it.")),
         Duration::ZERO,
     );
     let got = advise(&advisor(server), &fixture()).unwrap();
-    assert_eq!(got.as_str(), "A file of the workspace; cat reads it.");
+    assert_eq!(got.note.as_str(), "A file of the workspace; cat reads it.");
+    assert_eq!(got.recommendation, pent_rules::Decision::Allow);
     let request = thread.join().unwrap();
     assert!(
         request.starts_with("POST /v1/chat/completions HTTP/1.1\r\n"),
@@ -131,7 +136,7 @@ fn an_annotation_goes_with_its_grammar_and_comes_back_parsed() {
 
 #[test]
 fn a_chunked_answer_is_read_and_parsed() {
-    let body = answer("The command names another file.");
+    let body = answer("deny: The command names another file.");
     let (head, tail) = body.split_at(body.len() / 2);
     let reply = format!(
             "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n{:x}\r\n{head}\r\n{:x};x=y\r\n{tail}\r\n0\r\n\r\n",
@@ -140,7 +145,8 @@ fn a_chunked_answer_is_read_and_parsed() {
         );
     let (server, thread) = fake(reply.into_bytes(), Duration::ZERO);
     let got = advise(&advisor(server), &fixture()).unwrap();
-    assert_eq!(got.as_str(), "The command names another file.");
+    assert_eq!(got.note.as_str(), "The command names another file.");
+    assert_eq!(got.recommendation, pent_rules::Decision::Deny);
     thread.join().unwrap();
 }
 
@@ -203,7 +209,7 @@ fn a_bad_server_gives_an_error_and_no_answer() {
 /// does not hold the read until the deadline.
 #[test]
 fn a_whole_reply_ends_the_read_on_an_open_connection() {
-    let (server, thread) = fake(ok(&answer("It fits.")), Duration::from_secs(2));
+    let (server, thread) = fake(ok(&answer("allow: It fits.")), Duration::from_secs(2));
     let started = Instant::now();
     let got = advise(&advisor(server), &fixture());
     assert!(got.is_ok(), "{got:?}");

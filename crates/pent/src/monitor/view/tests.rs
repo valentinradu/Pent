@@ -160,11 +160,16 @@ fn the_note_of_the_model_shows_as_untrusted_text() {
         id: pent_rules::QuestionId(4),
         note: pent_rules::AdvisorNote::try_from("A file of another project \u{1b}[2J".to_string())
             .unwrap(),
+        recommendation: Some(pent_rules::Decision::Deny),
     }));
     let text = screen(&model, 100, 24);
-    assert!(text.contains("/h/r/a  note"), "{text}");
+    assert!(text.contains("/h/r/a  model: deny"), "{text}");
     assert!(
         text.contains("the model notes (untrusted): A file of another project"),
+        "{text}"
+    );
+    assert!(
+        text.contains("the model recommends deny  (r accepts it)"),
         "{text}"
     );
     assert!(!text.contains('\u{1b}'), "{text}");

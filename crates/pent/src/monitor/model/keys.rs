@@ -44,6 +44,9 @@ impl Model {
     /// change in that time. A human who moved to a question answers it at
     /// once.
     fn question_key(&mut self, key: Key) -> Vec<Action> {
+        if key != Key::Char('R') {
+            self.disarm_accept_all();
+        }
         let actions = self.question_key_inner(key);
         self.seen_group = self.selected_group().cloned();
         actions
@@ -59,7 +62,7 @@ impl Model {
                 self.status = None;
                 self.details = true;
             }
-            Key::Char('a' | 'd' | 'A' | 'D')
+            Key::Char('a' | 'd' | 'A' | 'D' | 'r' | 'R')
                 if !self.confirmed(matches!(key, Key::Char('A' | 'D'))) => {}
             // A move from a selection that the human did not confirm does
             // not confirm the new selection: the key can come just after the
@@ -93,6 +96,8 @@ impl Model {
             Key::Char('d') => return self.answer(Decision::Deny),
             Key::Char('A') => return self.answer_group(Decision::Allow),
             Key::Char('D') => return self.answer_group(Decision::Deny),
+            Key::Char('r') => return self.accept_recommendation(),
+            Key::Char('R') => return self.accept_all(),
             _ => {}
         }
         Vec::new()

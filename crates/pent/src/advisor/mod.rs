@@ -10,10 +10,12 @@
 //! The backend is [`server::ServerAdvisor`]. The prompts, the grammars and
 //! the parsers are in [`advice`]; the hub (an advice for each question)
 //! knows the advisor only through the trait [`Advisor`], so its tests use a
-//! fake advisor. The advisor never decides: the human answers each question
-//! (the decision of 2026-11-29).
+//! fake advisor. The advisor never decides: it gives an opinion, and only a
+//! key of the human accepts it (the decisions of 2026-11-29 and
+//! 2026-12-11).
 
 pub(crate) mod advice;
+pub(crate) mod content;
 pub(crate) mod http;
 mod peer;
 #[cfg(test)]
@@ -88,7 +90,7 @@ pub(crate) fn configure(
     match server::from_settings(settings) {
         Ok(Some(advisor)) => {
             tracing::info!(
-                "the advisor is {} on {}; it annotates, and the human decides",
+                "the advisor is {} on {}; it recommends, and the human decides",
                 settings
                     .model
                     .as_ref()
@@ -105,14 +107,15 @@ pub(crate) fn configure(
 /// An advisor that annotates a case: the server ([`server::ServerAdvisor`]), or
 /// a fake one in the tests of the hub.
 pub(crate) trait Advisor: Send + Sync {
-    /// The annotation of one question (see [`advice::Case`]): what the
-    /// access is and why the program can need it. The call blocks: the hub
-    /// runs it outside the threads of the runtime.
+    /// The opinion and the annotation of one question (see
+    /// [`advice::Case`]): what the access is, what the file holds, why the
+    /// program can need it, and allow or deny. The call blocks: the hub runs
+    /// it outside the threads of the runtime.
     ///
     /// # Errors
     /// Returns `AdvisorError::Infer` when the text is no annotation. The
     /// server also returns `Io` (no connection, or no reply in time),
     /// `Owner` (another user owns the server), `Status` (an HTTP error),
     /// `Http` and `Reply` (a reply that pent cannot read).
-    fn annotate(&self, case: &advice::Case<'_>) -> Result<pent_rules::AdvisorNote, AdvisorError>;
+    fn annotate(&self, case: &advice::Case<'_>) -> Result<advice::Opinion, AdvisorError>;
 }

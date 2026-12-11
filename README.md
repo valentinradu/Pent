@@ -72,6 +72,8 @@ no question fails at a deadline.
 | `s` | Change the scope: this run, `remember` (a rule), or `remember here` (a rule for this workspace only). |
 | `a` / `d` | Allow or deny the question. |
 | `A` / `D` | Allow or deny the group of the question. |
+| `r` | Accept the recommendation of the advisor for the request. |
+| `R`, then `R` | Accept each recommendation of the advisor (never for a sensitive request). The first `R` shows the count. |
 | `Enter` or `i` | Show the facts: the place, the process chain, the earlier accesses. |
 | `Space` | Open the file of the request in your editor (`$VISUAL` or `$EDITOR`). Quit the editor to come back. |
 | `Tab` | Go to the events tab or the rules tab. |
@@ -167,7 +169,9 @@ your system gives.
 optional.
 
 ```toml
-# A local model that writes one sentence about each question. You still decide.
+# A local model: it says what each request is, sums up the file, and
+# recommends allow or deny. Only your key (r, R) accepts it. The program can
+# steer the model, so read the request first.
 [advisor]
 server = "http://127.0.0.1:8012"            # llama-server or llama-swap
 model  = "qwen3.6-35b-a3b"

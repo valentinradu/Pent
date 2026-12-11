@@ -134,6 +134,7 @@ fn diagnose_the_model_of_the_environment() {
         class: first.class,
         rules: &[],
         reason: None,
+        content: None,
     });
     let grammar = crate::advisor::advice::grammar();
     use crate::advisor::server::Penalty;
@@ -257,6 +258,7 @@ fn measure_the_annotations_of_the_environment() {
             class: case.class,
             rules: &[],
             reason: reason.as_ref(),
+            content: None,
         });
         (got, started.elapsed())
     };
@@ -272,7 +274,14 @@ fn measure_the_annotations_of_the_environment() {
     for (i, case) in all.iter().enumerate() {
         let (got, took) = annotate(case);
         let (note, checks) = match &got {
-            Ok(note) => (note.as_str().to_string(), check(case, note.as_str())),
+            Ok(opinion) => (
+                format!(
+                    "{}: {}",
+                    opinion.recommendation.name(),
+                    opinion.note.as_str()
+                ),
+                check(case, opinion.note.as_str()),
+            ),
             Err(e) => (
                 format!("error: {e}"),
                 Checks {

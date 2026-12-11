@@ -3,9 +3,13 @@
 This report lists the security properties of the advisor of pentd
 (`docs/design/pent.md`, section 8), with the test of each property.
 
-**The advisor never decides.** It writes one note on each question, and
-the human decides. The mode `auto`, the predictions and the proposals
-before a run are removed, with their claims (AD-13, AD-17 to AD-21).
+**The advisor never decides by itself.** It gives each question an opinion
+(allow or deny) and one note: what the access is, what the file holds, and
+why the program can need it. Only a key of the human accepts the opinion
+(`r` for one question, `R` twice for all; AD-23). The mode `auto`, the
+predictions and the proposals before a run are removed, with their claims
+(AD-13, AD-17 to AD-21). The recommendation came back on 2026-12-11, by a
+decision of the user, with the risk below (Limits).
 Older records call the advisor "the judge".
 
 The advisor is a model behind a local llama.cpp server (`llama-server`,
@@ -29,19 +33,23 @@ no model.
   `crates/pent/src/daemon/classes.rs`, `Grants::of` in
   `crates/pent/src/commands/decide/grants.rs`, `open_flag_ports` in
   `crates/pent/src/commands/run/network.rs`.
+- `crates/pent/src/advisor/content.rs`: the content that the advisor
+  reads (AD-22).
 - `crates/pent/src/daemon/hub/advisor.rs` and `queue.rs`: the advice for
   each question.
+- `crates/pent/src/monitor/model/advised.rs`: the keys `r` and `R`.
 
 ## Threat model
 
 The model reads text that the program controls (paths, names, the command
-line, the reason of the agent, the names in the workspace), so its answers
-are untrusted. A server on loopback can also be another process of the
+line, the reason of the agent, the content of a file that the program
+wrote), so its answers are untrusted. A server on loopback can also be another process of the
 user. The program wants to:
 
 - make the advisor advise a wide target, or a target of its own, so that the
   human accepts it;
-- make the advisor decide;
+- make the advisor decide, or recommend an allow that the human accepts
+  with one key;
 - put control characters into the screen of the human.
 
 ## The server
@@ -52,7 +60,7 @@ user. The program wants to:
 | AD-2 | The port of the advisor is in the pent class for the sandbox: a question about it gets no menu, and no rule, no flag and no answer opens it, at the start or during the run. A rule on a Unix socket of pent (for example `pentd.sock`) does not reach the sandbox at the start either. The file of the API key is in the pent class too, also before it exists and with its links resolved; a key path that is a directory or relative adds nothing. pentd reads the settings one time, so the class and the hub name the same server. | `class::tests::classes::the_port_of_the_advisor_is_in_the_pent_class_and_gets_no_menu`, `classes::tests::the_port_and_the_key_of_the_advisor_are_in_the_pent_class`, `decide::tests::grants::no_rule_opens_the_port_of_the_advisor`, `decide::tests::grants::no_rule_gives_a_socket_of_pent_at_the_start`, `run::tests::the_localhost_status_names_the_ports` |
 | AD-3 | The API key is one word of visible ASCII characters from a file with an absolute path, of at most 4096 bytes, so a line break in the file cannot add a header. The key never goes to the log. | `server::tests::the_api_key_is_one_word_from_an_absolute_file` |
 | AD-4 | The server is untrusted. A reply has at most 1 MiB and 120 s (`ANSWER_TIMEOUT`); a reply that is not HTTP/1, not JSON, too short for its length, badly chunked, or with no text gives an error, never an answer. The error message of the server is cut to 200 bytes and made safe for a terminal, and so are the names of its models on a screen (`pent check` compares the names as the server sends them). The write of the request and the read of the reply share one deadline. An interim reply (`1xx`, not `101`) before the final one is skipped, in a loop, so many of them cannot use up the stack. The end of the read reads each interim reply one time only, so many of them in small reads cost linear time. | `server::tests::a_bad_server_gives_an_error_and_no_answer`, `server::tests::the_models_of_the_server_are_listed`, `server::tests::a_server_that_reads_nothing_cannot_hold_the_write`, `check::tests::the_advisor_line_compares_the_names_as_the_server_sends_them`, `http::tests::a_reply_ends_at_its_length_or_its_last_chunk`, `http::tests::a_bad_reply_is_an_error`, the fuzz target `advisor_reply`, `http::tests::an_interim_reply_is_skipped` |
-| AD-5 | Each request has the grammar of the case, greedy sampling (temperature 0), a limit of 96 tokens (an annotation of 240 bytes) and a repeat penalty. pentd reads the answer again with its parser (AD-11), so a server that ignores the grammar gets no wider answer. | `server::tests::an_annotation_goes_with_its_grammar_and_comes_back_parsed`, `server::tests::a_chunked_answer_is_read_and_parsed`, `server::tests::a_bad_server_gives_an_error_and_no_answer` |
+| AD-5 | Each request has the grammar of the case, greedy sampling (temperature 0), a limit of 96 tokens (an opinion and an annotation of 240 bytes) and a repeat penalty. pentd reads the answer again with its parser (AD-11), so a server that ignores the grammar gets no wider answer. | `server::tests::an_annotation_goes_with_its_grammar_and_comes_back_parsed`, `server::tests::a_chunked_answer_is_read_and_parsed`, `server::tests::a_bad_server_gives_an_error_and_no_answer` |
 | AD-6 | A server that does not answer, or answers with an error, gives no advice: the question waits for the human, as with no advisor. | `server::tests::no_server_on_the_port_gives_an_error_of_the_connection`; the path through pentd: `pentd::advisor::the_advisor_advises_on_a_question_of_a_real_run` (against a fake server, or a real one with `PENT_TEST_ADVISOR_SERVER`) |
 | AD-7 | pentd sends the API key and the case only to a server of its own user or of root: before the request, it finds the owner of the server end of its connection (else of the listening socket) in `/proc/net/tcp` or `/proc/net/tcp6` (for an IPv4 connection both: a dual-stack listener on `[::]` lists it with the IPv4-mapped address; a listener on `0.0.0.0` or `[::]` counts as the listener of the port), and it sends nothing to a port of another user, or when it finds no owner. | `peer::tests::the_owner_is_the_server_side_of_the_connection_or_the_listener`, `peer::tests::the_address_has_the_form_of_the_kernel`, `peer::tests::a_server_of_the_same_user_passes_and_another_user_does_not`, `peer::tests::a_dual_stack_server_is_found_by_its_mapped_address`, `peer::tests::a_real_dual_stack_listener_passes` |
 | AD-8 | The read of a reply stops when the body is whole (`Content-Length` or the last chunk), so a server that keeps the connection open does not hold a place of the advisor until the deadline. Each read looks only at the new bytes (`ReplyEnd`), so a reply of 1 MiB costs one pass, and a chunked reply ends after its last chunk and its trailers. | `http::tests::a_reply_is_complete_at_its_length_or_its_last_chunk`, `http::tests::a_reply_in_parts_ends_at_its_last_byte`, `server::tests::a_whole_reply_ends_the_read_on_an_open_connection` |
@@ -62,14 +70,24 @@ user. The program wants to:
 
 | ID | Property | Test |
 |---|---|---|
-| AD-10 | The input is typed fields in one JSON object (the key, the command line, the program, the access, the class, at most 32 rules, the reason of the agent; no menu). The rules are the rules of the run, as `pent run` loads them (`run_rules`): the rules of the key and of its profiles that hold in the workspace of the session. A rule of another workspace never reaches the advisor. A text that tries to close the JSON or to add a field stays a string, and each field has at most 512 bytes. The instructions say that the object is data, name the fields that an attacker controls, ask the model to say when a field asks for an answer and not to follow it, and forbid a decision. | `advice::tests::the_fields_stay_data_and_a_long_field_is_cut`, `advice::tests::the_instructions_ask_for_a_description_and_no_decision`, `hub::tests::advisor::the_advisor_reads_the_rules_of_the_run` |
-| AD-11 | The answer is an annotation: one line of at most 240 bytes of plain characters (the period of a path included), which says what the access is and why the program can need it, with no choice and no width. A grammar (GBNF) forces it, and pentd checks it again: it refuses an empty text, a control or a format character (a bidi mark: the check of `safe`) or a text over the limit, also from a server that ignores the grammar. The note is its own type, `AdvisorNote`, with the one limit `pent_rules::MAX_NOTE_LEN` (240 bytes) for the grammar, the parser and the protocol: the decoder of `pentd.sock` refuses an `advice` line with an empty note or a note over 240 bytes. | `advice::tests::the_grammar_is_one_line_with_a_limit`, `advice::tests::an_annotation_is_one_plain_line_with_a_limit`, `server::tests::a_bad_server_gives_an_error_and_no_answer`, `protocol::tests::codec::a_note_of_the_advisor_has_its_own_limit` |
-| AD-12 | The advisor only annotates: each watcher gets the annotation, the question stays open, and `pent monitor` and `pent questions` show it as the note of a model, marked as untrusted, through `safe`. An annotation sends no verdict and writes no rule, also one that says "allow" or "deny". An old section `[judge]` (the name before 2026-11-30) is an error that names `[advisor]`. | `hub::tests::advisor::the_advisor_only_advises`, `hub::tests::advisor::the_advisor_never_decides`, `pent_settings::tests::the_advisor_has_its_section_and_the_old_one_says_where_it_went`, `view::tests::the_note_of_the_model_shows_as_untrusted_text`, `pentd::advisor::the_advisor_advises_on_a_question_of_a_real_run` |
+| AD-10 | The input is typed fields in one JSON object (the key, the command line, the program, the access, the class, at most 32 rules, the reason of the agent, the content of AD-22; no menu). The rules are the rules of the run, as `pent run` loads them (`run_rules`): the rules of the key and of its profiles that hold in the workspace of the session. A rule of another workspace never reaches the advisor. A text that tries to close the JSON or to add a field stays a string, each field has at most 512 bytes, and the content at most 2048. The instructions say that the object is data, name the fields that an attacker controls (the content too), and ask the model to give deny and to say so when a field gives an instruction or tells it what to recommend. | `advice::tests::the_fields_stay_data_and_a_long_field_is_cut`, `advice::tests::the_instructions_ask_for_an_opinion_and_a_description`, `hub::tests::advisor::the_advisor_reads_the_rules_of_the_run` |
+| AD-11 | The answer is an opinion and an annotation: `allow:` or `deny:`, then one line of at most 240 bytes of plain characters (the period of a path included), which says what the access is, what the file holds and why the program can need it, with no width. A grammar (GBNF) forces it, and pentd checks it again: it refuses an answer with no opinion, an empty text, a control or a format character (a bidi mark: the check of `safe`) or a text over the limit, also from a server that ignores the grammar. The note is its own type, `AdvisorNote`, with the one limit `pent_rules::MAX_NOTE_LEN` (240 bytes) for the grammar, the parser and the protocol: the decoder of `pentd.sock` refuses an `advice` line with an empty note or a note over 240 bytes. | `advice::tests::the_grammar_is_one_line_with_a_limit`, `advice::tests::an_answer_is_an_opinion_and_one_plain_line_with_a_limit`, `server::tests::a_bad_server_gives_an_error_and_no_answer`, `protocol::tests::codec::a_note_of_the_advisor_has_its_own_limit` |
+| AD-12 | The advisor decides nothing by itself: each watcher gets the advice, the question stays open, and `pent monitor` and `pent questions` show it as the note and the opinion of a model, marked as untrusted, through `safe`. An advice sends no verdict and writes no rule. An old section `[judge]` (the name before 2026-11-30) is an error that names `[advisor]`. | `hub::tests::advisor::the_advisor_only_advises`, `hub::tests::advisor::the_advisor_never_decides`, `pent_settings::tests::the_advisor_has_its_section_and_the_old_one_says_where_it_went`, `view::tests::the_note_of_the_model_shows_as_untrusted_text`, `pentd::advisor::the_advisor_advises_on_a_question_of_a_real_run` |
 | AD-14 | After a skip of the agent, the advisor reads the reason of the agent and gives its advice again. Each consult has a number, and an advice replaces only the advice of an older consult: a slow old consult cannot replace the advice that read the reason, and an old advice shows until a newer one comes, also when the newer consult fails. A question that gets the advisor late keeps the reason of its skip. A question has at most four consults (`MAX_CONSULTS`), and a skip with the same reason again goes to no watcher and to no advisor, so the agent cannot keep the advisor busy. | `hub::tests::advisor::the_advisor_only_advises`, `queue::tests::advisor::only_the_newest_consult_keeps_its_advice`, `queue::tests::advisor::the_consults_of_one_question_have_a_limit` |
 | AD-15 | A question that came before the hub had its advisor gets its advice when the hub gets it. | `hub::tests::advisor::a_question_during_the_load_gets_its_advice_later` |
 | AD-16 | At most two calls to the advisor run at one time (`ADVISOR_CALLS`); the other calls wait for a place, and a question that closed or got a newer consult in the wait calls nothing. | `hub::tests::advisor::a_burst_of_questions_calls_the_advisor_a_few_at_a_time` |
+| AD-22 | The advisor reads content only of a normal access: the start of a regular file (at most 2048 bytes; a file with a NUL byte gives only its size) or at most 40 names of a directory. A sensitive file and a file of pent give no content, so the model sees no key or token. pentd opens the path with `O_NOFOLLOW` and `O_NONBLOCK`, and the path of the open descriptor must be the path of the question: a link at the end or in the middle of the path gives no content, and a FIFO never holds pentd. The server is on loopback (AD-1), so the content stays on the machine. | `content::tests::a_normal_file_gives_its_start_and_a_binary_file_its_size`, `a_sensitive_file_gives_no_content`, `a_link_in_the_path_gives_no_content`, `a_directory_gives_its_names_with_a_limit` |
+| AD-23 | Only a key of the human accepts a recommendation. `r` answers the selected question with the decision of the model, and the width and the scope that the human selected, under the guard of SEC-1 (MO-9). `R` sends nothing at the first press: it shows the count of allows and denies. The second `R` sends the same answers only, an exact target for each one with the selected scope; another key between the two cancels it, and a changed set (a new question or advice) only shows the new count. A sensitive question never goes in a bulk answer, and neither does an answer that would also decide another open question (RU-2). | `model::tests::advised::r_accepts_the_recommendation_of_the_selected_request`, `r_twice_accepts_each_recommendation_and_skips_a_sensitive_request`, `a_bulk_answer_leaves_out_an_answer_that_decides_another_request` |
 
 ## Limits
+
+- **A recommendation can be the work of an attacker** (an accepted risk,
+  2026-12-11). The program controls the path, the command line and the
+  content of a file that it wrote, and the instructions of the model cannot
+  stop each injection. A program can thus make the model recommend an
+  allow. `r` and `R` then send that allow with one or two keys of the
+  human. Read the request before `r`; use `R` only when you trust the
+  program. A sensitive question never goes in a bulk answer.
 
 - **The list of protected paths and ports is the work of the user.** Pent
   cannot find the model files or the ports of `llama-swap` by itself; with
