@@ -316,8 +316,11 @@ api_key_file = "~/.config/llama-swap/api-key"   # when the server has a key
 
 ## 11. `pent monitor` and the notification
 
-- **`pent monitor`** is a terminal screen with three tabs: the questions, the
-  events of each session, and the rules of each key.
+- **`pent monitor`** is a terminal screen with three tabs: the requests
+  that wait (the open questions), the events of each session, and the
+  rules of each key. On a wide terminal the details of the selected request
+  stand at the right of the list. `space` opens the file of the request in
+  the editor of the user, read-only for vi, vim and nvim.
 - **Each question shows its facts**, which pent gets with no model: the
   description of a known place (for example "the package cache of cargo"),
   the chain of the processes with their command lines, the program file,

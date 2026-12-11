@@ -90,6 +90,8 @@ pub(crate) enum Action {
     Send(Message),
     /// Read the rule files again, and give them to [`Model::set_rules`].
     LoadRules,
+    /// Open this file of the selected question in the editor of the user.
+    Open(std::path::PathBuf),
     /// End the monitor.
     Quit,
 }
@@ -334,6 +336,11 @@ impl Model {
         self.sessions.iter().find(|s| s.id == id)
     }
 
+    /// Show `text` on the status line.
+    pub(crate) fn set_status(&mut self, text: String) {
+        self.status = Some(text);
+    }
+
     /// The advice of the advisor for the question `id`.
     pub(crate) fn advice(&self, id: QuestionId) -> Option<&pent_rules::Advice> {
         self.advices.get(&id)
@@ -430,7 +437,7 @@ impl Model {
             }
             Message::Gone(id) => {
                 self.remove(id);
-                self.status = Some(format!("{id}: pentd dropped the question of an ended run"));
+                self.status = Some(format!("{id}: pentd dropped the request of an ended run"));
             }
             Message::Session(info) => match self.sessions.iter_mut().find(|s| s.id == info.id) {
                 Some(old) => *old = info,

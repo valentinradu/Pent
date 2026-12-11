@@ -1,27 +1,53 @@
-//! The view of `pent monitor`: it draws a [`Model`] into a frame.
+//! The view of `pent monitor`: it draws a [`Model`] into a frame. The
+//! requests tab is in [`requests`].
 //!
 //! Each text that a program chose (a path, a name, a command line) goes
 //! through [`safe`], so it cannot hold a control sequence for the terminal.
 
-use pent_rules::{safe, Class, Decision, Question, Scope};
+mod requests;
+
+use pent_rules::safe;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Paragraph, Tabs, Wrap};
+use ratatui::widgets::{Block, BorderType, Padding, Paragraph, Wrap};
 use ratatui::Frame;
 
-use super::model::{KindFilter, Model, Row, Tab};
-use crate::commands::answer::{context_lines, time_text, why_text};
+use super::model::{KindFilter, Model, Tab};
+use crate::commands::answer::{time_text, why_text};
 use crate::commands::rules::{count_text, rule_text};
 
 /// The style of a warning.
-const WARN: Style = Style::new().fg(Color::Red).add_modifier(Modifier::BOLD);
+pub(super) const WARN: Style = Style::new().fg(Color::Red).add_modifier(Modifier::BOLD);
 
 /// The style of the selected line.
-const SELECTED: Style = Style::new().add_modifier(Modifier::REVERSED);
+pub(super) const SELECTED: Style = Style::new()
+    .bg(Color::DarkGray)
+    .add_modifier(Modifier::BOLD);
 
-/// The style of a title of a group.
-const GROUP: Style = Style::new().add_modifier(Modifier::BOLD);
+/// The style of a title of a part.
+pub(super) const SECTION: Style = Style::new().fg(Color::Blue).add_modifier(Modifier::BOLD);
+
+/// The style of a text of less weight.
+pub(super) const DIM: Style = Style::new().add_modifier(Modifier::DIM);
+
+/// The style of the selected tab.
+const TAB: Style = Style::new()
+    .fg(Color::Black)
+    .bg(Color::Cyan)
+    .add_modifier(Modifier::BOLD);
+
+/// A panel with round corners and a title.
+pub(super) fn panel(title: &str) -> Block<'static> {
+    Block::bordered()
+        .border_type(BorderType::Rounded)
+        .border_style(DIM)
+        .padding(Padding::horizontal(1))
+        .title(Span::styled(
+            format!(" {title} "),
+            Style::new().add_modifier(Modifier::BOLD),
+        ))
+}
 
 /// Draw `model` into `frame`.
 pub(crate) fn draw(frame: &mut Frame<'_>, model: &Model) {
@@ -34,222 +60,75 @@ pub(crate) fn draw(frame: &mut Frame<'_>, model: &Model) {
     .areas(frame.area());
     draw_tabs(frame, top, model);
     match model.tab() {
-        Tab::Questions => draw_questions(frame, body, model),
+        Tab::Questions => requests::draw(frame, body, model),
         Tab::Events => draw_events(frame, body, model),
         Tab::Rules => draw_rules(frame, body, model),
     }
     let text = model.status().unwrap_or_default();
-    frame.render_widget(Paragraph::new(text.to_string()), status);
-    let keys = match model.tab() {
-        Tab::Questions => {
-            "a allow  d deny  A/D group  ←→ width  s scope  enter details  ↑↓ select  tab next  q quit"
-        }
-        Tab::Events => "f session  r refusals  tab next  q quit",
-        Tab::Rules => "↑↓ key  tab next  q quit",
+    frame.render_widget(
+        Paragraph::new(text.to_string()).style(Style::new().fg(Color::Yellow)),
+        status,
+    );
+    let keys: &[(&str, &str)] = match model.tab() {
+        Tab::Questions => &[
+            ("a", "allow"),
+            ("d", "deny"),
+            ("A/D", "group"),
+            ("←→", "width"),
+            ("s", "scope"),
+            ("space", "open"),
+            ("⏎", "details"),
+            ("↑↓", "select"),
+            ("tab", "next"),
+            ("q", "quit"),
+        ],
+        Tab::Events => &[
+            ("f", "session"),
+            ("r", "refusals"),
+            ("tab", "next"),
+            ("q", "quit"),
+        ],
+        Tab::Rules => &[("↑↓", "key"), ("tab", "next"), ("q", "quit")],
     };
-    frame.render_widget(
-        Paragraph::new(keys).style(Style::new().add_modifier(Modifier::DIM)),
-        help,
-    );
-}
-
-/// The line of the tabs.
-fn draw_tabs(frame: &mut Frame<'_>, area: Rect, model: &Model) {
-    let titles = Tab::ALL.iter().map(|tab| match tab {
-        Tab::Questions => format!("Questions ({})", model.open()),
-        Tab::Events => "Events".to_string(),
-        Tab::Rules => "Rules".to_string(),
-    });
-    let selected = Tab::ALL.iter().position(|t| *t == model.tab()).unwrap_or(0);
-    frame.render_widget(
-        Tabs::new(titles).select(selected).highlight_style(SELECTED),
-        area,
-    );
-}
-
-/// The questions tab: the list, then the details of the selected question.
-fn draw_questions(frame: &mut Frame<'_>, area: Rect, model: &Model) {
-    let details = detail_lines(model);
-    let height = u16::try_from(details.len())
-        .unwrap_or(u16::MAX)
-        .saturating_add(2);
-    let [list, detail] =
-        Layout::vertical([Constraint::Min(3), Constraint::Length(height)]).areas(area);
-    let selected = model.selected().map(|q| q.id);
-    let mut lines = Vec::new();
-    let mut selected_line = 0_usize;
-    for (key, rows) in model.by_key() {
-        lines.push(Line::styled(key.to_string(), GROUP));
-        for row in rows {
-            let (question, in_group) = match row {
-                Row::Group(group) => {
-                    lines.push(Line::styled(
-                        format!("  [{}]  {} questions", group.title(), group.members.len()),
-                        GROUP,
-                    ));
-                    continue;
-                }
-                Row::Question(question, in_group) => (question, in_group),
-            };
-            if Some(question.id) == selected {
-                selected_line = lines.len();
-            }
-            let indent = if in_group { "    " } else { "  " };
-            let mut spans = vec![Span::raw(format!(
-                "{indent}{}  {}",
-                question.id,
-                safe(&question.ask.request.to_string())
-            ))];
-            if let Class::Sensitive(sensitive) = question.ask.class {
-                spans.push(Span::styled(format!("  ! {}", sensitive.warning()), WARN));
-            }
-            if model.reason(question.id).is_some() {
-                spans.push(Span::raw("  (the agent asks you)"));
-            }
-            if model.advice(question.id).is_some() {
-                spans.push(Span::raw("  (a note of the model)"));
-            }
-            let line = Line::from(spans);
-            lines.push(if Some(question.id) == selected {
-                line.style(SELECTED)
-            } else {
-                line
-            });
-        }
-    }
-    if lines.is_empty() {
-        lines.push(Line::raw("No open question."));
-    }
-    // Keep the selected line in view.
-    let inner = list.height.saturating_sub(2);
-    let scroll = u16::try_from(selected_line)
-        .unwrap_or(u16::MAX)
-        .saturating_sub(inner.saturating_sub(1));
-    frame.render_widget(
-        Paragraph::new(lines)
-            .block(Block::bordered().title("Open questions"))
-            .scroll((scroll, 0)),
-        list,
-    );
-    let title = model
-        .selected()
-        .map_or_else(|| "Details".to_string(), |q| q.id.to_string());
-    frame.render_widget(
-        Paragraph::new(details)
-            .block(Block::bordered().title(title))
-            .wrap(Wrap { trim: false }),
-        detail,
-    );
-}
-
-/// The lines of the details of the selected question.
-fn detail_lines(model: &Model) -> Vec<Line<'static>> {
-    let Some(question) = model.selected() else {
-        return vec![Line::raw("Select a question.")];
-    };
-    let ask = &question.ask;
-    let session = model
-        .session(ask.session)
-        .map(|s| format!(" ({})", safe(&s.command.join(" "))))
-        .unwrap_or_default();
-    let mut lines = vec![
-        Line::raw(format!(
-            "{} wants: {}",
-            ask.key,
-            safe(&ask.request.to_string())
-        )),
-        Line::raw(format!(
-            "program {}  session {}{session}",
-            safe(&ask.program),
-            ask.session
-        )),
-    ];
-    if let Class::Sensitive(sensitive) = ask.class {
-        lines.push(Line::styled(
-            format!(
-                "warning: {}; only the exact target, and only you can answer",
-                sensitive.warning()
-            ),
-            WARN,
-        ));
-    }
-    lines.extend(context_lines(ask, model.home()).into_iter().map(Line::raw));
-    if let Some(advice) = model.advice(question.id) {
-        lines.push(Line::raw(format!(
-            "the model notes (untrusted): {}",
-            safe(advice.note.as_str())
-        )));
-    }
-    if let Some(reason) = model.reason(question.id) {
-        lines.push(Line::styled(
-            format!("the agent says (untrusted): {}", safe(reason.as_str())),
-            WARN,
-        ));
-    }
-    if let Some(group) = model.selected_group() {
-        lines.push(Line::raw(format!(
-            "group: {}; A allows, D denies {} open questions",
-            group.title(),
-            group.members.len()
-        )));
-    }
-    lines.extend(width_lines(model, question));
-    let scope = match model.scope() {
-        Scope::Run => "[this run]  remember   remember here",
-        Scope::Remember => " this run  [remember]  remember here",
-        Scope::RememberHere => " this run   remember  [remember here]",
-    };
-    lines.push(Line::raw(format!("scope  {scope}")));
-    if model.scope() == Scope::RememberHere {
-        let here = model
-            .session(ask.session)
-            .and_then(|s| s.workspace.as_ref())
-            .map_or_else(
-                || "the run has no workspace: pentd keeps no rule".to_string(),
-                |w| {
-                    format!(
-                        "the rule holds only in {}",
-                        safe(&w.as_path().to_string_lossy())
-                    )
-                },
-            );
-        lines.push(Line::raw(format!("here   {here}")));
-    }
-    lines.push(Line::raw(format!(
-        "resolves: allow {}, deny {} of the open questions of {}",
-        model.covered(Decision::Allow),
-        model.covered(Decision::Deny),
-        ask.key
-    )));
-    if model.details() {
-        lines.push(Line::raw(format!("asked {}", time_text(ask.asked))));
-        lines.push(Line::raw(ask.deadline.map_or_else(
-            || "waits until you answer, or until the program stops to wait".to_string(),
-            |d| {
-                format!(
-                    "waits {} s in the run, then the access gets a refusal",
-                    d.duration().as_secs()
-                )
-            },
-        )));
-    }
-    lines
-}
-
-/// The lines of the width menu of `question`, with the selected place.
-fn width_lines(model: &Model, question: &Question) -> Vec<Line<'static>> {
-    let width = usize::from(model.width_of(question));
-    question
-        .ask
-        .menu
+    let spans: Vec<Span<'_>> = keys
         .iter()
-        .enumerate()
-        .map(|(i, target)| {
-            let label = if i == 0 { "width" } else { "     " };
-            let mark = if i == width { "(•)" } else { "( )" };
-            Line::raw(format!("{label}  {mark} {i} {}", safe(&target.to_string())))
+        .flat_map(|(key, label)| {
+            [
+                Span::styled(
+                    format!(" {key}"),
+                    Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(format!(" {label} "), DIM),
+            ]
         })
-        .collect()
+        .collect();
+    frame.render_widget(Paragraph::new(Line::from(spans)), help);
+}
+
+/// The line of the name and the tabs.
+fn draw_tabs(frame: &mut Frame<'_>, area: Rect, model: &Model) {
+    let mut spans = vec![Span::styled(
+        " pent ",
+        Style::new()
+            .fg(Color::Black)
+            .bg(Color::White)
+            .add_modifier(Modifier::BOLD),
+    )];
+    spans.push(Span::raw(" "));
+    for tab in Tab::ALL {
+        let title = match tab {
+            Tab::Questions => format!(" Requests ({}) ", model.open()),
+            Tab::Events => " Events ".to_string(),
+            Tab::Rules => " Rules ".to_string(),
+        };
+        if tab == model.tab() {
+            spans.push(Span::styled(title, TAB));
+        } else {
+            spans.push(Span::raw(title));
+        }
+        spans.push(Span::raw(" "));
+    }
+    frame.render_widget(Paragraph::new(Line::from(spans)), area);
 }
 
 /// The events tab.
@@ -301,14 +180,11 @@ fn draw_events(frame: &mut Frame<'_>, area: Rect, model: &Model) {
         })
         .collect();
     let lines = if lines.is_empty() {
-        vec![Line::raw("No event.")]
+        vec![Line::styled("No event.", DIM)]
     } else {
         lines
     };
-    frame.render_widget(
-        Paragraph::new(lines).block(Block::bordered().title(title)),
-        area,
-    );
+    frame.render_widget(Paragraph::new(lines).block(panel(&title)), area);
 }
 
 /// The rules tab: the keys, then the rules of the selected key.
@@ -333,12 +209,9 @@ fn draw_rules(frame: &mut Frame<'_>, area: Rect, model: &Model) {
         })
         .collect();
     if lines.is_empty() {
-        lines.push(Line::raw("No rules."));
+        lines.push(Line::styled("No rules.", DIM));
     }
-    frame.render_widget(
-        Paragraph::new(lines).block(Block::bordered().title("Keys")),
-        left,
-    );
+    frame.render_widget(Paragraph::new(lines).block(panel("Keys")), left);
     let (title, body) = match keys.get(selected) {
         None => ("Rules".to_string(), vec![Line::raw("")]),
         Some(entry) => (
@@ -356,7 +229,7 @@ fn draw_rules(frame: &mut Frame<'_>, area: Rect, model: &Model) {
     };
     frame.render_widget(
         Paragraph::new(body)
-            .block(Block::bordered().title(title))
+            .block(panel(&title))
             .wrap(Wrap { trim: false }),
         right,
     );

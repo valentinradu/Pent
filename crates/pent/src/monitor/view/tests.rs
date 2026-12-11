@@ -1,4 +1,4 @@
-use pent_rules::{Message, Sensitive, SessionId, SessionInfo};
+use pent_rules::{Class, Message, Scope, Sensitive, SessionId, SessionInfo};
 use ratatui::backend::TestBackend;
 use ratatui::Terminal;
 
@@ -38,18 +38,18 @@ fn the_questions_show_by_key_with_the_menu_of_the_selected_one() {
     model.apply(Message::Question(sensitive));
     model.key(Key::Right);
     let text = screen(&model, 100, 24);
-    assert!(text.contains("Questions (2)"), "{text}");
+    assert!(text.contains("Requests (2)"), "{text}");
     assert!(text.contains("claude"), "{text}");
-    assert!(text.contains("  222223  read /h/r/a"), "{text}");
+    assert!(text.contains("▸ 222223  read   /h/r/a"), "{text}");
     assert!(
-        text.contains("  222224  read /h/.ssh/id  ! a credential file"),
+        text.contains("  222224  read   /h/.ssh/id  ⚠ a credential file"),
         "{text}"
     );
     assert!(text.contains("width  ( ) 0 read /h/r/a"), "{text}");
     assert!(text.contains("       (•) 1 read /h/r/**"), "{text}");
     assert!(text.contains("scope  [this run]  remember"), "{text}");
     assert!(
-        text.contains("resolves: allow 1, deny 1 of the open questions of claude"),
+        text.contains("resolves: allow 1, deny 1 of the waiting requests of claude"),
         "{text}"
     );
     // The command line of the session is escaped.
@@ -63,14 +63,11 @@ fn a_group_shows_its_title_and_its_questions_below_it() {
     model.apply(Message::Question(read(1, "cargo", "/h/r/a", "/h/r")));
     model.apply(Message::Question(read(2, "cargo", "/h/r/b", "/h/r")));
     let text = screen(&model, 100, 24);
+    assert!(text.contains("▾ tree: read /h/r/** · 2 requests"), "{text}");
+    assert!(text.contains("222223  read   /h/r/a"), "{text}");
+    assert!(text.contains("222224  read   /h/r/b"), "{text}");
     assert!(
-        text.contains("  [tree: read /h/r/**]  2 questions"),
-        "{text}"
-    );
-    assert!(text.contains("    222223  read /h/r/a"), "{text}");
-    assert!(text.contains("    222224  read /h/r/b"), "{text}");
-    assert!(
-        text.contains("group: tree: read /h/r/**; A allows, D denies 2 open questions"),
+        text.contains("group: tree: read /h/r/**; A allows, D denies 2 waiting requests"),
         "{text}"
     );
 }
@@ -165,7 +162,7 @@ fn the_note_of_the_model_shows_as_untrusted_text() {
             .unwrap(),
     }));
     let text = screen(&model, 100, 24);
-    assert!(text.contains("(a note of the model)"), "{text}");
+    assert!(text.contains("/h/r/a  note"), "{text}");
     assert!(
         text.contains("the model notes (untrusted): A file of another project"),
         "{text}"
@@ -183,7 +180,7 @@ fn a_skip_of_the_agent_shows_its_reason_as_untrusted_text() {
         reason,
     }));
     let text = screen(&model, 100, 24);
-    assert!(text.contains("(the agent asks you)"), "{text}");
+    assert!(text.contains("the agent asks you"), "{text}");
     assert!(
         text.contains("the agent says (untrusted): needs it"),
         "{text}"
@@ -262,4 +259,18 @@ fn a_small_terminal_does_not_panic() {
         // The text does not matter here: only that the draw ends.
         let _ = screen(&model, w, h);
     }
+}
+
+/// A wide terminal shows the details at the right of the list.
+#[test]
+fn a_wide_terminal_shows_the_details_beside_the_list() {
+    let mut model = Model::default();
+    model.apply(Message::Question(read(1, "cargo", "/h/r/a", "/h/r")));
+    let text = screen(&model, 140, 20);
+    let row = text
+        .lines()
+        .find(|l| l.contains(" Waiting "))
+        .unwrap_or_default();
+    assert!(row.contains(" Request 222223 "), "{text}");
+    assert!(text.contains("cargo wants to read /h/r/a"), "{text}");
 }

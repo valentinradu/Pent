@@ -3,15 +3,20 @@
 //!
 //! - [`model`]: the state of the screen, without I/O.
 //! - [`view`]: it draws the model.
+//! - [`editor`]: the editor of the user for the file of a request.
 //! - This module: the loop. It connects to pentd and sends `Watch`, it
 //!   reads the keys in a thread, and it reads the rule files for the rules
 //!   tab. It never starts pentd: without pentd, no question waits.
 
+mod editor;
 pub(crate) mod group;
 pub(crate) mod model;
 pub(crate) mod view;
 
 use std::io::IsTerminal as _;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
 
 use pent_rules::Message;
 use pent_settings::{RuleStore, RuntimeDir};
@@ -60,12 +65,14 @@ pub(crate) async fn monitor() -> Result<(), CliError> {
             }
         }
     });
-    let mut keys = spawn_keys();
+    let mut keys = Keys::spawn();
     let store = RuleStore::open_default().ok();
 
     let mut terminal = Screen::enter()?;
     let mut model = Model::default();
     model.set_home(dirs::home_dir());
+    // A draw each second keeps the wait times of the requests true.
+    let mut clock = tokio::time::interval(std::time::Duration::from_secs(1));
     loop {
         terminal
             .0
@@ -77,7 +84,8 @@ pub(crate) async fn monitor() -> Result<(), CliError> {
                 Some(Ok(None)) | None => return Err(DaemonError::Closed.into()),
                 Some(Err(e)) => return Err(DaemonError::Read(e).into()),
             },
-            input = keys.recv() => match input {
+            _ = clock.tick() => Vec::new(),
+            input = keys.rx.recv() => match input {
                 Some(Input::Key(key)) => model.key(key),
                 Some(Input::Resize) => Vec::new(),
                 None => return Ok(()),
@@ -90,6 +98,18 @@ pub(crate) async fn monitor() -> Result<(), CliError> {
                     write.write_all(line.as_bytes()).await.map_err(io)?;
                 }
                 Action::LoadRules => model.set_rules(load_rules(store.as_ref())),
+                Action::Open(path) => {
+                    // The editor takes the terminal: the key thread stops
+                    // to read, and the screen goes back to normal.
+                    keys.pause();
+                    drop(terminal);
+                    let opened = editor::open(&path).await;
+                    terminal = Screen::enter()?;
+                    keys.resume();
+                    if let Err(text) = opened {
+                        model.set_status(text);
+                    }
+                }
                 Action::Quit => return Ok(()),
             }
         }
@@ -114,31 +134,83 @@ impl Drop for Screen {
     }
 }
 
-/// Read the keys in a thread: the read of crossterm blocks. The thread ends
-/// when the loop drops the receiver and the next key comes, or when the
-/// process ends.
-fn spawn_keys() -> mpsc::UnboundedReceiver<Input> {
-    let (tx, rx) = mpsc::unbounded_channel();
-    std::thread::spawn(move || loop {
-        let input = match event::read() {
-            Ok(TermEvent::Key(key)) if key.kind != KeyEventKind::Release => {
-                if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
-                    Some(Input::Key(Key::Esc))
-                } else {
-                    map_key(key.code).map(Input::Key)
+/// The keys of the terminal, read in a thread: the read of crossterm
+/// blocks. The thread ends when the loop drops the receiver and the next
+/// key comes, or when the process ends.
+struct Keys {
+    /// The keys and the new sizes.
+    rx: mpsc::UnboundedReceiver<Input>,
+    /// True while another program (the editor) has the terminal.
+    paused: Arc<AtomicBool>,
+    /// True when the thread saw `paused` and reads nothing.
+    idle: Arc<AtomicBool>,
+}
+
+/// How long the key thread waits for a key before it checks `paused`.
+const KEY_POLL: Duration = Duration::from_millis(50);
+
+impl Keys {
+    /// Start the thread.
+    fn spawn() -> Self {
+        let (tx, rx) = mpsc::unbounded_channel();
+        let paused = Arc::new(AtomicBool::new(false));
+        let idle = Arc::new(AtomicBool::new(false));
+        let (their_paused, their_idle) = (Arc::clone(&paused), Arc::clone(&idle));
+        std::thread::spawn(move || loop {
+            if their_paused.load(Ordering::Acquire) {
+                their_idle.store(true, Ordering::Release);
+                std::thread::sleep(KEY_POLL);
+                continue;
+            }
+            their_idle.store(false, Ordering::Release);
+            match event::poll(KEY_POLL) {
+                Ok(true) => {}
+                Ok(false) => continue,
+                Err(_) => break,
+            }
+            // A pause between the poll and the read: the key is for the
+            // editor.
+            if their_paused.load(Ordering::Acquire) {
+                continue;
+            }
+            let input = match event::read() {
+                Ok(TermEvent::Key(key)) if key.kind != KeyEventKind::Release => {
+                    if key.code == KeyCode::Char('c')
+                        && key.modifiers.contains(KeyModifiers::CONTROL)
+                    {
+                        Some(Input::Key(Key::Esc))
+                    } else {
+                        map_key(key.code).map(Input::Key)
+                    }
+                }
+                Ok(TermEvent::Resize(..)) => Some(Input::Resize),
+                Ok(_) => None,
+                Err(_) => break,
+            };
+            if let Some(input) = input {
+                if tx.send(input).is_err() {
+                    break;
                 }
             }
-            Ok(TermEvent::Resize(..)) => Some(Input::Resize),
-            Ok(_) => None,
-            Err(_) => break,
-        };
-        if let Some(input) = input {
-            if tx.send(input).is_err() {
-                break;
-            }
+        });
+        Self { rx, paused, idle }
+    }
+
+    /// Stop the reads, and wait until the thread reads nothing, at most
+    /// 1 s.
+    fn pause(&self) {
+        self.paused.store(true, Ordering::Release);
+        let start = std::time::Instant::now();
+        while !self.idle.load(Ordering::Acquire) && start.elapsed() < Duration::from_secs(1) {
+            std::thread::sleep(Duration::from_millis(5));
         }
-    });
-    rx
+    }
+
+    /// Read the keys again.
+    fn resume(&self) {
+        self.idle.store(false, Ordering::Release);
+        self.paused.store(false, Ordering::Release);
+    }
 }
 
 /// The key of the model for a key of crossterm.

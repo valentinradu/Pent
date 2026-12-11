@@ -29,7 +29,7 @@ impl Model {
     /// one is an ordinary answer, which pentd checks.
     pub(super) fn answer_group(&mut self, decision: Decision) -> Vec<Action> {
         let Some(group) = self.selected_group().cloned() else {
-            self.status = Some("the selected question is in no group".to_string());
+            self.status = Some("the selected request is in no group".to_string());
             return Vec::new();
         };
         let answer = |id, width| {
@@ -65,7 +65,7 @@ impl Model {
                 });
                 if more {
                     self.status = Some(
-                        "the answer also decides questions outside the group: answer each question"
+                        "the answer also decides requests outside the group: answer each request"
                             .to_string(),
                     );
                     return Vec::new();

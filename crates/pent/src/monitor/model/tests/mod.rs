@@ -13,6 +13,7 @@ use super::*;
 
 mod answers;
 mod confirm;
+mod open;
 mod questions;
 mod tabs;
 

@@ -2,7 +2,7 @@
 //! place, the scope and the filters. An answer key acts only on what the
 //! human chose (SEC-1).
 
-use pent_rules::{Decision, QuestionId, Scope, SessionId};
+use pent_rules::{Decision, QuestionId, Request, Scope, SessionId};
 
 use super::{Action, Key, KindFilter, Model, Tab};
 
@@ -88,6 +88,7 @@ impl Model {
                 self.refresh_groups();
             }
             Key::Enter | Key::Char('i') => self.details = !self.details,
+            Key::Char(' ') => return self.open_selected(),
             Key::Char('a') => return self.answer(Decision::Allow),
             Key::Char('d') => return self.answer(Decision::Deny),
             Key::Char('A') => return self.answer_group(Decision::Allow),
@@ -95,6 +96,20 @@ impl Model {
             _ => {}
         }
         Vec::new()
+    }
+
+    /// Open the file of the selected question in the editor. A question
+    /// about a domain, a socket or a port names no file.
+    fn open_selected(&mut self) -> Vec<Action> {
+        let path = match self.selected().map(|q| &q.ask.request) {
+            Some(Request::File { path, .. }) => path.as_path().to_path_buf(),
+            Some(_) => {
+                self.status = Some("this request names no file".to_string());
+                return Vec::new();
+            }
+            None => return Vec::new(),
+        };
+        vec![Action::Open(path)]
     }
 
     /// Select the next question, or the previous one.

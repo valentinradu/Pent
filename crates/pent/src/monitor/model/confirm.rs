@@ -58,7 +58,7 @@ impl Model {
             self.unconfirmed = false;
             if recent {
                 self.status = Some(
-                    "the selection changed: check the question, then press the key again"
+                    "the selection changed: check the request, then press the key again"
                         .to_string(),
                 );
                 return false;

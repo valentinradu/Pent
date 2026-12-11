@@ -48,7 +48,7 @@ fn a_group_answer_sends_one_answer_with_the_target_of_the_group() {
     m.key(Key::Down);
     assert_eq!(m.selected().map(|q| q.id.0), Some(2));
     assert!(m.key(Key::Char('D')).is_empty());
-    assert_eq!(m.status(), Some("the selected question is in no group"));
+    assert_eq!(m.status(), Some("the selected request is in no group"));
 }
 
 #[test]

@@ -39,6 +39,11 @@ Your profiles of 0.2.x are not used: each program starts from the base.
   process chain, the earlier accesses, and one key for a group of questions.
 - **Profiles** (`pent rules profile`): named sets of rules that keys use.
 - **Rules for one workspace** (`--remember --here`).
+- **`space` in `pent monitor`** opens the file of a request in your editor
+  (`$VISUAL` or `$EDITOR`); vi, vim and nvim open it read-only.
+- **A new look for `pent monitor`.** The waiting questions are
+  "requests", with a colour for each kind, the wait time, and the details
+  at the right on a wide terminal.
 
 ### Changed
 

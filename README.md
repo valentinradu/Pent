@@ -40,7 +40,8 @@ pent run -- ls ~
 ```
 
 `ls` stops, because it must list your home directory. The monitor shows
-the question. `pent questions` shows the same question as text:
+the request in its **Requests** tab. `pent questions` shows the same
+request as text:
 
 ```
 m6whwr  ls  list /home/you
@@ -65,6 +66,7 @@ no question fails at a deadline.
 | `a` / `d` | Allow or deny the question. |
 | `A` / `D` | Allow or deny the group of the question. |
 | `Enter` or `i` | Show the facts: the place, the process chain, the earlier accesses. |
+| `Space` | Open the file of the request in your editor (`$VISUAL` or `$EDITOR`). Quit the editor to come back. |
 | `Tab` | Go to the events tab or the rules tab. |
 | `q` | Quit. |
 
