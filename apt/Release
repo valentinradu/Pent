@@ -5,20 +5,20 @@ Codename: stable
 Architectures: amd64 arm64
 Components: main
 Description: Pent APT repository
-Date: Wed, 28 Oct 2026 13:10:32 +0000
+Date: Fri, 11 Dec 2026 23:18:59 +0000
 MD5Sum:
- 95dba108fbebd9b739b89c0e39eccbed             9328 Packages
- a4c48c6f779ef5b6181dd4776436d34d             2055 Packages.gz
- e47e8dd939f339a983046cc89e2c01b3              171 Release
+ dcbf7996fdddcb258666bfa452a1c47e            10494 Packages
+ 2961cc051444daa7211ccbdbcaffce05             2269 Packages.gz
+ 6719ab7b51739e002f6d944e10f35644              171 Release
 SHA1:
- 28c924d72970cec88a9d7dfcdc27b30d5f442a79             9328 Packages
- 917ecfc2a50771cd13ca9193674d53d9901bc03b             2055 Packages.gz
- 24e1d1cb3c42b921e0b2bb1456444f585d9d7cd3              171 Release
+ e2a27ddbd9ed608c907a3d1238cc192ec14f4e9c            10494 Packages
+ 44a91285775d32604043ec79df2474c2eb46bb26             2269 Packages.gz
+ 026c7fa733e9a02648dce6175efc8394bc10a24b              171 Release
 SHA256:
- d5f981c8f8772dd280a0ec676c1558d2dbb4e98a833d77b5f36991aaf9ebbfa7             9328 Packages
- fd68fe3e2e2fb04b59320253cf986d130ce284d6ebe7d36a101e08b5a7fdf249             2055 Packages.gz
- ae15f888a69759ecdb12671afc8b0ea73b8a0dfd9109722e1800bac4ae500794              171 Release
+ 1a93c5111fa7be35417d5e956407884468071623bd1b52dc8c1a2f1dae41ac1d            10494 Packages
+ 0d72df636b6556c93bd3f641a8b0d4459bcd70ba50611d5900fe78926531503e             2269 Packages.gz
+ c19584ccf52fee59b9a1d3705656556b09ef7b97307c8423d97809e6260a6871              171 Release
 SHA512:
- ab02438218f6637bb26ea88498054b4cee318b84b9e12840448969ae707ecae40af1984cd8f343f93cd75eaf87fffb9ab9fcb3839f343dfa154ff4d37606ae38             9328 Packages
- ab3136f5f4b2932f2103b03b8d605ab2260eaee9155dd77a8d8a1099465b8acf954aaca85ef9053ad7cdee08ccdb3885069de142a652c7e3c3518d290bdadaa4             2055 Packages.gz
- 5b55a948d0d6eca26ccbbc5726071c2c233d57261ddf67b5422ca99ad042cd09f25ef376c7ba6726a84caa8defc1b544989932f86a42f90eade1d071266b57b4              171 Release
+ e939bd0ade0a4f9b1b1897342404169b1c96329317a685111edda9f6d460b2bdb5b92f9fab6dbb749e5d6bff589ef5879d98e7a2f856f30f37e7e8db01d2ce33            10494 Packages
+ 300268012b85b3635cfc876a3747057ad844d378c2ec7831a30095d9d7049260259f06521d885273b31505bf6994e47a96637ad0f76df8748557e0b396930cab             2269 Packages.gz
+ 591ab92520dac81f56ab0182a490638d9ef6bedac981b29809984fafbac9565f725e8ada2ff5507e2d9ad8e0e947a0aecb17a96f33e7c975c5a29779e6adf4d5              171 Release
