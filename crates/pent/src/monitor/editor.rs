@@ -60,8 +60,7 @@ fn vi_is_vim(program: &str) -> bool {
     {
         return true;
     }
-    std::fs::File::open(&file)
-        .is_ok_and(|f| holds(f.take(MAX_EDITOR_SCAN), b"Vi IMproved"))
+    std::fs::File::open(&file).is_ok_and(|f| holds(f.take(MAX_EDITOR_SCAN), b"Vi IMproved"))
 }
 
 /// Return true if `reader` holds the bytes `mark`. The read goes in

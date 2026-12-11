@@ -220,7 +220,11 @@ async fn a_full_udp_server_answers_servfail_at_once() {
         .await
         .expect("the full server did not answer at once")
         .unwrap();
-    assert_eq!(buf.get(..2), Some(&[0x55, 0xaa][..]), "the first reply is not for the second query");
+    assert_eq!(
+        buf.get(..2),
+        Some(&[0x55, 0xaa][..]),
+        "the first reply is not for the second query"
+    );
     assert_eq!(rcode_of(&buf[..len]), rcode::SERVFAIL);
     run.abort();
 }

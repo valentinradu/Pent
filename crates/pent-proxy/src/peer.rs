@@ -63,5 +63,6 @@ async fn peek_closed(stream: &TcpStream) {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // a test fails on a value that it must not get
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+// a test fails on a value that it must not get
 mod tests;

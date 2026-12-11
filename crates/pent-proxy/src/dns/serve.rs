@@ -142,7 +142,9 @@ impl DnsServer {
                     continue;
                 }
                 Err(e @ tokio::sync::TryAcquireError::Closed) => {
-                    return Err(ProxyError::Internal(format!("DNS query limiter closed: {e}")));
+                    return Err(ProxyError::Internal(format!(
+                        "DNS query limiter closed: {e}"
+                    )));
                 }
             };
             let worker = Arc::clone(&worker);
@@ -153,8 +155,7 @@ impl DnsServer {
                 let _mark = mark;
                 // UDP gives no sign that the client stopped: the wait has
                 // a limit, and the question stays open (`udp_wait`).
-                let response = match tokio::time::timeout(wait, worker.handle_query(&query)).await
-                {
+                let response = match tokio::time::timeout(wait, worker.handle_query(&query)).await {
                     Ok(Ok(response)) => response,
                     Ok(Err(e)) => {
                         debug!(error = %e, "DNS query handling error");

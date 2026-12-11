@@ -28,7 +28,10 @@ fn a_normal_file_gives_its_start_and_a_binary_file_its_size() {
     );
     // The prompt cuts the content at its limit: the size stays.
     let prompt = crate::advisor::advice::cut(&got, MAX_CONTENT);
-    assert!(prompt.contains(&format!("{} bytes in all", MAX_CONTENT * 2)), "{prompt}");
+    assert!(
+        prompt.contains(&format!("{} bytes in all", MAX_CONTENT * 2)),
+        "{prompt}"
+    );
     let binary = dir.join("a.out");
     std::fs::write(&binary, b"\x7fELF\0\0\0").unwrap();
     assert_eq!(
@@ -138,9 +141,15 @@ fn a_fifo_gets_no_open() {
         let _ = tx.send(opened.is_ok());
     });
     std::thread::sleep(std::time::Duration::from_millis(100));
-    assert_eq!(content_of(&file(FileKind::Read, &fifo), Class::Normal), None);
+    assert_eq!(
+        content_of(&file(FileKind::Read, &fifo), Class::Normal),
+        None
+    );
     let early = rx.recv_timeout(std::time::Duration::from_millis(300));
-    assert!(early.is_err(), "the writer left its open: pentd opened the FIFO");
+    assert!(
+        early.is_err(),
+        "the writer left its open: pentd opened the FIFO"
+    );
     // The test opens the FIFO itself, so the writer ends.
     let _reader = std::fs::File::open(&fifo).unwrap();
     assert_eq!(rx.recv_timeout(std::time::Duration::from_secs(5)), Ok(true));

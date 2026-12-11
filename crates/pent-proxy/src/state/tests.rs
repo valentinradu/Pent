@@ -92,7 +92,11 @@ async fn the_waits_for_one_name_share_one_slot() -> std::result::Result<(), Doma
     .await;
     assert!(started.is_ok(), "the waits did not start");
     assert!(waits.iter().all(|w| !w.is_finished()), "a wait ended");
-    assert_eq!(state.questions.available_permits(), 1, "a wait took a second slot");
+    assert_eq!(
+        state.questions.available_permits(),
+        1,
+        "a wait took a second slot"
+    );
     let other_wait = {
         let state = Arc::clone(&state);
         tokio::spawn(async move { state.decide_domain(&other).await })

@@ -83,19 +83,23 @@ fn a_pending_signal_that_the_task_does_not_block_ends_the_wait() {
 #[test]
 fn a_caught_signal_of_a_real_task_ends_the_wait() -> Result<(), Box<dyn std::error::Error>> {
     let path = std::env::var("PATH").unwrap_or_default();
-    let (Some(sh), Some(kill)) = (crate::find_in_path("sh", &path), crate::find_in_path("kill", &path))
-    else {
-        crate::test_support::skip("no sh or kill in PATH");
+    let Some(sh) = crate::find_in_path("sh", &path) else {
+        crate::test_support::skip("no sh in PATH");
         return Ok(());
     };
     let proc_dir = std::fs::File::open("/proc")?;
-    let mut child = std::process::Command::new(sh)
+    let mut child = std::process::Command::new(&sh)
         .args(["-c", "trap : INT WINCH; while :; do sleep 1; done"])
         .spawn()?;
     let pid = child.id().to_string();
     // The shell sets its trap before the loop.
     std::thread::sleep(std::time::Duration::from_millis(300));
-    let signal = |name: &str| std::process::Command::new(&kill).args([name, &pid]).status();
+    // The `kill` of the shell: a container can have no `kill` program.
+    let signal = |name: &str| {
+        std::process::Command::new(&sh)
+            .args(["-c", "kill \"$1\" \"$2\"", "sh", name, &pid])
+            .status()
+    };
     let stopped = signal("-STOP")?.success();
     // The control: a stopped task with no signal waits.
     let before = task_ends(proc_dir.as_fd(), child.id());

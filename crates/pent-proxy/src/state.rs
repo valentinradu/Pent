@@ -12,7 +12,7 @@ use std::sync::{Arc, Weak};
 use tokio::sync::OwnedSemaphorePermit;
 
 /// The default number of names of the proxy and of DNS that wait for a
-/// question at one time (see [`SharedState::question_limit`]).
+/// question at one time (see `SharedState::question_limit`).
 pub(crate) const MAX_WAITING_QUESTIONS: usize = 64;
 
 /// The most accesses (DNS queries and proxy connections) that wait for a
@@ -40,7 +40,7 @@ pub(crate) struct SharedState {
     decider: Option<Arc<dyn DomainDecider>>,
 
     /// The slots of the questions that wait, for DNS and the proxy
-    /// together (see [`SharedState::question_limit`]).
+    /// together (see `SharedState::question_limit`).
     questions: Arc<tokio::sync::Semaphore>,
 
     /// The number of slots of `questions`, for the tests.

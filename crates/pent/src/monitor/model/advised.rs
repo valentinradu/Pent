@@ -34,9 +34,8 @@ impl Model {
     pub(super) fn accept_recommendation(&mut self) -> Vec<Action> {
         if let Some((id, at)) = self.advice_changed.take() {
             if self.selected == Some(id) && self.now().saturating_duration_since(at) < SETTLE_TIME {
-                self.status = Some(
-                    "the recommendation changed: check it, then press r again".to_string(),
-                );
+                self.status =
+                    Some("the recommendation changed: check it, then press r again".to_string());
                 return Vec::new();
             }
         }
