@@ -25,10 +25,10 @@ fn pent_monitor_answers_with_a_width_and_shows_the_new_rule() -> TestResult {
         .env("HOME", state.path())
         .env("TERM", "xterm");
     let mut screen = Pty::spawn(cmd, Some(SIZE))?;
-    screen.expect_screen(SIZE, "Questions (1)", WAIT)?;
-    screen.expect_screen(SIZE, &format!("  {id}  read /home/u/reg/a"), WAIT)?;
+    screen.expect_screen(SIZE, "Requests (1)", WAIT)?;
+    screen.expect_screen(SIZE, &format!("▸ {id}  read   /home/u/reg/a"), WAIT)?;
     screen.expect_screen(SIZE, "(•) 0 read /home/u/reg/a", WAIT)?;
-    // The monitor selected the question by itself: Enter confirms it
+    // The monitor selected the request by itself: Enter confirms it
     // (MO-9). Then the wider place of the menu, the scope `remember`,
     // then allow.
     screen.send("\r")?;
@@ -51,9 +51,9 @@ fn pent_monitor_answers_with_a_width_and_shows_the_new_rule() -> TestResult {
         other => return Err(format!("{other:?}").into()),
     }
     screen.expect_screen(SIZE, "allow read /home/u/reg/** (remembered)", WAIT)?;
-    screen.expect_screen(SIZE, "Questions (0)", WAIT)?;
+    screen.expect_screen(SIZE, "Requests (0)", WAIT)?;
     // The rules tab shows the new rule.
-    // The tabs: questions, events, rules.
+    // The tabs: requests, events, rules.
     screen.send("\t\t")?;
     screen.expect_screen(SIZE, "cargo            1 rule", WAIT)?;
     screen.expect_screen(SIZE, "  1  allow  read /home/u/reg/**  human", WAIT)?;
