@@ -130,10 +130,21 @@ impl DnsServer {
             let Some(mark) = Waiting::mark(&waiting, src, &query) else {
                 continue;
             };
-            let permit = Arc::clone(&limit)
-                .acquire_owned()
-                .await
-                .map_err(|e| ProxyError::Internal(format!("DNS query limiter closed: {e}")))?;
+            // The loop never waits for a slot: when each slot is taken, the
+            // query gets SERVFAIL at once, and the loop reads the next one.
+            let permit = match Arc::clone(&limit).try_acquire_owned() {
+                Ok(permit) => permit,
+                Err(tokio::sync::TryAcquireError::NoPermits) => {
+                    let response = Self::build_servfail_response(&query);
+                    if let Err(e) = socket.send_to(&response, src).await {
+                        warn!(error = %e, "DNS send error");
+                    }
+                    continue;
+                }
+                Err(e @ tokio::sync::TryAcquireError::Closed) => {
+                    return Err(ProxyError::Internal(format!("DNS query limiter closed: {e}")));
+                }
+            };
             let worker = Arc::clone(&worker);
             let socket = Arc::clone(&socket);
             let wait = worker.config.udp_wait;
@@ -244,12 +255,12 @@ impl DnsServer {
             }
             // A question has no deadline: the wait ends when the client
             // closes the connection.
-            let handled = tokio::select! {
-                handled = self.handle_query(&query) => handled,
-                () = crate::peer::closed(&stream) => return Ok(()),
-            };
+            let handled = self
+                .handle_query_until(&query, crate::peer::closed(&stream))
+                .await;
             let response = match handled {
                 Ok(response) => response,
+                Err(ProxyError::ClientGone) => return Ok(()),
                 Err(e) => {
                     debug!(error = %e, "DNS query handling error");
                     Self::build_servfail_response(&query)

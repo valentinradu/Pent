@@ -15,6 +15,10 @@ use tokio::sync::OwnedSemaphorePermit;
 /// time (see [`SharedState::question_limit`]).
 pub(crate) const MAX_WAITING_QUESTIONS: usize = 64;
 
+/// The most accesses that wait for a question of one name. The tries of a
+/// resolver of one name then cannot hold the slots of a server.
+pub(crate) const WAITS_PER_NAME: usize = 3;
+
 /// Shared state between DNS server and TCP proxy.
 ///
 /// Contains the domain filter and resolution cache.
@@ -43,7 +47,7 @@ pub(crate) struct SharedState {
     /// The slot of each name that waits. All the waits for one name share
     /// one slot, which goes free when the last of them ends: a resolver
     /// that sends each try with a new ID takes one slot, not one for each
-    /// try.
+    /// try. A name has at most [`WAITS_PER_NAME`] waits.
     waiting_names: std::sync::Mutex<HashMap<DomainName, Weak<OwnedSemaphorePermit>>>,
 }
 
@@ -132,11 +136,12 @@ impl SharedState {
         server: &'static str,
         slots: usize,
     ) -> std::result::Result<(), crate::server::ConfigError> {
-        if self.question_limit < slots {
+        let waits = self.question_limit.saturating_mul(WAITS_PER_NAME);
+        if waits < slots {
             return Ok(());
         }
         Err(crate::server::ConfigError::QuestionLimit {
-            questions: self.question_limit,
+            questions: waits,
             server,
             slots,
         })
@@ -144,6 +149,7 @@ impl SharedState {
 
     /// Decide whether the policy permits a connection to `domain`. See
     /// [`SharedState::decide_domain`].
+    #[cfg(test)]
     pub async fn permits_connection(&self, domain: &DomainName) -> bool {
         self.decide_domain(domain).await == DomainVerdict::Allow
     }
@@ -151,34 +157,58 @@ impl SharedState {
     /// Decide an access to `name`. The allowlist permits it, else the
     /// decider decides, with no deadline. Without a decider, a domain off
     /// the allowlist gets `Deny`.
+    #[cfg(test)]
     pub async fn decide_domain(&self, name: &DomainName) -> DomainVerdict {
+        // `pending` never ends, so the decision always comes; `Busy` is
+        // only the type of the branch that cannot happen.
+        self.decide_domain_until(name, std::future::pending())
+            .await
+            .unwrap_or(DomainVerdict::Busy)
+    }
+
+    /// Decide an access to `name`. The allowlist permits it, else the
+    /// decider decides, with no deadline; without a decider, a domain off
+    /// the allowlist gets `Deny`. The wait for a question ends when `gone`
+    /// ends (the client closed its connection): then `None`.
+    /// Only the wait for the question races with `gone`; the allowlist and
+    /// a known decision answer at once, so a client that half-closes its
+    /// socket still gets them.
+    pub(crate) async fn decide_domain_until(
+        &self,
+        name: &DomainName,
+        gone: impl std::future::Future<Output = ()>,
+    ) -> Option<DomainVerdict> {
         if self.allows(name) {
-            return DomainVerdict::Allow;
+            return Some(DomainVerdict::Allow);
         }
         let Some(decider) = &self.decider else {
-            return DomainVerdict::Deny;
+            return Some(DomainVerdict::Deny);
         };
         if let Some(verdict) = decider.known(name) {
-            return verdict;
+            return Some(verdict);
         }
         // The access waits for a question: it takes the slot of its name,
         // which goes free when the last wait for the name ends.
         let Some(_slot) = self.slot_of(name) else {
-            return DomainVerdict::Busy;
+            return Some(DomainVerdict::Busy);
         };
-        decider.decide(name).await
+        tokio::select! {
+            verdict = decider.decide(name) => Some(verdict),
+            () = gone => None,
+        }
     }
 
     /// The slot of the shared limit for a wait for `name`: the slot of
     /// another wait for the same name, or a new one. `None` when the limit
-    /// has no free slot.
+    /// has no free slot, or the name has [`WAITS_PER_NAME`] waits.
     fn slot_of(&self, name: &DomainName) -> Option<Arc<OwnedSemaphorePermit>> {
         let mut names = self
             .waiting_names
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(slot) = names.get(name).and_then(Weak::upgrade) {
-            return Some(slot);
+            // The count holds the waits of the name and this one.
+            return (Arc::strong_count(&slot) <= WAITS_PER_NAME).then_some(slot);
         }
         // A name whose waits all ended has no slot: it goes, so the map
         // holds at most the names that wait, and one more.

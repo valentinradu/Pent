@@ -9,6 +9,10 @@ use super::{Action, Key, KindFilter, Model, Tab};
 impl Model {
     /// Take a key of the user.
     pub(crate) fn key(&mut self, key: Key) -> Vec<Action> {
+        // Each key but `R` cancels a first `R`, also a key of another tab.
+        if key != Key::Char('R') {
+            self.disarm_accept_all();
+        }
         match key {
             Key::Char('q') | Key::Esc => return vec![Action::Quit],
             Key::Tab | Key::BackTab => {
@@ -44,9 +48,6 @@ impl Model {
     /// change in that time. A human who moved to a question answers it at
     /// once.
     fn question_key(&mut self, key: Key) -> Vec<Action> {
-        if key != Key::Char('R') {
-            self.disarm_accept_all();
-        }
         let actions = self.question_key_inner(key);
         self.seen_group = self.selected_group().cloned();
         actions

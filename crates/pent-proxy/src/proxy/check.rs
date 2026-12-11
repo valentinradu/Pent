@@ -75,11 +75,14 @@ impl TcpProxy {
     /// Check a target against the policy, and return the addresses that the
     /// proxy can connect to.
     ///
-    /// The function puts the names that it finds in `record`.
+    /// The function puts the names that it finds in `record`. A wait for a
+    /// question ends when `gone` ends (the client closed the connection):
+    /// then [`ProxyError::ClientGone`].
     pub(super) async fn check_target(
         &self,
         target: &Target,
         record: &mut ConnectRecord<'_>,
+        gone: impl std::future::Future<Output = ()>,
     ) -> Result<Vec<SocketAddr>> {
         match target {
             Target::Ip(addr) => {
@@ -89,7 +92,11 @@ impl TcpProxy {
             }
             Target::Domain { host, port } => {
                 let checked = host.parse::<DomainName>()?;
-                if !self.state.permits_connection(&checked).await {
+                let verdict = self.state.decide_domain_until(&checked, gone).await;
+                let Some(verdict) = verdict else {
+                    return Err(ProxyError::ClientGone);
+                };
+                if verdict != crate::DomainVerdict::Allow {
                     return Err(ProxyError::DomainBlocked {
                         domain: checked.into(),
                     });

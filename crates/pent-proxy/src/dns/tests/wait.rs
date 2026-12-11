@@ -5,7 +5,7 @@
 use super::*;
 use crate::test_support::{eventually, Gate};
 use std::sync::atomic::Ordering;
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 /// A DNS server whose questions go to a new [`Gate`], with an upstream
 /// that answers.
@@ -139,5 +139,88 @@ async fn a_tcp_client_that_closes_ends_its_wait() {
         eventually(|| gate.dropped.load(Ordering::SeqCst) == 1).await,
         "the wait did not end with the client"
     );
+    run.abort();
+}
+
+/// A TCP client can half-close its socket (`shutdown(SHUT_WR)`) and still
+/// read the reply. Only the wait for a question races with the close, so
+/// the answer of a listed name, which comes from a slow upstream, still
+/// reaches the client.
+#[tokio::test]
+async fn a_half_closed_tcp_client_gets_the_answer_of_a_listed_name() {
+    let Some((upstream, _task)) = fake_upstream("127.0.0.1:0").await else {
+        return;
+    };
+    let (server, _state, _events) = server_with_upstream(upstream, &[SLOW_NAME]);
+    let Ok(listener) = tokio::net::TcpListener::bind("127.0.0.1:0").await else {
+        crate::test_support::skip("this machine cannot bind a TCP socket on the loopback");
+        return;
+    };
+    let bound = listener.local_addr().unwrap();
+    let run = tokio::spawn(async move {
+        // The task ends with the test; its result does not matter here.
+        let _ = server.run_tcp_on(listener).await;
+    });
+    let query = build_test_dns_query(SLOW_NAME, rtype::A);
+    let mut framed = u16::try_from(query.len()).unwrap().to_be_bytes().to_vec();
+    framed.extend_from_slice(&query);
+    let mut stream = tokio::net::TcpStream::connect(bound).await.unwrap();
+    stream.write_all(&framed).await.unwrap();
+    stream.shutdown().await.unwrap();
+    let mut len = [0u8; 2];
+    let read = tokio::time::timeout(Duration::from_secs(5), stream.read_exact(&mut len)).await;
+    assert!(
+        matches!(read, Ok(Ok(_))),
+        "no reply after a half-close: {read:?}"
+    );
+    let mut reply = vec![0u8; usize::from(u16::from_be_bytes(len))];
+    stream.read_exact(&mut reply).await.unwrap();
+    assert_eq!(rcode_of(&reply), rcode::NOERROR);
+    run.abort();
+}
+
+/// The UDP loop never waits for a slot: when each slot is taken (here the
+/// one slot, by a query to a slow upstream), the next query gets SERVFAIL
+/// at once, and the loop goes on.
+#[tokio::test]
+async fn a_full_udp_server_answers_servfail_at_once() {
+    let Some((upstream, _task)) = fake_upstream("127.0.0.1:0").await else {
+        return;
+    };
+    let state = Arc::new(
+        SharedState::new(vec![SLOW_NAME.to_string(), "fast.example".to_string()])
+            .with_question_limit(0),
+    );
+    let config = DnsServerConfig {
+        upstream: Some(vec![upstream]),
+        resolve_timeout: Duration::from_secs(3),
+        max_concurrent_queries: 1,
+        ..Default::default()
+    };
+    let server = DnsServer::new(config, state).unwrap();
+    let Some(socket) = udp_bind_or_skip("127.0.0.1:0").await else {
+        return;
+    };
+    let bound = socket.local_addr().unwrap();
+    let run = tokio::spawn(async move {
+        // The task ends with the test; its result does not matter here.
+        let _ = server.run_on(socket).await;
+    });
+    let client = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let slow = build_test_dns_query(SLOW_NAME, rtype::A);
+    client.send_to(&slow, bound).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let mut fast = build_test_dns_query("fast.example", rtype::A);
+    if let Some(id) = fast.get_mut(..2) {
+        id.copy_from_slice(&[0x55, 0xaa]);
+    }
+    client.send_to(&fast, bound).await.unwrap();
+    let mut buf = [0u8; 512];
+    let len = tokio::time::timeout(Duration::from_millis(700), client.recv(&mut buf))
+        .await
+        .expect("the full server did not answer at once")
+        .unwrap();
+    assert_eq!(buf.get(..2), Some(&[0x55, 0xaa][..]), "the first reply is not for the second query");
+    assert_eq!(rcode_of(&buf[..len]), rcode::SERVFAIL);
     run.abort();
 }

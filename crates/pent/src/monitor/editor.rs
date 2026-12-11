@@ -60,11 +60,29 @@ fn vi_is_vim(program: &str) -> bool {
     {
         return true;
     }
-    let mark = b"Vi IMproved";
-    let mut bytes = Vec::new();
-    let read = std::fs::File::open(&file)
-        .and_then(|f| f.take(MAX_EDITOR_SCAN).read_to_end(&mut bytes));
-    read.is_ok() && bytes.windows(mark.len()).any(|w| w == mark)
+    std::fs::File::open(&file)
+        .is_ok_and(|f| holds(f.take(MAX_EDITOR_SCAN), b"Vi IMproved"))
+}
+
+/// Return true if `reader` holds the bytes `mark`. The read goes in
+/// pieces of 64 KiB, so a large file needs no large buffer.
+fn holds(mut reader: impl Read, mark: &[u8]) -> bool {
+    let keep = mark.len().saturating_sub(1);
+    let mut window: Vec<u8> = Vec::new();
+    let mut piece = vec![0u8; 64 * 1024];
+    loop {
+        let read = match reader.read(&mut piece) {
+            Ok(0) | Err(_) => return false,
+            Ok(read) => read,
+        };
+        window.extend_from_slice(piece.get(..read).unwrap_or_default());
+        if window.windows(mark.len()).any(|w| w == mark) {
+            return true;
+        }
+        // Keep the end of the window: the mark can cross two pieces.
+        let cut = window.len().saturating_sub(keep);
+        window.drain(..cut);
+    }
 }
 
 /// The kind of an editor, for its arguments.
@@ -108,7 +126,15 @@ fn command_for(words: &[String], kind: EditorKind, path: &Path) -> Option<Comman
         command.arg("-R");
     }
     if kind == EditorKind::Vim {
-        command.args(["--cmd", "set nomodeline"]);
+        // The vimrc runs after `--cmd` and can set `modeline` again; the
+        // autocommand runs later, when vim reads the file, so the file
+        // never gets its modelines.
+        command.args([
+            "--cmd",
+            "set nomodeline modelines=0",
+            "--cmd",
+            "autocmd BufReadPre * setlocal nomodeline | set modelines=0",
+        ]);
     }
     command.arg(path);
     Some(command)
@@ -122,18 +148,27 @@ pub(crate) type OpenError = String;
 ///
 /// # Errors
 /// A text for the status line: the file is not there (a write that makes
-/// it waits), or the editor did not start or failed.
+/// it waits), it is not a regular file or a directory, or the editor did
+/// not start or failed.
 pub(crate) async fn open(path: &Path) -> Result<(), OpenError> {
+    let shown = || pent_rules::safe(&path.to_string_lossy()).into_owned();
     if std::fs::symlink_metadata(path).is_err() {
-        return Err(format!(
-            "{} does not exist yet",
-            pent_rules::safe(&path.to_string_lossy())
-        ));
+        return Err(format!("{} does not exist yet", shown()));
+    }
+    // A FIFO or a device would hold the editor, and the monitor waits for
+    // the editor.
+    if !std::fs::metadata(path).is_ok_and(|m| m.is_file() || m.is_dir()) {
+        return Err(format!("{} is not a regular file or a directory", shown()));
     }
     let words = editor_words(std::env::var("VISUAL").ok(), std::env::var("EDITOR").ok());
-    let kind = words
-        .first()
-        .map_or(EditorKind::Other, |program| editor_kind(program));
+    // The check of the kind reads the file of the editor: it runs off the
+    // task of the monitor.
+    let kind = match words.first().cloned() {
+        Some(program) => tokio::task::spawn_blocking(move || editor_kind(&program))
+            .await
+            .map_err(|e| format!("cannot check the editor: {e}"))?,
+        None => EditorKind::Other,
+    };
     let Some(command) = command_for(&words, kind, path) else {
         return Err("no editor".to_string());
     };

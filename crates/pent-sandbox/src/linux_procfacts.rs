@@ -147,15 +147,20 @@ pub(crate) fn read_comm(dir: BorrowedFd<'_>, pid: u32) -> Option<String> {
     Some(String::from_utf8_lossy(&bytes).trim_end().to_string())
 }
 
-/// Return true when the task `pid` below the `/proc` directory `dir` ends:
-/// it is gone, or a SIGKILL waits for it. The kernel also turns a signal
-/// into a SIGKILL of each thread when its default action ends the task
-/// with no core dump (SIGINT, SIGTERM, SIGHUP), the task does not catch
-/// it, and no tracer holds the task. A caught signal, and a signal with a
-/// core dump (SIGQUIT, SIGABRT), give no SIGKILL.
+/// Return true when the task `pid` below the `/proc` directory `dir` stops
+/// to wait: it is gone, a SIGKILL waits for it, or another signal that it
+/// does not block waits for it. The kernel turns a signal into a SIGKILL
+/// of each thread when its default action ends the task with no core dump
+/// (SIGINT, SIGTERM, SIGHUP), the task does not catch it, and no tracer
+/// holds the task. A caught signal (the Ctrl-C handler of Python) gives no
+/// SIGKILL, and its handler runs only after the FUSE request ends: so it
+/// also ends the wait, and the call gets `EINTR`.
 pub(crate) fn task_ends(dir: BorrowedFd<'_>, pid: u32) -> bool {
     match read_at(dir, &format!("{pid}/status"), MAX_STATUS_READ) {
-        Some(bytes) => kill_pending(&String::from_utf8_lossy(&bytes)),
+        Some(bytes) => {
+            let status = String::from_utf8_lossy(&bytes);
+            kill_pending(&status) || signal_pending(&status)
+        }
         // No status: the task is gone, or pent cannot read it. Only a
         // task with no directory ends; else the question keeps waiting.
         None => open_pid_dir(dir, pid).is_none(),
@@ -175,6 +180,24 @@ pub(crate) fn kill_pending(status: &str) -> bool {
         })
         .filter_map(|mask| u64::from_str_radix(mask.trim(), 16).ok())
         .any(|mask| mask & KILL_BIT != 0)
+}
+
+/// The mask of the field `field` (`SigPnd:`, `ShdPnd:`, `SigBlk:`) of the
+/// text of `/proc/<pid>/status`, or 0.
+fn status_mask(status: &str, field: &str) -> u64 {
+    status
+        .lines()
+        .find_map(|line| line.strip_prefix(field))
+        .and_then(|mask| u64::from_str_radix(mask.trim(), 16).ok())
+        .unwrap_or(0)
+}
+
+/// Return true if the text of `/proc/<pid>/status` shows a pending signal
+/// that the task does not block, for the thread (`SigPnd`) or for the
+/// process (`ShdPnd`). The kernel queues no signal that the task ignores.
+pub(crate) fn signal_pending(status: &str) -> bool {
+    let pending = status_mask(status, "SigPnd:") | status_mask(status, "ShdPnd:");
+    pending & !status_mask(status, "SigBlk:") != 0
 }
 
 /// An `O_PATH` descriptor of the directory of the process `pid` below the

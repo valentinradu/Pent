@@ -163,13 +163,14 @@ pub enum ConfigError {
         #[source]
         source: std::net::AddrParseError,
     },
-    /// The limit of the questions that wait is not below the limit of the
-    /// slots of a server, so the questions could hold each slot.
+    /// The most accesses that wait for questions is not below the limit of
+    /// the slots of a server, so the waits could hold each slot.
     #[error(
-        "the limit of the questions that wait ({questions}) must be below the limit of the {server} ({slots})"
+        "the most accesses that wait for questions ({questions}) must be below the limit of the {server} ({slots})"
     )]
     QuestionLimit {
-        /// The limit of the questions (see `SharedState::question_limit`).
+        /// The most waits: the limit of the names that wait (see
+        /// `SharedState::question_limit`) times the waits of one name.
         questions: usize,
         /// The server: "DNS queries" or "proxy connections".
         server: &'static str,

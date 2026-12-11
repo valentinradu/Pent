@@ -103,7 +103,7 @@ pub(crate) async fn monitor() -> Result<(), CliError> {
                     // to read, and the screen goes back to normal. A key
                     // after `space` that the monitor did not use yet is
                     // dropped: it must not answer after the editor.
-                    keys.pause();
+                    keys.pause().await;
                     keys.drop_waiting();
                     drop(terminal);
                     let opened = editor::open(&path).await;
@@ -204,14 +204,14 @@ impl Keys {
 
     /// Stop the reads, and wait until the thread reads nothing, at most
     /// 1 s.
-    fn pause(&self) {
+    async fn pause(&self) {
         // `idle` goes false first: a true from the last pause then cannot
         // end the wait before the thread saw this pause.
         self.idle.store(false, Ordering::Release);
         self.paused.store(true, Ordering::Release);
         let start = std::time::Instant::now();
         while !self.idle.load(Ordering::Acquire) && start.elapsed() < Duration::from_secs(1) {
-            std::thread::sleep(Duration::from_millis(5));
+            tokio::time::sleep(Duration::from_millis(5)).await;
         }
     }
 

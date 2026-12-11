@@ -235,9 +235,9 @@ impl Tree {
         // place inside it gives the graft its holes).
         let Some((decision, target)) = policy.shared.decide_while_alive(decider, &process, request)
         else {
-            // The caller ends: a signal killed it, or it is gone. The
-            // question stays open, and its answer applies to the next
-            // access.
+            // The caller stops to wait: a signal waits for it, or it is
+            // gone. The question stays open, and its answer applies to the
+            // next access.
             return Err(Errno::EINTR);
         };
         if let Some(events) = &policy.shared.events {

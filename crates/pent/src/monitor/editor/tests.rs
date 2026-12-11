@@ -24,7 +24,14 @@ fn args(words: &[&str], kind: EditorKind) -> Vec<String> {
 fn vim_opens_read_only_with_no_modelines_and_the_path_is_one_argument() {
     assert_eq!(
         args(&["/usr/bin/nvim"], EditorKind::Vim),
-        ["-R", "--cmd", "set nomodeline", "/h/x; rm -rf ~"]
+        [
+            "-R",
+            "--cmd",
+            "set nomodeline modelines=0",
+            "--cmd",
+            "autocmd BufReadPre * setlocal nomodeline | set modelines=0",
+            "/h/x; rm -rf ~"
+        ]
     );
     assert_eq!(args(&["vi"], EditorKind::Vi), ["-R", "/h/x; rm -rf ~"]);
     assert_eq!(
@@ -69,4 +76,35 @@ async fn a_file_that_does_not_exist_opens_nothing() {
             .is_err_and(|e| e.contains("does not exist yet")),
         "{opened:?}"
     );
+}
+
+/// A FIFO would hold the editor and thus the monitor: it opens nothing.
+#[tokio::test]
+async fn a_fifo_opens_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let fifo = dir.path().join("pipe");
+    let made = std::process::Command::new("mkfifo").arg(&fifo).status();
+    if !made.is_ok_and(|s| s.success()) {
+        eprintln!("skip: mkfifo is not on this machine");
+        return;
+    }
+    let opened = open(&fifo).await;
+    assert!(
+        opened
+            .as_ref()
+            .is_err_and(|e| e.contains("not a regular file")),
+        "{opened:?}"
+    );
+}
+
+/// The scan finds a mark also across two pieces of the read, and not in
+/// a file that does not hold it.
+#[test]
+fn the_scan_finds_a_mark_across_two_pieces() {
+    let mark = b"Vi IMproved";
+    let mut bytes = vec![b'x'; 64 * 1024 - 4];
+    bytes.extend_from_slice(mark);
+    bytes.extend_from_slice(&[b'y'; 100]);
+    assert!(holds(bytes.as_slice(), mark));
+    assert!(!holds(vec![b'x'; 200 * 1024].as_slice(), mark));
 }

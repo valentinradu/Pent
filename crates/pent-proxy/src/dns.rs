@@ -116,6 +116,19 @@ impl DnsServer {
     /// * If blocked: returns REFUSED; at the deadline of a question,
     ///   SERVFAIL
     async fn handle_query(&self, query: &[u8]) -> Result<Vec<u8>> {
+        self.handle_query_until(query, std::future::pending()).await
+    }
+
+    /// [`DnsServer::handle_query`], but a wait for a question ends when
+    /// `gone` ends (the TCP client closed the connection): then
+    /// [`ProxyError::ClientGone`]. Only the wait for the question races
+    /// with `gone`, so the upstream answer of an allowed name still goes
+    /// to a client that half-closed its socket.
+    async fn handle_query_until(
+        &self,
+        query: &[u8],
+        gone: impl std::future::Future<Output = ()>,
+    ) -> Result<Vec<u8>> {
         // Validate minimum DNS header size
         if query.len() < HEADER_LEN {
             return Err(ProxyError::Internal("DNS query too short".to_string()));
@@ -164,7 +177,9 @@ impl DnsServer {
                 return Ok(respond(rcode::REFUSED));
             }
         };
-        let verdict = self.state.decide_domain(&name).await;
+        let Some(verdict) = self.state.decide_domain_until(&name, gone).await else {
+            return Err(ProxyError::ClientGone);
+        };
         // The server forwards the text of the name that it checked.
         let name = String::from(name);
         match verdict {

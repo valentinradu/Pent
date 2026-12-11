@@ -71,7 +71,9 @@ fn start_of(path: &Path) -> Option<String> {
     }
     let text = String::from_utf8_lossy(&buf).into_owned();
     if meta.len() > limit {
-        Some(format!("{text}… ({} bytes in all)", meta.len()))
+        // The size comes first: the prompt cuts the content at its limit,
+        // and a cut takes only the end of the text.
+        Some(format!("({} bytes in all; the start:) {text}…", meta.len()))
     } else {
         Some(text)
     }

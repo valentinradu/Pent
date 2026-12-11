@@ -40,6 +40,64 @@ fn a_pending_kill_shows_in_the_status() {
     assert!(!kill_pending("Name:\tls\n"));
 }
 
+/// A caught signal (here SIGINT, bit 1, or SIGTERM, bit 14) that the task
+/// does not block ends the wait too: its handler runs only after the
+/// request. A blocked signal waits, and so does no signal.
+#[test]
+fn a_pending_signal_that_the_task_does_not_block_ends_the_wait() {
+    let status = |thread: &str, process: &str, blocked: &str| {
+        format!("Name:\tpython3\nSigPnd:\t{thread}\nShdPnd:\t{process}\nSigBlk:\t{blocked}\n")
+    };
+    let none = "0000000000000000";
+    assert!(signal_pending(&status("0000000000000002", none, none)));
+    assert!(signal_pending(&status(none, "0000000000004000", none)));
+    assert!(!signal_pending(&status(
+        "0000000000000002",
+        none,
+        "0000000000000002"
+    )));
+    assert!(signal_pending(&status(
+        "0000000000000002",
+        "0000000000004000",
+        "0000000000000002"
+    )));
+    assert!(!signal_pending(&status(none, none, none)));
+    assert!(!signal_pending("Name:\tls\n"));
+}
+
+/// A real task with a caught signal that waits stops to wait. A stopped
+/// task runs no handler, so its SIGUSR1 stays pending, as the signal of a
+/// task in a FUSE request does.
+#[test]
+fn a_caught_signal_of_a_real_task_ends_the_wait() -> Result<(), Box<dyn std::error::Error>> {
+    let path = std::env::var("PATH").unwrap_or_default();
+    let (Some(sh), Some(kill)) = (crate::find_in_path("sh", &path), crate::find_in_path("kill", &path))
+    else {
+        crate::test_support::skip("no sh or kill in PATH");
+        return Ok(());
+    };
+    let proc_dir = std::fs::File::open("/proc")?;
+    let mut child = std::process::Command::new(sh)
+        .args(["-c", "trap : USR1; while :; do sleep 1; done"])
+        .spawn()?;
+    let pid = child.id().to_string();
+    // The shell sets its trap before the loop.
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let signal = |name: &str| std::process::Command::new(&kill).args([name, &pid]).status();
+    let stopped = signal("-STOP")?.success();
+    // The control: a stopped task with no signal waits.
+    let before = task_ends(proc_dir.as_fd(), child.id());
+    let sent = signal("-USR1")?.success();
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    let after = task_ends(proc_dir.as_fd(), child.id());
+    child.kill()?;
+    child.wait()?;
+    assert!(stopped && sent, "kill failed");
+    assert!(!before, "a stopped task with no signal ends");
+    assert!(after, "a caught signal that waits does not end the wait");
+    Ok(())
+}
+
 /// A task that lives does not end; a task with no directory in `/proc`
 /// ends.
 #[test]

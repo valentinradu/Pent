@@ -63,6 +63,8 @@ async fn the_questions_that_wait_have_one_shared_limit() -> std::result::Result<
 /// A resolver can send each try of one name with a new ID (Go). The
 /// waits for one name share one slot, so the tries of one name never take
 /// the slots of the other names; the slot goes free with the last wait.
+/// One name has at most [`WAITS_PER_NAME`] waits: a further try gets
+/// `Busy`, and another name still waits.
 #[tokio::test]
 async fn the_waits_for_one_name_share_one_slot() -> std::result::Result<(), DomainNameError> {
     let (one, other) = (
@@ -74,7 +76,7 @@ async fn the_waits_for_one_name_share_one_slot() -> std::result::Result<(), Doma
             .with_decider(Some(Arc::new(NeverDecider)))
             .with_question_limit(2),
     );
-    let waits: Vec<_> = (0..5)
+    let waits: Vec<_> = (0..WAITS_PER_NAME)
         .map(|_| {
             let (state, one) = (Arc::clone(&state), one.clone());
             tokio::spawn(async move { state.decide_domain(&one).await })
@@ -91,6 +93,8 @@ async fn the_waits_for_one_name_share_one_slot() -> std::result::Result<(), Doma
         tokio::task::yield_now().await;
     }
     assert_eq!(state.questions.available_permits(), 1, "a try took a second slot");
+    assert!(waits.iter().all(|w| !w.is_finished()), "a wait ended");
+    assert_eq!(state.decide_domain(&one).await, DomainVerdict::Busy);
     let other_wait = {
         let state = Arc::clone(&state);
         tokio::spawn(async move { state.decide_domain(&other).await })
@@ -98,6 +102,7 @@ async fn the_waits_for_one_name_share_one_slot() -> std::result::Result<(), Doma
     for _ in 0..20 {
         tokio::task::yield_now().await;
     }
+    assert!(!other_wait.is_finished(), "the other name did not wait");
     assert_eq!(state.questions.available_permits(), 0);
     other_wait.abort();
     // The aborted wait gives its slot back; its result does not matter.
@@ -116,20 +121,20 @@ async fn the_waits_for_one_name_share_one_slot() -> std::result::Result<(), Doma
 fn a_server_needs_more_slots_than_the_questions() {
     let state = SharedState::new(Vec::new());
     assert_eq!(state.question_limit(), MAX_WAITING_QUESTIONS);
-    assert!(state
-        .check_question_limit("DNS queries", MAX_WAITING_QUESTIONS + 1)
-        .is_ok());
+    // The waits of all names together must stay below the slots.
+    let waits = MAX_WAITING_QUESTIONS * WAITS_PER_NAME;
+    assert!(state.check_question_limit("DNS queries", waits + 1).is_ok());
     assert!(matches!(
-        state.check_question_limit("DNS queries", MAX_WAITING_QUESTIONS),
+        state.check_question_limit("DNS queries", waits),
         Err(crate::server::ConfigError::QuestionLimit { .. })
     ));
     let config = crate::dns::DnsServerConfig {
-        max_concurrent_queries: MAX_WAITING_QUESTIONS,
+        max_concurrent_queries: waits,
         ..Default::default()
     };
     assert!(crate::dns::DnsServer::new(config, Arc::new(SharedState::new(Vec::new()))).is_err());
     let config = crate::proxy::TcpProxyConfig {
-        max_connections: MAX_WAITING_QUESTIONS,
+        max_connections: waits,
         ..Default::default()
     };
     assert!(crate::proxy::TcpProxy::new(config, Arc::new(SharedState::new(Vec::new()))).is_err());

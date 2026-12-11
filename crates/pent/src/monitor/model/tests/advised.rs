@@ -139,3 +139,20 @@ fn a_bulk_answer_leaves_out_an_answer_that_decides_another_request() {
     m.key(Key::Char('R'));
     assert_eq!(answered(&m.key(Key::Char('R'))), [QuestionId(2)]);
 }
+
+/// Any key between the two `R` cancels the first one, also the keys that
+/// change the tab and the keys of another tab.
+#[test]
+fn a_key_of_another_tab_between_the_two_r_cancels_them() {
+    let mut m = model_with(vec![read(1, "cargo", "/h/r/a", "/h/r")]);
+    m.key(Key::Enter);
+    m.apply(advice(1, Decision::Allow));
+    settle(&mut m);
+    assert!(m.key(Key::Char('R')).is_empty());
+    m.key(Key::Tab);
+    m.key(Key::Down);
+    m.key(Key::BackTab);
+    assert!(answered(&m.key(Key::Char('R'))).is_empty());
+    // The `R` after the cancel is a first `R` again: the next one sends.
+    assert_eq!(answered(&m.key(Key::Char('R'))), [QuestionId(1)]);
+}

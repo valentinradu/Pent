@@ -66,7 +66,8 @@ Your profiles of 0.2.x are not used: each program starts from the base.
   selected question (the process chain, the directory) are no change.
 - **Ctrl-C stops a program that waits for a question about a file.**
   Before, the program stayed until the deadline (120 s). A program that
-  catches SIGINT itself (Python, Node) still waits until the answer.
+  catches SIGINT itself (Python, Node) gets `EINTR` for the call, and its
+  handler runs.
 - **No question fails at a deadline.** Before, a file, a socket or a port
   failed after 120 s, a proxy connection after 20 s and a DNS query after
   4 s, while you read the question. Now each access waits until you

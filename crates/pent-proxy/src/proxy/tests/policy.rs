@@ -71,7 +71,9 @@ async fn a_name_off_the_allowlist_waits_for_the_decider() {
     let deny = FixedDecider::new(Decision::Deny);
     let proxy = decided_proxy(&[], &deny);
     let mut record = ConnectRecord::new(&proxy.state, Protocol::Socks5, &target);
-    let result = proxy.check_target(&target, &mut record).await;
+    let result = proxy
+        .check_target(&target, &mut record, std::future::pending())
+        .await;
     record.discard();
     assert!(
         matches!(result, Err(ProxyError::DomainBlocked { .. })),
@@ -82,7 +84,9 @@ async fn a_name_off_the_allowlist_waits_for_the_decider() {
     let allow = FixedDecider::new(Decision::Allow);
     let proxy = decided_proxy(&[], &allow);
     let mut record = ConnectRecord::new(&proxy.state, Protocol::Socks5, &target);
-    let result = proxy.check_target(&target, &mut record).await;
+    let result = proxy
+        .check_target(&target, &mut record, std::future::pending())
+        .await;
     record.discard();
     assert!(
         matches!(result, Err(ProxyError::DnsResolution { .. })),
@@ -98,7 +102,9 @@ async fn the_allowlist_does_not_ask() {
     let decider = FixedDecider::new(Decision::Deny);
     let proxy = decided_proxy(&["listed.invalid"], &decider);
     let mut record = ConnectRecord::new(&proxy.state, Protocol::Socks5, &target);
-    let result = proxy.check_target(&target, &mut record).await;
+    let result = proxy
+        .check_target(&target, &mut record, std::future::pending())
+        .await;
     record.discard();
     assert!(
         matches!(result, Err(ProxyError::DnsResolution { .. })),

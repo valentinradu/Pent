@@ -23,9 +23,12 @@ fn a_normal_file_gives_its_start_and_a_binary_file_its_size() {
     std::fs::write(&long, "x".repeat(MAX_CONTENT * 2)).unwrap();
     let got = content_of(&file(FileKind::Read, &long), Class::Normal).unwrap();
     assert!(
-        got.ends_with(&format!("… ({} bytes in all)", MAX_CONTENT * 2)),
+        got.starts_with(&format!("({} bytes in all; the start:) x", MAX_CONTENT * 2)),
         "{got}"
     );
+    // The prompt cuts the content at its limit: the size stays.
+    let prompt = crate::advisor::advice::cut(&got, MAX_CONTENT);
+    assert!(prompt.contains(&format!("{} bytes in all", MAX_CONTENT * 2)), "{prompt}");
     let binary = dir.join("a.out");
     std::fs::write(&binary, b"\x7fELF\0\0\0").unwrap();
     assert_eq!(
