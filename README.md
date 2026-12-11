@@ -52,8 +52,8 @@ m6whwr  ls  list /home/you
 ```
 
 Press `a` in the monitor, and `ls` prints your home directory. Press `d`,
-and `ls` gets "Permission denied". If nobody answers, the access fails
-after a deadline, and the question stays open.
+and `ls` gets "Permission denied". The access waits until you answer:
+no question fails at a deadline.
 
 ## The monitor
 

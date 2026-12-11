@@ -35,7 +35,7 @@ pub(crate) use flags::{flag_warnings, FlagLists};
 pub(crate) use grants::{Grants, HeldBack, PathKind};
 pub(crate) use proxy::ProxyDecider;
 use recent::Recent;
-pub(crate) use sandbox::{file_deadline, SandboxDecider};
+pub(crate) use sandbox::{question_limit, SandboxDecider};
 
 /// The answers of one run: the rules of the verdicts, and the question of
 /// each rule at the same place.
@@ -259,18 +259,19 @@ impl Decider {
     }
 
     /// Decide `request` of `caller` for a hook: with the chain when it
-    /// knows the answer, else with a question to pentd that waits at most
-    /// `deadline`. The hook sends no event itself: its static layer sends
+    /// knows the answer, else with a question to pentd that waits until
+    /// the answer, or at most `limit` in a test. A drop of the future stops
+    /// the wait; the question stays open. The hook sends no event itself: its static layer sends
     /// one, and [`Decider::report_watch`] gives it this cause.
     pub(crate) async fn decide(
         &self,
         caller: &Caller,
         request: Request,
-        deadline: Duration,
+        limit: Option<Duration>,
     ) -> DecidedBy {
         let decided_by = match self.known(&request) {
             Some(known) => known,
-            None => self.ask(caller, &request, deadline).await,
+            None => self.ask(caller, &request, limit).await,
         };
         let mut hooked = self
             .hooked
@@ -338,8 +339,9 @@ impl Decider {
     }
 
     /// Ask pentd, and keep the verdict for the rest of the run.
-    async fn ask(&self, caller: &Caller, request: &Request, deadline: Duration) -> DecidedBy {
-        let (Some(session), Ok(deadline)) = (&self.session, Deadline::new(deadline)) else {
+    async fn ask(&self, caller: &Caller, request: &Request, limit: Option<Duration>) -> DecidedBy {
+        let (Some(session), Ok(deadline)) = (&self.session, limit.map(Deadline::new).transpose())
+        else {
             return DecidedBy::Base(Decision::Deny);
         };
         // pentd replaces the class and the menu with its own; these are

@@ -1,13 +1,13 @@
 use pent_rules::{
     Class, Deadline, Decision, Event, Question, RejectReason, Rejected, Request, Scope, SessionId,
-    Source, Target, Timestamp, DNS_DEADLINE, FILE_DEADLINE, PROXY_DEADLINE,
+    Source, Target, Timestamp, MAX_DEADLINE,
 };
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
 
 use super::waiting::Waiting;
 use super::*;
 
-fn ask(deadline: Duration) -> Ask {
+fn ask(deadline: Option<Duration>) -> Ask {
     let port = std::num::NonZeroU16::new(5432).unwrap();
     Ask {
         session: SessionId(0),
@@ -18,7 +18,7 @@ fn ask(deadline: Duration) -> Ask {
         class: Class::Normal,
         menu: vec![Target::Localhost(port)],
         asked: Timestamp(0),
-        deadline: Deadline::new(deadline).unwrap(),
+        deadline: deadline.map(|d| Deadline::new(d).unwrap()),
     }
 }
 
@@ -64,7 +64,11 @@ where
 // pentd never answers, uses it; the other tests use the real clock.
 #[tokio::test(start_paused = true)]
 async fn each_deadline_gives_a_refusal_at_its_time_and_not_before() {
-    for deadline in [FILE_DEADLINE, PROXY_DEADLINE, DNS_DEADLINE] {
+    for deadline in [
+        Duration::from_millis(300),
+        Duration::from_secs(20),
+        MAX_DEADLINE,
+    ] {
         let (ours, theirs) = UnixStream::pair().unwrap();
         // pentd numbers the question and never answers.
         tokio::spawn(fake_pentd(theirs, |q| vec![Message::Question(q)]));
@@ -73,11 +77,23 @@ async fn each_deadline_gives_a_refusal_at_its_time_and_not_before() {
         // The paused clock can pass the deadline before the number
         // arrives; the next test checks the number.
         assert!(matches!(
-            session.ask(ask(deadline)).await,
+            session.ask(ask(Some(deadline))).await,
             Outcome::Deadline(_)
         ));
         assert_eq!(start.elapsed(), deadline, "{deadline:?}");
     }
+}
+
+/// A question has no deadline: with no answer, the ask still waits after
+/// a day. (The paused clock jumps to each timer.)
+#[tokio::test(start_paused = true)]
+async fn a_question_with_no_deadline_waits_for_the_answer() {
+    let (ours, theirs) = UnixStream::pair().unwrap();
+    tokio::spawn(fake_pentd(theirs, |q| vec![Message::Question(q)]));
+    let session = Session::over_stream(ours);
+    let day = Duration::from_secs(24 * 3600);
+    let waited = tokio::time::timeout(day, session.ask(ask(None))).await;
+    assert!(waited.is_err(), "the ask ended: {waited:?}");
 }
 
 #[tokio::test]
@@ -86,7 +102,7 @@ async fn a_deadline_names_the_number_of_its_question() {
     tokio::spawn(fake_pentd(theirs, |q| vec![Message::Question(q)]));
     let session = Session::over_stream(ours);
     assert_eq!(
-        session.ask(ask(Duration::from_millis(300))).await,
+        session.ask(ask(Some(Duration::from_millis(300)))).await,
         Outcome::Deadline(Some(QuestionId(0)))
     );
 }
@@ -108,10 +124,7 @@ async fn a_verdict_answers_each_ask_of_the_same_question() {
         }
     }));
     let session = Session::over_stream(ours);
-    let (a, b) = tokio::join!(
-        session.ask(ask(FILE_DEADLINE)),
-        session.ask(ask(FILE_DEADLINE))
-    );
+    let (a, b) = tokio::join!(session.ask(ask(None)), session.ask(ask(None)));
     assert_eq!(a, Outcome::Answered(verdict(0)));
     assert_eq!(b, Outcome::Answered(verdict(0)));
 }
@@ -138,11 +151,11 @@ async fn a_failure_of_pentd_refuses_at_once() {
             }
         }
     });
-    assert_eq!(session.ask(ask(FILE_DEADLINE)).await, Outcome::Unavailable);
-    assert!(start.elapsed() < FILE_DEADLINE);
+    assert_eq!(session.ask(ask(None)).await, Outcome::Unavailable);
+    assert!(start.elapsed() < Duration::from_secs(5));
     server.await.unwrap();
     // A later question gets the refusal too, at once.
-    assert_eq!(session.ask(ask(FILE_DEADLINE)).await, Outcome::Unavailable);
+    assert_eq!(session.ask(ask(None)).await, Outcome::Unavailable);
 }
 
 #[tokio::test]
@@ -156,14 +169,11 @@ async fn an_ask_that_cannot_be_one_line_fails_alone() {
         ]
     }));
     let session = Session::over_stream(ours);
-    let mut long = ask(FILE_DEADLINE);
+    let mut long = ask(None);
     long.program = "x".repeat(pent_rules::MAX_LINE_LEN);
     assert_eq!(session.ask(long).await, Outcome::Unavailable);
     // The connection is still good: the next question gets its verdict.
-    assert_eq!(
-        session.ask(ask(FILE_DEADLINE)).await,
-        Outcome::Answered(verdict(0))
-    );
+    assert_eq!(session.ask(ask(None)).await, Outcome::Answered(verdict(0)));
 }
 
 #[tokio::test]
@@ -202,7 +212,7 @@ fn the_replies_of_expired_questions_go() {
     for id in 0..3 {
         waiting.take(Message::Question(Question {
             id: QuestionId(id),
-            ask: ask(FILE_DEADLINE),
+            ask: ask(None),
         }));
     }
     assert!(waiting.numbered.is_empty(), "the dead replies stay");
@@ -231,5 +241,5 @@ async fn a_rejected_ask_is_a_refusal() {
         })]
     }));
     let session = Session::over_stream(ours);
-    assert_eq!(session.ask(ask(FILE_DEADLINE)).await, Outcome::Unavailable);
+    assert_eq!(session.ask(ask(None)).await, Outcome::Unavailable);
 }

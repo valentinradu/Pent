@@ -223,9 +223,14 @@ fn detail_lines(model: &Model) -> Vec<Line<'static>> {
     )));
     if model.details() {
         lines.push(Line::raw(format!("asked {}", time_text(ask.asked))));
-        lines.push(Line::raw(format!(
-            "waits {} s in the run, then the access gets a refusal",
-            ask.deadline.duration().as_secs()
+        lines.push(Line::raw(ask.deadline.map_or_else(
+            || "waits until you answer, or until the program stops to wait".to_string(),
+            |d| {
+                format!(
+                    "waits {} s in the run, then the access gets a refusal",
+                    d.duration().as_secs()
+                )
+            },
         )));
     }
     lines

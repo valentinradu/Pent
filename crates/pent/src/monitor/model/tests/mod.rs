@@ -5,9 +5,8 @@
 use std::num::NonZeroU16;
 
 use pent_rules::{
-    Answer, Ask, Class, Deadline, DecidedBy, EventsDropped, FileKind, MenuIndex, PathWidth,
-    RejectReason, Rejected, Request, RulePath, Sensitive, Source, Target, Timestamp, Verdict,
-    FILE_DEADLINE,
+    Answer, Ask, Class, DecidedBy, EventsDropped, FileKind, MenuIndex, PathWidth, RejectReason,
+    Rejected, Request, RulePath, Sensitive, Source, Target, Timestamp, Verdict,
 };
 
 use super::*;
@@ -47,7 +46,7 @@ pub(crate) fn read(id: u64, key: &str, file: &str, dir: &str) -> Question {
                 },
             ],
             asked: Timestamp(1_795_348_800_000),
-            deadline: Deadline::new(FILE_DEADLINE).unwrap(),
+            deadline: None,
         },
     }
 }

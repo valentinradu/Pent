@@ -24,6 +24,7 @@ mod loopback;
 mod policy;
 mod relay;
 mod socks;
+mod wait;
 
 async fn tcp_listener_or_skip(addr: &str) -> Option<tokio::net::TcpListener> {
     match tokio::net::TcpListener::bind(addr).await {

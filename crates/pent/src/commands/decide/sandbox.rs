@@ -8,7 +8,7 @@ use std::time::Duration;
 use pent_rules::{
     Class, DecidedBy, Decision, FileKind, PathWidth, Request, RulePath, RuleSet, Target,
 };
-use pent_sandbox::Caller;
+use pent_sandbox::{Caller, Waiter};
 
 use super::grants::{file_held_back, static_kinds, HeldBack, PathKind};
 use super::Decider;
@@ -134,34 +134,36 @@ impl Decider {
     }
 }
 
-/// The chain of deciders as the decider of the supervisor (Unix sockets
-/// and ports). The supervisor calls it in a worker thread, which waits on
-/// the runtime of `pent run` for the decision.
+/// The chain of deciders as the decider of the sandbox (files, Unix
+/// sockets and ports). The FUSE server and the supervisor call it in a
+/// worker thread, which waits on the runtime of `pent run` for the
+/// decision.
 pub(crate) struct SandboxDecider {
     /// The chain of the run.
     pub decider: std::sync::Arc<Decider>,
     /// The runtime of `pent run`, where the worker thread waits.
     pub runtime: tokio::runtime::Handle,
-    /// The longest wait of a file question (see [`file_deadline`]).
-    pub file_deadline: Duration,
+    /// The limit of the wait of a question: `None` in use, and a short
+    /// time in a test (see [`question_limit`]).
+    pub limit: Option<Duration>,
 }
 
-/// The variable that shortens the deadline of a file question, in
-/// milliseconds. The tests set it: a refused file asks, and
-/// a test that only probes a refusal must not wait 120 s for an answer that
-/// nobody gives.
-const FILE_DEADLINE_VAR: &str = "PENT_FILE_DEADLINE_MS";
+/// The variable that gives each question of a run a limit, in
+/// milliseconds. Only the tests set it: a refused access asks, and a test
+/// that only probes a refusal must not wait for an answer that nobody
+/// gives.
+const QUESTION_LIMIT_VAR: &str = "PENT_QUESTION_LIMIT_MS";
 
-/// The longest wait of a file question: [`pent_rules::FILE_DEADLINE`],
-/// or a shorter time from [`FILE_DEADLINE_VAR`].
-pub(crate) fn file_deadline() -> Duration {
-    std::env::var(FILE_DEADLINE_VAR)
+/// How often a waiting question checks its caller.
+const CALLER_CHECK: Duration = Duration::from_millis(100);
+
+/// The limit of the wait of a question: `None`, or the time of
+/// [`QUESTION_LIMIT_VAR`], at most [`pent_rules::MAX_DEADLINE`].
+pub(crate) fn question_limit() -> Option<Duration> {
+    std::env::var(QUESTION_LIMIT_VAR)
         .ok()
         .and_then(|v| v.parse().ok())
-        .map(Duration::from_millis)
-        .map_or(pent_rules::FILE_DEADLINE, |d| {
-            d.min(pent_rules::FILE_DEADLINE)
-        })
+        .map(|ms| Duration::from_millis(ms).min(pent_rules::MAX_DEADLINE))
 }
 
 impl std::fmt::Debug for SandboxDecider {
@@ -180,8 +182,8 @@ impl pent_sandbox::AccessDecider for SandboxDecider {
     /// A runtime that stops while the question waits (an error path of
     /// `pent run`) ends the task of the session, and the question ends
     /// with a deny.
-    fn decide(&self, caller: &Caller, request: Request, deadline: Duration) -> Decision {
-        self.decide_target(caller, request, deadline).0
+    fn decide(&self, caller: &Caller, request: Request, waiter: &Waiter<'_>) -> Option<Decision> {
+        self.decide_target(caller, request, waiter).map(|(d, _)| d)
     }
 
     fn hidden(&self, path: &Path) -> bool {
@@ -200,22 +202,35 @@ impl pent_sandbox::AccessDecider for SandboxDecider {
         self.decider.graft_plan(target)
     }
 
+    /// The question waits with no deadline. Every [`CALLER_CHECK`] it asks
+    /// `waiter` whether the caller still waits, and it stops when not. A
+    /// decision that the chain knows comes first, also for a caller that
+    /// is gone.
     fn decide_target(
         &self,
         caller: &Caller,
         request: Request,
-        deadline: Duration,
-    ) -> (Decision, Option<Target>) {
-        let deadline = match request {
-            Request::File { .. } => deadline.min(self.file_deadline),
-            _ => deadline,
-        };
-        let decided = self
-            .runtime
-            .block_on(self.decider.decide(caller, request.clone(), deadline));
-        (
+        waiter: &Waiter<'_>,
+    ) -> Option<(Decision, Option<Target>)> {
+        let decided = self.runtime.block_on(async {
+            let decide = self.decider.decide(caller, request.clone(), self.limit);
+            tokio::pin!(decide);
+            let mut check = tokio::time::interval(CALLER_CHECK);
+            loop {
+                tokio::select! {
+                    biased;
+                    decided = &mut decide => return Some(decided),
+                    _ = check.tick() => {
+                        if waiter.gone() {
+                            return None;
+                        }
+                    }
+                }
+            }
+        })?;
+        Some((
             decided.decision(),
             self.decider.target_of(&request, decided),
-        )
+        ))
     }
 }

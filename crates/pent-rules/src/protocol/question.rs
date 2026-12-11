@@ -102,8 +102,10 @@ pub struct Ask {
     pub menu: Vec<Target>,
     /// When `pent run` asked.
     pub asked: Timestamp,
-    /// How long the access waits for an answer.
-    pub deadline: Deadline,
+    /// How long the access waits for an answer, or `None` when it waits
+    /// until the answer or until its caller stops to wait.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deadline: Option<Deadline>,
 }
 
 /// An [`Ask`] with the number that pentd gave it.

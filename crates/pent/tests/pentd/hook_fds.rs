@@ -38,7 +38,7 @@ fn the_hook_does_not_get_the_socket_from_systemd() -> TestResult {
         .env("HOME", home.path())
         .env("XDG_CONFIG_HOME", home.path().join("config"))
         .env("XDG_STATE_HOME", home.path().join("state"))
-        .env("PENT_FILE_DEADLINE_MS", "300");
+        .env("PENT_QUESTION_LIMIT_MS", "300");
     // SAFETY: the hook runs in the child after the fork and calls only
     // `dup2` and `fcntl`, which are async-signal-safe.
     unsafe {

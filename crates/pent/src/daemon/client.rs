@@ -2,15 +2,15 @@
 //!
 //! A session holds pentd for the whole run, and it asks the questions of
 //! the run. Its task connects in the background, so the program starts at
-//! once; a question before the connection waits in the task, inside its
-//! deadline. When no pentd answers, the task starts one
+//! once; a question before the connection waits in the task. When no pentd answers, the task starts one
 //! (`pent daemon --spawned`) and connects again. When the connection ends during the run, it
 //! connects again, a few times in a row; a connection that lasts
 //! [`STABLE`] resets the count.
 //!
-//! [`Session::ask`] never waits longer than the deadline of the question.
-//! At the deadline the access gets the error of a refusal, and the question
-//! stays open in pentd. When pentd fails, each waiting question gets the
+//! [`Session::ask`] waits until the verdict: a question has no deadline.
+//! The caller stops the wait with a drop of the future, and the question
+//! stays open in pentd. Only a test gives a question a deadline; at the
+//! deadline the access gets the error of a refusal. When pentd fails, each waiting question gets the
 //! error of a refusal at once: without pentd, the rules still apply
 //! (`docs/design/pent.md`, section 2).
 
@@ -265,9 +265,12 @@ impl Session {
         }
     }
 
-    /// Ask `ask` and wait for the verdict, at most until its deadline.
+    /// Ask `ask` and wait for the verdict, at most until its deadline when
+    /// it has one.
     pub(crate) async fn ask(&self, ask: Ask) -> Outcome {
-        let deadline = tokio::time::Instant::now() + ask.deadline.duration();
+        let deadline = ask
+            .deadline
+            .map(|d| tokio::time::Instant::now() + d.duration());
         let (reply, mut steps) = mpsc::unbounded_channel();
         if self
             .commands
@@ -278,7 +281,11 @@ impl Session {
         }
         let mut number = None;
         loop {
-            match tokio::time::timeout_at(deadline, steps.recv()).await {
+            let step = match deadline {
+                Some(deadline) => tokio::time::timeout_at(deadline, steps.recv()).await,
+                None => Ok(steps.recv().await),
+            };
+            match step {
                 Ok(Some(Step::Numbered(id))) => number = Some(id),
                 Ok(Some(Step::Done(Some(verdict)))) => return Outcome::Answered(verdict),
                 Ok(Some(Step::Done(None)) | None) => return Outcome::Unavailable,

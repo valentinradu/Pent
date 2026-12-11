@@ -54,7 +54,7 @@ fn answer_a_proxy_question(
     };
     let answer = rt.pent(&[verb, &code]).output()?;
     assert!(answer.status.success(), "{answer:?}");
-    // The run ends at the deadline of the proxy at the latest.
+    // The answer ends the wait of the run.
     Ok((run.wait_with_output()?, code))
 }
 
@@ -65,8 +65,7 @@ fn question_code(rt: &Runtime, host: &str) -> Result<String, common::e2e::BoxErr
 }
 
 /// A real question through the proxy: a "deny" refuses the connection at
-/// once, long before the deadline of 20 s, and `pent denials` names the
-/// answer. The test needs no network: the refused name never resolves.
+/// once, and `pent denials` names the answer. The test needs no network: the refused name never resolves.
 #[test]
 fn a_proxy_question_waits_for_a_deny() -> TestResult {
     let test = "a_proxy_question_waits_for_a_deny";
@@ -81,8 +80,8 @@ fn a_proxy_question_waits_for_a_deny() -> TestResult {
     let (out, code) = answer_a_proxy_question(&rt, &env, "https://asked.example/", "deny")?;
     let took = begin.elapsed();
     assert!(
-        took < pent_rules::PROXY_DEADLINE,
-        "the run waited for the deadline: {took:?}"
+        took < Duration::from_secs(20),
+        "the run did not end at the answer: {took:?}"
     );
     assert!(stdout(&out).contains("CODE=000"), "{out:?}");
     let denials = rt.pent(&["denials"]).stdout(Stdio::piped()).output()?;
@@ -147,7 +146,7 @@ fn a_dns_question_waits_for_a_deny() -> TestResult {
     let took = begin.elapsed();
     // getent exits with 2 when the name has no address.
     assert!(stdout(&out).contains("RC=2"), "{out:?}");
-    // A deny ends the wait; the deadline of DNS is 4 s for each try.
+    // A deny ends the wait; glibc waits 5 s for each try.
     assert!(took < Duration::from_secs(4), "the run took {took:?}");
     let denials = rt.pent(&["denials"]).stdout(Stdio::piped()).output()?;
     let text = stdout(&denials);
@@ -159,9 +158,10 @@ fn a_dns_question_waits_for_a_deny() -> TestResult {
     Ok(())
 }
 
-/// The human answers after the deadline of DNS. The program got SERVFAIL
-/// and tries again, and the next try gets the answer with no new question:
-/// the question that stayed open got the answer.
+/// The human answers after the resolver of the program stopped to wait
+/// (glibc waits 5 s, and its copy of the query waits with the first). DNS
+/// has no deadline: the program tries again, and the try that waits gets
+/// the answer with no new question.
 #[test]
 fn a_late_dns_answer_applies_to_the_next_try() -> TestResult {
     let test = "a_late_dns_answer_applies_to_the_next_try";
@@ -177,22 +177,12 @@ fn a_late_dns_answer_applies_to_the_next_try() -> TestResult {
                   i=$((i+1)); sleep 1; done; echo NEVER";
     let run = spawn_dns_run(&rt, &env, script)?;
     let code = question_code(&rt, "example.com")?;
-    // Wait past the deadline of DNS, so the first try ends with SERVFAIL.
-    std::thread::sleep(pent_rules::DNS_DEADLINE + Duration::from_secs(1));
+    // Wait past the first wait of glibc.
+    std::thread::sleep(Duration::from_secs(6));
     let answer = rt.pent(&["allow", &code]).output()?;
     assert!(answer.status.success(), "{answer:?}");
     let out = run.wait_with_output()?;
     assert!(stdout(&out).contains("RESOLVED="), "{out:?}");
-    // A try before the answer got SERVFAIL at the deadline: the refusal
-    // names the deadline of the same question. (glibc tries again after
-    // SERVFAIL, so the answer can reach the first call of getent.)
-    let denials = rt.pent(&["denials"]).stdout(Stdio::piped()).output()?;
-    let text = stdout(&denials);
-    assert!(
-        text.lines().any(|l| l.contains("domain example.com")
-            && l.ends_with(&format!("(the deadline of question {code})"))),
-        "{text}"
-    );
     let left = rt
         .pent(&["questions", "--json"])
         .stdout(Stdio::piped())

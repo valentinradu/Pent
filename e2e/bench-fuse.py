@@ -124,7 +124,7 @@ def main():
             # No compiler cache (sccache): each cold build compiles, and the
             # cache server would need the network.
             "CARGO_BUILD_RUSTC_WRAPPER": "",
-            "PENT_FILE_DEADLINE_MS": "2000",
+            "PENT_QUESTION_LIMIT_MS": "2000",
             "PENTD_LINGER_MS": "200",
             **pent_dirs,
         }

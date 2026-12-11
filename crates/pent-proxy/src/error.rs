@@ -53,6 +53,10 @@ pub enum ProxyError {
     #[error("The client did not complete the proxy handshake in time")]
     HandshakeTimeout,
 
+    /// The client closed the connection while its question waited.
+    #[error("The client closed the connection before the answer")]
+    ClientGone,
+
     /// TCP connection failed.
     #[error("TCP connection to {addr} failed: {source}")]
     TcpConnection {

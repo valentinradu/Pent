@@ -80,7 +80,7 @@ async fn a_question_has_the_earlier_accesses_of_its_program() {
         .decide(
             &Caller::named("cargo"),
             read("/home/u/.cargo/registry/x"),
-            Duration::from_millis(100),
+            Some(Duration::from_millis(100)),
         )
         .await;
     assert!(decided.is_refusal(), "{decided:?}");
@@ -119,11 +119,7 @@ async fn an_answer_decides_and_covers_the_rest_of_its_width() {
     let session = Session::over_stream(ours);
     let chain = Decider::new(set(vec![]), set(vec![]), classes(), Some(session));
     let first = chain
-        .decide(
-            &Caller::named("curl"),
-            domain("api.example.com"),
-            pent_rules::PROXY_DEADLINE,
-        )
+        .decide(&Caller::named("curl"), domain("api.example.com"), None)
         .await;
     let answer = DecidedBy::Answer {
         question: pent_rules::QuestionId(10),
@@ -132,11 +128,7 @@ async fn an_answer_decides_and_covers_the_rest_of_its_width() {
     assert_eq!(first, answer);
     // The same width needs no new question.
     let second = chain
-        .decide(
-            &Caller::named("curl"),
-            domain("cdn.example.com"),
-            pent_rules::PROXY_DEADLINE,
-        )
+        .decide(&Caller::named("curl"), domain("cdn.example.com"), None)
         .await;
     assert_eq!(second, answer);
     // The hook sends no event: the proxy sends one for each
@@ -191,7 +183,7 @@ async fn a_deadline_names_its_question() {
             .decide(
                 &Caller::named("curl"),
                 domain("slow.org"),
-                Duration::from_millis(300)
+                Some(Duration::from_millis(300))
             )
             .await,
         deadline
@@ -260,7 +252,7 @@ async fn a_late_answer_applies_to_the_next_access() {
             .decide(
                 &Caller::named("dig"),
                 domain("a.late.example"),
-                Duration::from_millis(100)
+                Some(Duration::from_millis(100))
             )
             .await,
         DecidedBy::Deadline {
@@ -277,7 +269,7 @@ async fn a_late_answer_applies_to_the_next_access() {
             .decide(
                 &Caller::named("dig"),
                 domain("b.late.example"),
-                Duration::from_millis(100)
+                Some(Duration::from_millis(100))
             )
             .await,
         answer

@@ -4,10 +4,7 @@
 
 use std::time::Instant;
 
-use pent_rules::{
-    Deadline, FileKind, MenuIndex, PathWidth, Request, RulePath, Sensitive, Timestamp,
-    FILE_DEADLINE,
-};
+use pent_rules::{FileKind, MenuIndex, PathWidth, Request, RulePath, Sensitive, Timestamp};
 
 use super::*;
 
@@ -54,7 +51,7 @@ fn read(p: &str) -> Ask {
         class: Class::Normal,
         menu,
         asked: Timestamp(0),
-        deadline: Deadline::new(FILE_DEADLINE).unwrap(),
+        deadline: None,
     }
 }
 

@@ -82,7 +82,7 @@ async fn ask_port_rx(
         class: Class::Normal,
         menu: vec![],
         asked: Timestamp(0),
-        deadline: pent_rules::Deadline::new(pent_rules::FILE_DEADLINE).unwrap(),
+        deadline: None,
     };
     hub.handle(&mut role, &session, Message::Ask(ask)).await;
     let id = drain(&mut rx)

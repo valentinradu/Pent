@@ -120,7 +120,7 @@ fn the_advisor_advises_on_a_question_of_a_real_run() -> TestResult {
     let run = env
         .command(&["run", "-w", "--key", "advised", "--", "cat", &notes])
         .env("XDG_RUNTIME_DIR", rt.xdg())
-        .env("PENT_FILE_DEADLINE_MS", "120000")
+        .env("PENT_QUESTION_LIMIT_MS", "120000")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()?;

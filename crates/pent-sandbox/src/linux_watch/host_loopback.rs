@@ -246,7 +246,7 @@ impl Supervisor {
     /// Ask the decider about a port of the host that the policy does not
     /// open and that the host serves, in a worker thread. After an "allow"
     /// the worker checks the notification again, connects on the host and
-    /// gives the socket to the child; after a "deny" or the deadline the
+    /// gives the socket to the child; after a "deny" the
     /// child gets `ECONNREFUSED`. The worker sends the event of the
     /// decision.
     ///
@@ -270,16 +270,20 @@ impl Supervisor {
                 crate::linux_procfacts::ProcRoot::Host,
                 process.pid,
             );
-            let decision = decider.decide(
+            // The question waits until the answer, or until the call ends:
+            // a signal or the end of the task makes the notification
+            // invalid.
+            let gone = || !notif_id_valid(listener, id);
+            let decided = decider.decide(
                 &caller,
                 pent_rules::Request::Localhost(port),
-                pent_rules::FILE_DEADLINE,
+                &crate::Waiter::new(&gone),
             );
             // The task can be gone after the wait: then no connection goes
             // to the service of the host.
-            if !notif_id_valid(listener, id) {
+            let Some(decision) = decided.filter(|_| notif_id_valid(listener, id)) else {
                 return (fail_resp(id, libc::ECONNREFUSED), None);
-            }
+            };
             let (resp, outcome) = match decision {
                 pent_rules::Decision::Allow => {
                     let connected = crate::linux_loopback::start_on_host(dest).and_then(|conn| {

@@ -120,23 +120,24 @@ pub struct SandboxConfig {
 ///
 /// `pent run` gives its chain of deciders, which can ask pentd. The
 /// supervisor calls it in a worker thread, and the call blocks until the
-/// decision. The decider keeps to `deadline`, and it gives
-/// [`pent_rules::Decision::Deny`] at the deadline.
+/// decision. A question has no deadline: the decider waits until the
+/// answer, or until the [`Waiter`] says that the caller stopped to wait.
 pub trait AccessDecider: Send + Sync + std::fmt::Debug {
     /// The decision of `request` with no question (a rule, a flag, an
     /// answer of this run), or `None` when only a question can decide it.
     /// The supervisor calls it in its own thread, so it must not wait.
     fn known(&self, request: &pent_rules::Request) -> Option<pent_rules::Decision>;
 
-    /// Decide `request` of the process `caller`, and wait at most
-    /// `deadline`. The decider reads the facts of `caller` only when it
-    /// asks a question.
+    /// Decide `request` of the process `caller`. The decider reads the
+    /// facts of `caller` only when it asks a question. `None` when
+    /// `waiter` says that the caller stopped to wait first: then the
+    /// question stays open, and its answer applies to the next access.
     fn decide(
         &self,
         caller: &crate::Caller,
         request: pent_rules::Request,
-        deadline: std::time::Duration,
-    ) -> pent_rules::Decision;
+        waiter: &Waiter<'_>,
+    ) -> Option<pent_rules::Decision>;
 
     /// Return true if `path` is in the pent class: the program gets
     /// `ENOENT` for it, and no answer opens it. The default hides nothing.
@@ -185,9 +186,48 @@ pub trait AccessDecider: Send + Sync + std::fmt::Debug {
         &self,
         caller: &crate::Caller,
         request: pent_rules::Request,
-        deadline: std::time::Duration,
-    ) -> (pent_rules::Decision, Option<pent_rules::Target>) {
-        (self.decide(caller, request, deadline), None)
+        waiter: &Waiter<'_>,
+    ) -> Option<(pent_rules::Decision, Option<pent_rules::Target>)> {
+        self.decide(caller, request, waiter).map(|d| (d, None))
+    }
+}
+
+/// The caller of a question, as the decider sees it while the question
+/// waits: the decider asks it from time to time whether the caller still
+/// waits.
+pub struct Waiter<'a> {
+    /// Return true when the caller stopped to wait.
+    gone: &'a dyn Fn() -> bool,
+}
+
+/// The check of a caller that pent cannot see: it always waits.
+const fn never_gone() -> bool {
+    false
+}
+
+impl<'a> Waiter<'a> {
+    /// A caller that stopped to wait when `gone` returns true.
+    #[must_use]
+    pub const fn new(gone: &'a dyn Fn() -> bool) -> Self {
+        Self { gone }
+    }
+
+    /// A caller that pent cannot check: it waits until the decision.
+    #[must_use]
+    pub const fn patient() -> Waiter<'static> {
+        Waiter { gone: &never_gone }
+    }
+
+    /// Return true when the caller stopped to wait.
+    #[must_use]
+    pub fn gone(&self) -> bool {
+        (self.gone)()
+    }
+}
+
+impl std::fmt::Debug for Waiter<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Waiter").finish_non_exhaustive()
     }
 }
 

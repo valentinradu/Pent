@@ -1,6 +1,4 @@
-use pent_rules::{
-    Ask, Classifier, Context, Deadline, RulePath, Sensitive, Timestamp, FILE_DEADLINE,
-};
+use pent_rules::{Ask, Classifier, Context, RulePath, Sensitive, Timestamp};
 
 use super::*;
 
@@ -22,7 +20,7 @@ fn question(id: u64, key: &str, session: u64, program: &str, request: Request) -
             menu: classifier.widths(&access),
             request,
             asked: Timestamp(0),
-            deadline: Deadline::new(FILE_DEADLINE).unwrap(),
+            deadline: None,
         },
     }
 }

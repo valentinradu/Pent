@@ -23,7 +23,8 @@ pub(super) const MAX_QUESTION_WORKERS: usize = 64;
 pub(super) enum Pool {
     /// Connections to the host, which end within `CONNECT_LIMIT`.
     Connect,
-    /// Questions, which wait up to `FILE_DEADLINE` for a human.
+    /// Questions, which wait for a human until the answer or until the
+    /// call ends.
     Question,
 }
 

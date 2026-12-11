@@ -44,7 +44,7 @@ mod linux_proxynet;
 mod linux_unixconn;
 mod linux_watch;
 
-pub use config::{system_default_paths, AccessDecider, FuseAreas, SandboxConfig};
+pub use config::{system_default_paths, AccessDecider, FuseAreas, SandboxConfig, Waiter};
 pub use env::build_env;
 #[cfg(test)]
 pub(crate) use env::resolve_path_directories;

@@ -325,7 +325,21 @@ impl TcpProxy {
                 record.discard();
                 Err(e)
             }
-            LocalTarget::Other => self.check_target(&target, &mut record).await,
+            // A question waits with no deadline: the wait ends when the
+            // client closes the connection.
+            LocalTarget::Other => {
+                let checked = tokio::select! {
+                    checked = self.check_target(&target, &mut record) => Some(checked),
+                    () = crate::peer::closed(&client) => None,
+                };
+                let Some(checked) = checked else {
+                    // The question stays open; the connection makes no
+                    // event.
+                    record.discard();
+                    return Err(ProxyError::ClientGone);
+                };
+                checked
+            }
         };
         let candidates = match checked {
             Ok(c) => c,

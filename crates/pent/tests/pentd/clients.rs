@@ -23,7 +23,7 @@ mod forget;
 fn pent(rt: &Runtime, state: &Path, args: &[&str]) -> std::io::Result<Output> {
     rt.pent(args)
         .env("XDG_STATE_HOME", state)
-        .env("PENT_FILE_DEADLINE_MS", "300")
+        .env("PENT_QUESTION_LIMIT_MS", "300")
         .env("HOME", state)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -387,7 +387,7 @@ fn a_client_stops_when_pentd_does_not_reply() -> TestResult {
     let output = rt
         .pent(&["questions"])
         .env("XDG_STATE_HOME", state.path())
-        .env("PENT_FILE_DEADLINE_MS", "300")
+        .env("PENT_QUESTION_LIMIT_MS", "300")
         .env("HOME", state.path())
         .env("PENT_REPLY_WAIT_MS", "200")
         .stderr(Stdio::piped())

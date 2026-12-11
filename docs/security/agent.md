@@ -83,8 +83,8 @@ and it can read each refusal of its run. It wants to:
 
 - **A restart of pentd** gives the run a new session, and pentd no longer
   knows the old codes. A deny or a skip of an old code then fails with
-  `unknown_question`. The access of that question got its refusal at the
-  deadline already.
+  `unknown_question`. The access of that question got its refusal when the
+  old pentd stopped.
 - **The two lists can differ.** pentd can drop an event when the queue of
   the session is full (RN-13), so `pent denials` outside the sandbox can
   miss a refusal that the agent sees.

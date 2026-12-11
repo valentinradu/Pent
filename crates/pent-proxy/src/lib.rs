@@ -76,6 +76,7 @@ mod error;
 mod filter;
 mod inspect;
 mod netaddr;
+mod peer;
 mod proxy;
 mod server;
 mod state;

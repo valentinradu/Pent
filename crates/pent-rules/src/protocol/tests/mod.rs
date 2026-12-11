@@ -44,7 +44,7 @@ fn ask() -> Ask {
             },
         ],
         asked: Timestamp(1_795_348_800_123),
-        deadline: deadline(120),
+        deadline: Some(deadline(120)),
     }
 }
 

@@ -7,13 +7,12 @@ use super::*;
 // The decider of a domain that the allowlist does not hold
 // ========================================================================
 
-/// A decider that gives one decision and keeps each name and deadline
-/// that it got.
+/// A decider that gives one decision and keeps each name that it got.
 #[derive(Debug)]
 struct FixedDecider {
     decision: crate::DomainVerdict,
     known: Option<crate::DomainVerdict>,
-    asked: std::sync::Mutex<Vec<(String, Duration)>>,
+    asked: std::sync::Mutex<Vec<String>>,
 }
 
 impl FixedDecider {
@@ -33,7 +32,7 @@ impl FixedDecider {
         })
     }
 
-    fn asked(&self) -> Vec<(String, Duration)> {
+    fn asked(&self) -> Vec<String> {
         self.asked.lock().unwrap().clone()
     }
 }
@@ -43,15 +42,8 @@ impl crate::DomainDecider for FixedDecider {
         self.known
     }
 
-    fn decide<'a>(
-        &'a self,
-        name: &'a pent_rules::DomainName,
-        deadline: Duration,
-    ) -> crate::DecisionFuture<'a> {
-        self.asked
-            .lock()
-            .unwrap()
-            .push((name.to_string(), deadline));
+    fn decide<'a>(&'a self, name: &'a pent_rules::DomainName) -> crate::DecisionFuture<'a> {
+        self.asked.lock().unwrap().push(name.to_string());
         Box::pin(std::future::ready(self.decision))
     }
 }
@@ -85,10 +77,7 @@ async fn a_name_off_the_allowlist_waits_for_the_decider() {
         matches!(result, Err(ProxyError::DomainBlocked { .. })),
         "{result:?}"
     );
-    assert_eq!(
-        deny.asked(),
-        vec![("new.invalid".to_string(), pent_rules::PROXY_DEADLINE)]
-    );
+    assert_eq!(deny.asked(), vec!["new.invalid".to_string()]);
 
     let allow = FixedDecider::new(Decision::Allow);
     let proxy = decided_proxy(&[], &allow);

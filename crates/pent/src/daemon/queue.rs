@@ -18,8 +18,8 @@
 //!   the target has the kind of the access and covers it.
 //! - **One run has at most [`MAX_OPEN_PER_SESSION`] open questions.** An
 //!   index finds the same access again without a scan.
-//! - **The deadline is the work of `pent run`:** the access gets the error
-//!   of a refusal there, and the question stays open here. A late answer
+//! - **The wait is the work of `pent run`:** a question has no deadline,
+//!   and when the program stops to wait, the question stays open here. A late answer
 //!   with the scope `remember` becomes a rule.
 //! - **A question of a session that ended** stays open for [`ORPHAN_TTL`],
 //!   so a late answer still becomes a rule. Then the queue drops it.

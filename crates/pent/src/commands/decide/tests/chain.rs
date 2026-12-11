@@ -130,13 +130,13 @@ fn a_question_of_the_supervisor_ends_with_a_deny_when_the_runtime_stops() {
             Some(session),
         )),
         runtime: runtime.handle().clone(),
-        file_deadline: pent_rules::FILE_DEADLINE,
+        limit: None,
     };
     let worker = std::thread::spawn(move || {
         sandbox.decide(
             &Caller::named("cargo"),
             Request::UnixSocket(path("/run/x.sock")),
-            Duration::from_secs(60),
+            &pent_sandbox::Waiter::patient(),
         )
     });
     std::thread::sleep(Duration::from_millis(300));
@@ -144,7 +144,7 @@ fn a_question_of_the_supervisor_ends_with_a_deny_when_the_runtime_stops() {
     let decision = worker.join();
     drop(theirs);
     assert!(
-        matches!(decision, Ok(Decision::Deny)),
+        matches!(decision, Ok(Some(Decision::Deny))),
         "the worker must end with a deny: {decision:?}"
     );
 }
@@ -330,11 +330,7 @@ async fn without_pentd_an_open_access_is_a_refusal_of_the_base() {
     let chain = Decider::new(set(vec![]), set(vec![]), classes(), None);
     assert_eq!(
         chain
-            .decide(
-                &Caller::named("curl"),
-                domain("c.org"),
-                pent_rules::PROXY_DEADLINE
-            )
+            .decide(&Caller::named("curl"), domain("c.org"), None)
             .await,
         DecidedBy::Base(Decision::Deny)
     );

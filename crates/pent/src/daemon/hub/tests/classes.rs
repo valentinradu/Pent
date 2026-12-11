@@ -40,7 +40,7 @@ async fn each_run_reads_the_classes_again() {
         class: Class::Normal,
         menu: vec![],
         asked: Timestamp(0),
-        deadline: pent_rules::Deadline::new(pent_rules::FILE_DEADLINE).unwrap(),
+        deadline: None,
     };
     hub.handle(&mut role, &session, Message::Ask(request)).await;
     assert!(matches!(
@@ -105,7 +105,7 @@ async fn a_session_classifies_with_its_own_home_too() {
                 class: Class::Normal,
                 menu: vec![],
                 asked: Timestamp(0),
-                deadline: pent_rules::Deadline::new(pent_rules::FILE_DEADLINE).unwrap(),
+                deadline: None,
             };
             hub.handle(&mut role, &session, Message::Ask(ask)).await;
             messages(&mut rx)

@@ -88,7 +88,7 @@ fn the_agent_can_deny_and_skip_but_never_allow() -> TestResult {
             AGENT_SCRIPT,
         ])
         .env("XDG_RUNTIME_DIR", rt.xdg())
-        .env("PENT_FILE_DEADLINE_MS", "300")
+        .env("PENT_QUESTION_LIMIT_MS", "300")
         .env("P", PENT)
         .env("A", &a)
         .env("B", &b)

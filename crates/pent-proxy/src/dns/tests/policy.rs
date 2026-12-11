@@ -111,7 +111,7 @@ async fn test_dns_query_empty_allowlist_blocks_all() {
 #[derive(Debug)]
 struct CountingDecider {
     verdict: crate::DomainVerdict,
-    calls: std::sync::Mutex<Vec<(String, Duration)>>,
+    calls: std::sync::Mutex<Vec<String>>,
 }
 
 impl crate::DomainDecider for CountingDecider {
@@ -119,21 +119,14 @@ impl crate::DomainDecider for CountingDecider {
         None
     }
 
-    fn decide<'a>(
-        &'a self,
-        name: &'a pent_rules::DomainName,
-        deadline: Duration,
-    ) -> crate::DecisionFuture<'a> {
-        self.calls
-            .lock()
-            .unwrap()
-            .push((name.to_string(), deadline));
+    fn decide<'a>(&'a self, name: &'a pent_rules::DomainName) -> crate::DecisionFuture<'a> {
+        self.calls.lock().unwrap().push(name.to_string());
         Box::pin(std::future::ready(self.verdict))
     }
 }
 
-/// A decider that knows nothing and holds each question until its
-/// deadline, as a human who does not answer.
+/// A decider that knows nothing and holds each question, as a human who
+/// does not answer.
 #[derive(Debug)]
 struct SilentDecider {
     calls: std::sync::atomic::AtomicUsize,
@@ -144,16 +137,9 @@ impl crate::DomainDecider for SilentDecider {
         None
     }
 
-    fn decide<'a>(
-        &'a self,
-        _name: &'a pent_rules::DomainName,
-        deadline: Duration,
-    ) -> crate::DecisionFuture<'a> {
+    fn decide<'a>(&'a self, _name: &'a pent_rules::DomainName) -> crate::DecisionFuture<'a> {
         self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        Box::pin(async move {
-            tokio::time::sleep(deadline).await;
-            crate::DomainVerdict::Deadline
-        })
+        Box::pin(std::future::pending())
     }
 }
 
@@ -242,8 +228,8 @@ fn decided_server(
 }
 
 /// Nothing goes upstream before an "allow": a "deny" gets REFUSED, the
-/// deadline gets SERVFAIL, and the upstream sees no query in both
-/// cases. The decider gets the DNS deadline.
+/// limit of a test gets SERVFAIL, and the upstream sees no query in both
+/// cases.
 #[tokio::test]
 async fn a_name_off_the_allowlist_goes_upstream_only_after_an_allow() {
     use crate::DomainVerdict;
@@ -259,7 +245,7 @@ async fn a_name_off_the_allowlist_goes_upstream_only_after_an_allow() {
         assert_eq!(rcode_of(&response), code, "{verdict:?}");
         assert_eq!(
             decider.calls.lock().unwrap().clone(),
-            vec![("asked.example".to_string(), pent_rules::DNS_DEADLINE)]
+            vec!["asked.example".to_string()]
         );
     }
     assert_eq!(count.load(Ordering::SeqCst), 0, "a query went upstream");

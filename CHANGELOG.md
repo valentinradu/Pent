@@ -15,10 +15,10 @@ Your profiles of 0.2.x are not used: each program starts from the base.
 - **Questions during the run.** A new access waits, and you answer in
   `pent monitor` (or `pent allow ID`, `pent deny ID`). Each answer has a
   width (a file, a directory, a subtree, a domain wildcard) and a scope
-  (this run, `remember`, `remember here`). A question that nobody answers in
-  time fails like a refusal and stays open.
-- **pentd,** one daemon for each user. It holds the questions, the
-  deadlines, the writes to the rules and a notification hook (`[notify]`).
+  (this run, `remember`, `remember here`). A question has no deadline: the
+  access waits until you answer, or until the program stops to wait.
+- **pentd,** one daemon for each user. It holds the questions, the writes
+  to the rules and a notification hook (`[notify]`).
   `pent run` starts it on demand; `pent daemon` and a systemd user unit
   also start it.
 - **Files through FUSE and grafts.** FUSE covers the home directory and the
@@ -55,7 +55,13 @@ Your profiles of 0.2.x are not used: each program starts from the base.
   selected question (the process chain, the directory) are no change.
 - **Ctrl-C stops a program that waits for a question about a file.**
   Before, the program stayed until the deadline (120 s). A program that
-  catches SIGINT itself (Python, Node) still waits until the deadline.
+  catches SIGINT itself (Python, Node) still waits until the answer.
+- **No question fails at a deadline.** Before, a file, a socket or a port
+  failed after 120 s, a proxy connection after 20 s and a DNS query after
+  4 s, while you read the question. Now each access waits until you
+  answer, or until the program stops to wait: the process ends, a signal
+  ends the call, the client closes the connection, or the resolver gives
+  up.
 - **The Debian package** installs the man page of each command. It named
   the pages of removed commands, so `cargo deb` failed on a clean build.
 

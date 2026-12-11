@@ -9,8 +9,9 @@ pub enum DomainVerdict {
     Allow,
     /// Refuse the access: a rule, an answer, or no pentd.
     Deny,
-    /// The deadline came first. The access gets the error of a refusal,
-    /// and the question stays open, so a later try can get the answer.
+    /// The limit of the wait came first: only a test of `pent run` gives
+    /// a question a limit. The access gets the error of a refusal, and the
+    /// question stays open, so a later try can get the answer.
     Deadline,
     /// Too many questions wait already (see
     /// `SharedState::question_limit`). The access gets the error of a
@@ -26,16 +27,14 @@ pub type DecisionFuture<'a> =
 /// query or a connection.
 ///
 /// `pent run` gives its chain of deciders, which can ask pentd. The proxy
-/// waits for the decision, and the decider keeps to `deadline`.
+/// waits for the decision with no deadline: a client that stops to wait
+/// closes its connection, or sends its query again.
 pub trait DomainDecider: Send + Sync + std::fmt::Debug {
     /// The decision about `name` with no question (a rule, a flag, an
     /// answer of this run), or `None` when only a question can decide it.
     fn known(&self, name: &pent_rules::DomainName) -> Option<DomainVerdict>;
 
-    /// Decide an access to `name`, and wait at most `deadline`.
-    fn decide<'a>(
-        &'a self,
-        name: &'a pent_rules::DomainName,
-        deadline: std::time::Duration,
-    ) -> DecisionFuture<'a>;
+    /// Decide an access to `name`. The future waits until the answer; a
+    /// drop of the future stops the wait, and the question stays open.
+    fn decide<'a>(&'a self, name: &'a pent_rules::DomainName) -> DecisionFuture<'a>;
 }

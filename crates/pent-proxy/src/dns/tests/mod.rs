@@ -15,6 +15,7 @@ mod policy;
 mod protocol;
 mod serve;
 mod upstream;
+mod wait;
 mod wire;
 
 async fn udp_bind_or_skip(addr: &str) -> Option<tokio::net::UdpSocket> {

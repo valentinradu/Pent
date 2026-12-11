@@ -29,7 +29,7 @@ fn a_file_in_the_home_asks_and_the_answer_decides() -> TestResult {
         .command(&["run", "-w", "--key", "files", "--", "sh", "-c", &script])
         .env("XDG_RUNTIME_DIR", rt.xdg())
         // The test answers, so the question must wait for it.
-        .env("PENT_FILE_DEADLINE_MS", "60000")
+        .env("PENT_QUESTION_LIMIT_MS", "60000")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()?;

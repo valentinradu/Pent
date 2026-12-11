@@ -149,8 +149,8 @@ impl crate::AccessDecider for FakeDecider {
         &self,
         caller: &crate::Caller,
         request: pent_rules::Request,
-        _deadline: std::time::Duration,
-    ) -> pent_rules::Decision {
+        _waiter: &crate::Waiter<'_>,
+    ) -> Option<pent_rules::Decision> {
         let decision = if self.allow.contains(&request) {
             pent_rules::Decision::Allow
         } else {
@@ -164,7 +164,7 @@ impl crate::AccessDecider for FakeDecider {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push((caller.name().to_string(), request));
-        decision
+        Some(decision)
     }
 
     fn hidden(&self, path: &Path) -> bool {
@@ -202,13 +202,13 @@ impl crate::AccessDecider for FakeDecider {
         &self,
         caller: &crate::Caller,
         request: pent_rules::Request,
-        deadline: std::time::Duration,
-    ) -> (pent_rules::Decision, Option<pent_rules::Target>) {
+        waiter: &crate::Waiter<'_>,
+    ) -> Option<(pent_rules::Decision, Option<pent_rules::Target>)> {
         let target = self
             .targets
             .iter()
             .find(|(r, _)| *r == request)
             .map(|(_, t)| t.clone());
-        (self.decide(caller, request, deadline), target)
+        self.decide(caller, request, waiter).map(|d| (d, target))
     }
 }

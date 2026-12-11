@@ -4,7 +4,7 @@
 use super::*;
 
 /// A decider that knows no rule and holds each question until the test
-/// lets it go, or for at most 30 s.
+/// lets it go, until the caller is gone, or for at most 30 s.
 #[derive(Debug, Default)]
 struct Held {
     done: std::sync::atomic::AtomicBool,
@@ -19,13 +19,16 @@ impl crate::AccessDecider for Held {
         &self,
         _caller: &crate::Caller,
         _request: pent_rules::Request,
-        _deadline: Duration,
-    ) -> pent_rules::Decision {
+        waiter: &crate::Waiter<'_>,
+    ) -> Option<pent_rules::Decision> {
         let start = std::time::Instant::now();
         while !self.done.load(Ordering::Acquire) && start.elapsed() < Duration::from_secs(30) {
+            if waiter.gone() {
+                return None;
+            }
             std::thread::sleep(Duration::from_millis(10));
         }
-        pent_rules::Decision::Allow
+        Some(pent_rules::Decision::Allow)
     }
 
     fn normal_write(&self, _path: &Path) -> bool {
@@ -101,9 +104,10 @@ impl Drop for CleanUp {
 
 /// A process that waits in a FUSE request stays there after a signal
 /// killed it, until the server replies, and `fuser` answers no interrupt.
-/// The worker of the request thus checks its caller: when the caller is
-/// gone, the request ends with `EINTR` at once, and the question does
-/// not hold the program until its deadline (`FILE_DEADLINE`, 120 s).
+/// A question has no deadline, so the decider checks the caller through
+/// the waiter of the request: when the caller is gone, the request ends
+/// with `EINTR` at once, and the question does not hold the program until
+/// the answer.
 #[test]
 fn a_question_stops_to_wait_when_its_caller_is_gone() -> TestResult {
     let Some(sleep) = crate::find_in_path("sleep", &std::env::var("PATH").unwrap_or_default())
@@ -159,47 +163,5 @@ fn a_caller_with_no_pid_waits_for_its_decision() -> TestResult {
     let result = rx.recv_timeout(Duration::from_secs(5));
     assert!(matches!(result, Ok(Ok(()))), "the request gave {result:?}");
     assert!(area.join("f").exists(), "the allow did not make the file");
-    Ok(())
-}
-
-/// A decider whose rules allow each access. Its `decide` is slow, so a
-/// worker that waits for it in a thread checks the caller first.
-#[derive(Debug)]
-struct AllowAll;
-
-impl crate::AccessDecider for AllowAll {
-    fn known(&self, _request: &pent_rules::Request) -> Option<pent_rules::Decision> {
-        Some(pent_rules::Decision::Allow)
-    }
-
-    fn decide(
-        &self,
-        _caller: &crate::Caller,
-        _request: pent_rules::Request,
-        _deadline: Duration,
-    ) -> pent_rules::Decision {
-        std::thread::sleep(Duration::from_millis(300));
-        pent_rules::Decision::Allow
-    }
-
-    fn normal_write(&self, _path: &Path) -> bool {
-        true
-    }
-}
-
-/// A decision that a rule knows needs no question, no thread and no
-/// check of the caller: the request of a caller that pent cannot see is
-/// still allowed at once.
-#[test]
-fn a_known_decision_needs_no_live_caller() -> TestResult {
-    let (_tmp, area, tree) = tree_with(Arc::new(AllowAll))?;
-    // A PID above the limit of the kernel names no task.
-    let pid_max: u32 = std::fs::read_to_string("/proc/sys/kernel/pid_max")?
-        .trim()
-        .parse()?;
-    let rx = create_in_thread(&tree, pid_max, "f");
-    let result = rx.recv_timeout(Duration::from_secs(5));
-    assert!(matches!(result, Ok(Ok(()))), "the request gave {result:?}");
-    assert!(area.join("f").exists(), "the rule did not make the file");
     Ok(())
 }

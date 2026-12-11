@@ -22,6 +22,7 @@ mod flags;
 mod grants;
 mod questions;
 mod sandbox;
+mod wait;
 
 fn key() -> RuleKey {
     "cargo".parse().unwrap()

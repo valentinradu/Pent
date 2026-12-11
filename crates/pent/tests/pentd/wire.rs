@@ -6,8 +6,8 @@ use std::num::NonZeroU16;
 use std::os::unix::net::UnixStream;
 
 use pent_rules::{
-    Ask, Class, Deadline, FileKind, Hold, Message, PathWidth, QuestionId, Request, RulePath,
-    SessionId, Target, Timestamp, FILE_DEADLINE,
+    Ask, Class, FileKind, Hold, Message, PathWidth, QuestionId, Request, RulePath, SessionId,
+    Target, Timestamp,
 };
 
 use crate::common;
@@ -102,7 +102,7 @@ pub(crate) fn port_ask(port: u16) -> Result<Ask, common::e2e::BoxError> {
         class: Class::Normal,
         menu: vec![Target::Localhost(port)],
         asked: Timestamp(0),
-        deadline: Deadline::new(FILE_DEADLINE)?,
+        deadline: None,
     })
 }
 

@@ -12,11 +12,7 @@ impl DomainDecider for NeverDecider {
         (name.to_string() == "known.example").then_some(DomainVerdict::Deny)
     }
 
-    fn decide<'a>(
-        &'a self,
-        _name: &'a pent_rules::DomainName,
-        _deadline: std::time::Duration,
-    ) -> DecisionFuture<'a> {
+    fn decide<'a>(&'a self, _name: &'a pent_rules::DomainName) -> DecisionFuture<'a> {
         Box::pin(std::future::pending())
     }
 }
@@ -51,14 +47,10 @@ async fn the_questions_that_wait_have_one_shared_limit() -> std::result::Result<
     })
     .await;
     assert!(started.is_ok(), "the first access took no slot");
-    let second = state
-        .decide_domain(&second, std::time::Duration::from_secs(60))
-        .await;
+    let second = state.decide_domain(&second).await;
     assert_eq!(second, DomainVerdict::Busy);
     assert!(!state.permits_connection(&third).await);
-    let known = state
-        .decide_domain(&known, std::time::Duration::from_secs(60))
-        .await;
+    let known = state.decide_domain(&known).await;
     assert_eq!(known, DomainVerdict::Deny);
     assert!(state.permits_connection(&listed).await);
     waiting.abort();

@@ -108,7 +108,7 @@ async fn the_deny_of_the_agent_names_the_exact_target() {
         class: Class::Normal,
         menu: vec![],
         asked: Timestamp(0),
-        deadline: pent_rules::Deadline::new(pent_rules::FILE_DEADLINE).unwrap(),
+        deadline: None,
     };
     hub.handle(&mut role, &session, Message::Ask(ask)).await;
     let question = messages(&mut rx)

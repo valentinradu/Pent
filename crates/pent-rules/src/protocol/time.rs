@@ -5,19 +5,10 @@ use std::time::{Duration, SystemTime};
 
 use serde::{Deserialize, Serialize};
 
-/// The longest deadline of a question. The longest deadline of the design is
-/// 120 s (section 7), so this limit leaves room and stays far from an
-/// overflow of `Instant`.
+/// The longest deadline of a question. An access waits with no deadline
+/// (see the design, section 7); only a test gives one, so this limit stays
+/// far from an overflow of `Instant`.
 pub const MAX_DEADLINE: Duration = Duration::from_secs(600);
-
-/// The deadline of a file access, a Unix socket and a port on localhost.
-pub const FILE_DEADLINE: Duration = Duration::from_secs(120);
-
-/// The deadline of a connection through the proxy.
-pub const PROXY_DEADLINE: Duration = Duration::from_secs(20);
-
-/// The deadline of a DNS query. glibc waits 5 s, so pent answers before.
-pub const DNS_DEADLINE: Duration = Duration::from_secs(4);
 
 /// A deadline is longer than [`MAX_DEADLINE`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]

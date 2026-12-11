@@ -28,7 +28,7 @@ the program runs. The answer is the rule, and pent keeps it for the next run.
             pent run (one for each session)                pentd (one for each user)
  ┌──────────────────────────────────────────────┐   ┌──────────────────────────────┐
  │ namespaces, Landlock, seccomp                │   │ the queue of questions       │
- │ FUSE server + graft helper  (files)          │◄─►│ the deadlines                │
+ │ FUSE server + graft helper  (files)          │◄─►│ the open questions           │
  │ supervisor of connect(2)    (sockets, ports) │   │ the advisor (on a server)    │
  │ proxy and DNS               (network)        │   │ the writes to the rules      │
  │ lookups in the rules        (fast path)      │   │ the notification hook        │
@@ -40,7 +40,7 @@ the program runs. The answer is the rule, and pent keeps it for the next run.
 
 - **`pent run` holds the fast path.** It reads the rules itself and talks to
   pentd only when no rule answers.
-- **pentd holds the decisions:** the questions, the deadlines, the advisor,
+- **pentd holds the decisions:** the questions, the advisor,
   the writes to the rules and the notification hook. It does no sandboxing.
 - **If pentd fails,** each access that waits gets the error of a refusal.
   The rules still apply.
@@ -110,7 +110,7 @@ access (open, exec, create, listing), not at a lookup.
 
 ### 5.2 The five kinds of access
 
-| Kind | The program does | No answer yet | After "deny", or at the deadline |
+| Kind | The program does | No answer yet | After "deny" |
 |---|---|---|---|
 | **See** | `stat`, a check of a name that it knows | free: the truth | — |
 | **List** | `readdir`: learn names that it does not know | question | `EACCES` |
@@ -180,11 +180,13 @@ sends no name upstream before an "allow".
 
 - **The question is at the name:** "may claude reach `api.example.com`?".
   After an "allow", pent resolves the name and answers.
-- **At about 4 s** pent answers `SERVFAIL`, because glibc waits 5 s. The
-  question stays open. **After a "deny"** pent answers `REFUSED`, never
-  `NXDOMAIN` for a name that exists.
+- **No deadline.** The query gets no reply until the answer. The resolver
+  of the program sends it again or gives up on its own timeout, and a try
+  after the answer gets it. **After a "deny"** pent answers `REFUSED`,
+  never `NXDOMAIN` for a name that exists.
 - **A proxy-aware client** (`HTTPS_PROXY`) sends the name to the proxy. That
-  question has a deadline of 20 s.
+  question waits until the answer, or until the client closes the
+  connection.
 - **The width** is the exact name or a wildcard such as `*.example.com`. A
   wildcard stops at a public suffix (`psl.rs`), so `*.com` is not possible.
 
@@ -200,8 +202,9 @@ The supervisor traps `connect(2)`, `sendto(2)`, `sendmsg(2)` and
 to `/run/user/1000/docker.sock`?", or "...to `localhost:5432`?". It makes
 each allowed connection itself and gives the socket to the program.
 
-- **After a "deny", or at the deadline (120 s):** `EACCES` for a socket,
-  `ECONNREFUSED` for a port.
+- **The call waits until the answer,** or until a signal or the end of the
+  task ends it. **After a "deny":** `EACCES` for a socket, `ECONNREFUSED`
+  for a port.
 - **Strong sockets are sensitive.** `ESCAPE_SOCKETS`, `RESOLVER_SOCKETS`,
   `HOME_AGENT_SOCKETS` (Docker, D-Bus, `nscd`, `systemd-resolved`,
   Tailscale, `ssh-agent`, `gpg-agent`) and `CONTROL_PORTS` (for example the
@@ -217,15 +220,15 @@ Each layer answers `allow`, `deny` or `skip` (the next layer decides).
 | 2. The flags of `pent run`, then the rules | yes | yes | yes |
 | 3. The agent, through `agent.sock` | **no** | yes | yes |
 | 4. The human, in `pent monitor` | yes | yes | — |
-| The deadline | — | yes | — |
 
 - **An answer has a width and a scope.** The width: the exact path, the
   parent directory, a subtree, a domain wildcard. The scope: this run,
   `remember`, or `remember here` (section 12).
-- **The deadlines:** 120 s for a file, a Unix socket or a port; 20 s for a
-  proxy connection; about 4 s for a DNS query. Then the access gets the
-  error of a refusal, and the question stays open. A late answer becomes a
-  rule for the next run.
+- **No deadline.** An access waits until the answer, or until the program
+  stops to wait: the process ends, a signal ends the call, the client closes
+  its connection, or the resolver gives up. The question then stays open,
+  and a late answer applies to the next access, or becomes a rule for the
+  next run.
 - **One question for a group.** An access inside a width that waits already
   waits for the same question.
 - **The flags are answers in advance** for one run, not rules: `-w`,
@@ -413,9 +416,9 @@ rounds:
 
 ## 15. Limits
 
-- **The clock does not stop.** A question waits on the real clock, and the
-  program can reach its own timeout. The deadlines and the flags make this
-  rare.
+- **The clock of the program does not stop.** A question waits with no
+  deadline, but the program can reach its own timeout (a resolver, a
+  client with a connect timeout). The flags and the rules make this rare.
 - **The metadata of a guessed name.** A program learns the existence, the
   size and the dates of a path whose name it guesses.
 - **Interpreters.** For `python3 script.py`, the program that makes the

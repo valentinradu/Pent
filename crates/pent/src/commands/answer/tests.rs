@@ -2,9 +2,7 @@ use super::agent::*;
 use pent_rules::AgentReply;
 use std::num::NonZeroU16;
 
-use pent_rules::{
-    Deadline, Event, FileKind, PathWidth, RulePath, Sensitive, Target, FILE_DEADLINE,
-};
+use pent_rules::{Event, FileKind, PathWidth, RulePath, Sensitive, Target};
 
 use super::*;
 
@@ -135,7 +133,7 @@ fn question(class: Class) -> Question {
                 },
             ],
             asked: Timestamp(1_795_348_800_000),
-            deadline: Deadline::new(FILE_DEADLINE).unwrap(),
+            deadline: None,
         },
     }
 }

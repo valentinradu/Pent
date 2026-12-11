@@ -126,7 +126,7 @@ async fn an_open_question_takes_a_later_context_and_the_watchers_get_it() {
         class: Class::Normal,
         menu: vec![],
         asked: Timestamp(0),
-        deadline: pent_rules::Deadline::new(pent_rules::FILE_DEADLINE).unwrap(),
+        deadline: None,
     };
     hub.handle(&mut role, &session, Message::Ask(ask("/w")))
         .await;

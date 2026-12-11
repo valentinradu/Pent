@@ -150,9 +150,10 @@ impl DnsServer {
         // nothing goes upstream before the policy permits the name.
         //
         // A refusal is REFUSED, never NXDOMAIN: pent never says that a name
-        // that exists does not exist. At the deadline of a question the
-        // answer is SERVFAIL ("cannot answer now"), and the question stays
-        // open, so a later try can get the answer.
+        // that exists does not exist. A question has no deadline: the query
+        // waits for the answer, and the resolver of the client sends it
+        // again or stops on its own timeout. The question stays open, so a
+        // later try gets the answer.
         let name = match question.name.parse::<DomainName>() {
             Ok(name) => name,
             Err(_) => {
@@ -163,10 +164,7 @@ impl DnsServer {
                 return Ok(respond(rcode::REFUSED));
             }
         };
-        let verdict = self
-            .state
-            .decide_domain(&name, pent_rules::DNS_DEADLINE)
-            .await;
+        let verdict = self.state.decide_domain(&name).await;
         // The server forwards the text of the name that it checked.
         let name = String::from(name);
         match verdict {
@@ -175,6 +173,7 @@ impl DnsServer {
                 self.emit_dns(name, type_name, Outcome::Denied);
                 return Ok(respond(rcode::REFUSED));
             }
+            // Only a test gives a question a limit.
             crate::DomainVerdict::Deadline => {
                 self.emit_dns(name, type_name, Outcome::Denied);
                 return Ok(respond(rcode::SERVFAIL));

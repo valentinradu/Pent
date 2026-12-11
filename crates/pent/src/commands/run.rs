@@ -133,7 +133,7 @@ pub(crate) async fn run(args: RunArgs, cwd: PathBuf) -> Result<(), CliError> {
     let sandbox_decider = std::sync::Arc::new(SandboxDecider {
         decider: std::sync::Arc::clone(&decider),
         runtime: tokio::runtime::Handle::current(),
-        file_deadline: crate::commands::decide::file_deadline(),
+        limit: crate::commands::decide::question_limit(),
     });
     if !blocks_localhost(decision) {
         sandbox_cfg.decider = Some(sandbox_decider.clone());
@@ -168,7 +168,10 @@ async fn start_run_proxy(
         domains,
         localhost_ports.clone(),
         channels,
-        Arc::new(ProxyDecider(Arc::clone(&start.decider))),
+        Arc::new(ProxyDecider {
+            decider: Arc::clone(&start.decider),
+            limit: crate::commands::decide::question_limit(),
+        }),
     )
     .await
 }

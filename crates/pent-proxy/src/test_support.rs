@@ -101,3 +101,59 @@ impl Rng {
         self.below(n) == 0
     }
 }
+
+/// A decider that knows nothing and holds each question until the test
+/// opens it. It counts the questions and the waits that stopped.
+#[derive(Debug, Default)]
+pub(crate) struct Gate {
+    /// The questions.
+    pub(crate) calls: std::sync::atomic::AtomicUsize,
+    /// The waits that ended with no verdict: the server dropped them.
+    pub(crate) dropped: std::sync::atomic::AtomicUsize,
+    /// When true, each question gets an allow.
+    pub(crate) open: std::sync::atomic::AtomicBool,
+}
+
+/// Counts a wait of a [`Gate`] that ends with no verdict.
+struct Stopped<'a>(&'a Gate, bool);
+
+impl Drop for Stopped<'_> {
+    fn drop(&mut self) {
+        if !self.1 {
+            self.0
+                .dropped
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+}
+
+impl crate::DomainDecider for Gate {
+    fn known(&self, _name: &pent_rules::DomainName) -> Option<crate::DomainVerdict> {
+        None
+    }
+
+    fn decide<'a>(&'a self, _name: &'a pent_rules::DomainName) -> crate::DecisionFuture<'a> {
+        use std::sync::atomic::Ordering;
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        Box::pin(async move {
+            let mut stopped = Stopped(self, false);
+            while !self.open.load(Ordering::SeqCst) {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            stopped.1 = true;
+            crate::DomainVerdict::Allow
+        })
+    }
+}
+
+/// Wait until `check` is true, at most 5 s. Return the last result.
+pub(crate) async fn eventually(check: impl Fn() -> bool) -> bool {
+    let start = std::time::Instant::now();
+    while !check() {
+        if start.elapsed() > std::time::Duration::from_secs(5) {
+            return false;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    true
+}

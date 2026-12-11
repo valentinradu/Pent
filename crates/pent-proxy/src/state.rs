@@ -132,20 +132,16 @@ impl SharedState {
         })
     }
 
-    /// Decide whether the policy permits a connection to `domain` within
-    /// [`pent_rules::PROXY_DEADLINE`]. See [`SharedState::decide_domain`].
+    /// Decide whether the policy permits a connection to `domain`. See
+    /// [`SharedState::decide_domain`].
     pub async fn permits_connection(&self, domain: &DomainName) -> bool {
-        self.decide_domain(domain, pent_rules::PROXY_DEADLINE).await == DomainVerdict::Allow
+        self.decide_domain(domain).await == DomainVerdict::Allow
     }
 
     /// Decide an access to `name`. The allowlist permits it, else the
-    /// decider decides within `deadline`. Without a decider, a domain off
+    /// decider decides, with no deadline. Without a decider, a domain off
     /// the allowlist gets `Deny`.
-    pub async fn decide_domain(
-        &self,
-        name: &DomainName,
-        deadline: std::time::Duration,
-    ) -> DomainVerdict {
+    pub async fn decide_domain(&self, name: &DomainName) -> DomainVerdict {
         if self.allows(name) {
             return DomainVerdict::Allow;
         }
@@ -160,7 +156,7 @@ impl SharedState {
         let Ok(_slot) = Arc::clone(&self.questions).try_acquire_owned() else {
             return DomainVerdict::Busy;
         };
-        decider.decide(name, deadline).await
+        decider.decide(name).await
     }
 
     /// Return true if the policy permits `name` with no question: the

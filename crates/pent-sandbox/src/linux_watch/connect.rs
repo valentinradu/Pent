@@ -240,16 +240,20 @@ impl Supervisor {
                     crate::linux_procfacts::ProcRoot::Host,
                     process.pid,
                 );
-                let decision = decider.decide(
+                // The question waits until the answer, or until the call
+                // ends: a signal or the end of the task makes the
+                // notification invalid.
+                let gone = || !notif_id_valid(listener, id);
+                let decided = decider.decide(
                     &caller,
                     Request::UnixSocket(canonical),
-                    pent_rules::FILE_DEADLINE,
+                    &crate::Waiter::new(&gone),
                 );
                 // The task can be gone after the wait: then no connection
                 // goes to the service of the host.
-                if !notif_id_valid(listener, id) {
+                let Some(decision) = decided.filter(|_| notif_id_valid(listener, id)) else {
                     return (fail_resp(id, libc::EACCES), None);
-                }
+                };
                 let resp = match decision {
                     Decision::Allow => match connect() {
                         Ok(fd) => give_resp(listener, id, &fd, sockfd, flags.cloexec, 0),

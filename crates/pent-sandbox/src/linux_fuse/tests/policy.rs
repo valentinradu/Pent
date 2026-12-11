@@ -17,9 +17,9 @@ impl crate::AccessDecider for AllNormal {
         &self,
         _caller: &crate::Caller,
         _request: pent_rules::Request,
-        _deadline: std::time::Duration,
-    ) -> pent_rules::Decision {
-        pent_rules::Decision::Deny
+        _waiter: &crate::Waiter<'_>,
+    ) -> Option<pent_rules::Decision> {
+        Some(pent_rules::Decision::Deny)
     }
 
     fn normal_write(&self, _path: &Path) -> bool {
@@ -229,13 +229,13 @@ impl crate::AccessDecider for OneFile {
         &self,
         _caller: &crate::Caller,
         request: pent_rules::Request,
-        _deadline: std::time::Duration,
-    ) -> pent_rules::Decision {
+        _waiter: &crate::Waiter<'_>,
+    ) -> Option<pent_rules::Decision> {
         if let pent_rules::Request::File { path, .. } = &request {
             lock(&self.asked).push(path.as_path().to_path_buf());
         }
-        // No answer for any other path: the deadline gives a deny.
-        self.known(&request).unwrap_or(pent_rules::Decision::Deny)
+        // No answer for any other path: a deny.
+        Some(self.known(&request).unwrap_or(pent_rules::Decision::Deny))
     }
 
     fn normal_write(&self, path: &Path) -> bool {
@@ -333,9 +333,9 @@ impl crate::AccessDecider for NameArea {
         &self,
         _caller: &crate::Caller,
         _request: pent_rules::Request,
-        _deadline: std::time::Duration,
-    ) -> pent_rules::Decision {
-        pent_rules::Decision::Allow
+        _waiter: &crate::Waiter<'_>,
+    ) -> Option<pent_rules::Decision> {
+        Some(pent_rules::Decision::Allow)
     }
 
     fn normal_write(&self, _path: &Path) -> bool {

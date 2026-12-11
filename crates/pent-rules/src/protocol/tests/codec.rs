@@ -111,6 +111,15 @@ fn the_form_of_a_line_is_stable() -> Result<(), ProtocolError> {
     let line = Message::Ask(ask()).encode_line()?;
     assert!(line.contains("\"asked\":1795348800123,"), "{line}");
     assert!(line.contains("\"deadline\":120000}"), "{line}");
+    // An access with no deadline sends no field, and the line decodes to
+    // the same ask.
+    let patient = Message::Ask(Ask {
+        deadline: None,
+        ..ask()
+    });
+    let line = patient.encode_line()?;
+    assert!(!line.contains("deadline"), "{line}");
+    assert_eq!(Message::decode_line(&line)?, patient);
     Ok(())
 }
 

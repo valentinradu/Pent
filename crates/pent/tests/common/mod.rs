@@ -158,7 +158,7 @@ impl Xdg {
             .env("XDG_STATE_HOME", &self.state)
             .env_remove("PENT_LOG")
             // A refused file asks; see `e2e::TestEnv`.
-            .env("PENT_FILE_DEADLINE_MS", "300")
+            .env("PENT_QUESTION_LIMIT_MS", "300")
     }
 
     /// Write the allow rules `targets` as the rule file of `key`. See

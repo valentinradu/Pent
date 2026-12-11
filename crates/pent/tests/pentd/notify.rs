@@ -32,7 +32,7 @@ impl Hooked {
                     .env("HOME", home.path())
                     .env("XDG_CONFIG_HOME", home.path().join("config"))
                     .env("XDG_STATE_HOME", home.path().join("state"))
-                    .env("PENT_FILE_DEADLINE_MS", "300")
+                    .env("PENT_QUESTION_LIMIT_MS", "300")
                     .env("PENT_TEST_MARK", "inherited")
                     .spawn()?,
             ),

@@ -74,9 +74,7 @@ pub use notes::{
 pub use question::{Answer, Ask, MenuIndex, Question, Request, Scope, Verdict};
 pub use reject::{RejectReason, Rejected};
 pub use session::{Hold, SessionInfo};
-pub use time::{
-    Deadline, DeadlineTooLong, Timestamp, DNS_DEADLINE, FILE_DEADLINE, MAX_DEADLINE, PROXY_DEADLINE,
-};
+pub use time::{Deadline, DeadlineTooLong, Timestamp, MAX_DEADLINE};
 
 /// The version of the protocol that this code speaks.
 pub(crate) const PROTOCOL_VERSION: u32 = 2;

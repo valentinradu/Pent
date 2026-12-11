@@ -3,12 +3,48 @@
 use super::wire::FLAG_QR;
 use super::{DnsServer, UDP_BUFFER_LEN};
 use crate::{ProxyError, Result};
-use std::sync::Arc;
+use std::collections::HashSet;
+use std::net::SocketAddr;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tracing::{debug, warn};
 
 /// The time after which the server closes an idle DNS TCP connection.
 const TCP_IDLE_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The UDP queries that the server handles now, by client and bytes.
+type WaitingSet = Arc<Mutex<HashSet<(SocketAddr, Vec<u8>)>>>;
+
+/// The mark of a UDP query that the server handles. The drop removes it.
+struct Waiting {
+    set: WaitingSet,
+    key: (SocketAddr, Vec<u8>),
+}
+
+impl Waiting {
+    /// Mark the query `query` of `src`, or `None` when the same query of
+    /// the same client is in the set already.
+    fn mark(set: &WaitingSet, src: SocketAddr, query: &[u8]) -> Option<Self> {
+        let key = (src, query.to_vec());
+        let new = set
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(key.clone());
+        new.then(|| Self {
+            set: Arc::clone(set),
+            key,
+        })
+    }
+}
+
+impl Drop for Waiting {
+    fn drop(&mut self) {
+        self.set
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&self.key);
+    }
+}
 
 impl DnsServer {
     /// Start the DNS server.
@@ -40,7 +76,9 @@ impl DnsServer {
     /// obtain the actual OS-assigned port before spawning the server task.
     ///
     /// The server handles each query in its own task, with at most
-    /// `max_concurrent_queries` tasks at the same time. The tasks belong to
+    /// `max_concurrent_queries` tasks at the same time. A copy of a query
+    /// that the server handles (the same bytes from the same client) gets
+    /// no task: the reply to the first one answers it. The tasks belong to
     /// this future: when the caller drops the future, the tasks stop.
     ///
     /// # Errors
@@ -57,6 +95,7 @@ impl DnsServer {
         ));
         let mut tasks = tokio::task::JoinSet::new();
         let mut buf = vec![0u8; UDP_BUFFER_LEN];
+        let waiting = Arc::new(Mutex::new(HashSet::new()));
 
         loop {
             let (len, src) = tokio::select! {
@@ -84,6 +123,13 @@ impl DnsServer {
                 continue;
             }
 
+            // A query can wait for a question with no deadline. The
+            // resolver of the client sends the same query again on its own
+            // timeout: the copy waits with the first query, whose reply
+            // has the same ID, and takes no slot.
+            let Some(mark) = Waiting::mark(&waiting, src, &query) else {
+                continue;
+            };
             let permit = Arc::clone(&limit)
                 .acquire_owned()
                 .await
@@ -92,6 +138,7 @@ impl DnsServer {
             let socket = Arc::clone(&socket);
             tasks.spawn(async move {
                 let _permit = permit;
+                let _mark = mark;
                 let response = match worker.handle_query(&query).await {
                     Ok(response) => response,
                     Err(e) => {
@@ -187,7 +234,13 @@ impl DnsServer {
             if query.get(2).is_some_and(|flags| flags & FLAG_QR != 0) {
                 return Ok(());
             }
-            let response = match self.handle_query(&query).await {
+            // A question has no deadline: the wait ends when the client
+            // closes the connection.
+            let handled = tokio::select! {
+                handled = self.handle_query(&query) => handled,
+                () = crate::peer::closed(&stream) => return Ok(()),
+            };
+            let response = match handled {
                 Ok(response) => response,
                 Err(e) => {
                     debug!(error = %e, "DNS query handling error");
