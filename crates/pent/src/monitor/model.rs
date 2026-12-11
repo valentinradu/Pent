@@ -421,7 +421,12 @@ impl Model {
             }
             Message::Verdict(verdict) => {
                 self.remove(verdict.id);
-                self.status = Some(crate::commands::answer::verdict_text(&verdict));
+                // The monitor names a question a request.
+                let text = crate::commands::answer::verdict_text(&verdict);
+                self.status = Some(
+                    text.strip_prefix("question ")
+                        .map_or_else(|| text.clone(), |rest| format!("request {rest}")),
+                );
                 if verdict.scope.keeps_rule() && self.tab == Tab::Rules {
                     return vec![Action::LoadRules];
                 }

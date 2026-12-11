@@ -16,6 +16,13 @@ asks less.
 Use pent for a tool that you do not fully trust: a coding agent, a build
 script, a package that you just installed.
 
+![pent: pentd at the top left, a program at the top right, pent monitor at the bottom](docs/demo/demo.gif)
+
+In the demo, `ls ~` waits until the monitor allows it. Then a script tries
+to add a line to `~/.bashrc`. The monitor shows a warning, `space` opens the
+file read-only in the editor, and `d` denies the write.
+[docs/demo](docs/demo) has the script of the recording.
+
 ## A first run
 
 Open three terminals.
@@ -80,7 +87,7 @@ another.
 | Command | What pent asks |
 |---|---|
 | `pent run -- cat /etc/os-release` | Nothing: `/etc` is in the base. |
-| `pent run -- cat ~/.bashrc` | A read of a sensitive file. It shows a warning, and only an answer for that exact file opens it. |
+| `pent run -- sh -c 'echo alias ll=ls >> ~/.bashrc'` | A write of a shell start file, which runs code later. It shows a warning, and only an answer for that exact file opens it. |
 | `pent run -- curl -sI https://example.com` | The DNS query, then the connection to `example.com`. |
 | `pent run -- curl -s localhost:8000` | A port on localhost. Start `python3 -m http.server 8000` first. |
 | `pent run -- ssh-add -l` | The socket of your SSH agent, with a warning. |

@@ -82,6 +82,17 @@ fn target_text(request: &Request, home: Option<&std::path::Path>) -> String {
     }
 }
 
+/// The text of a target with the home directory as `~`, for the screen:
+/// a path below the home directory starts with `~/`.
+fn home_short(text: &str, home: Option<&std::path::Path>) -> String {
+    let safe_text = safe(text).into_owned();
+    let Some(home) = home.and_then(|h| h.to_str()) else {
+        return safe_text;
+    };
+    let below = format!(" {home}/");
+    safe_text.replacen(&below, " ~/", 1)
+}
+
 /// What the program wants, as a verb for the details.
 const fn verb(request: &Request) -> &'static str {
     match request {
@@ -290,7 +301,10 @@ fn answer_lines(model: &Model, question: &Question) -> Vec<Line<'static>> {
         .map(|(i, target)| {
             let label = if i == 0 { "width" } else { "     " };
             let mark = if i == width { "(•)" } else { "( )" };
-            let text = format!("{label}  {mark} {i} {}", safe(&target.to_string()));
+            let text = format!(
+                "{label}  {mark} {i} {}",
+                home_short(&target.to_string(), model.home())
+            );
             if i == width {
                 Line::styled(text, Style::new().add_modifier(Modifier::BOLD))
             } else {
