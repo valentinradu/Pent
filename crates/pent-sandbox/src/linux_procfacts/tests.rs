@@ -40,9 +40,11 @@ fn a_pending_kill_shows_in_the_status() {
     assert!(!kill_pending("Name:\tls\n"));
 }
 
-/// A caught signal (here SIGINT, bit 1, or SIGTERM, bit 14) that the task
-/// does not block ends the wait too: its handler runs only after the
-/// request. A blocked signal waits, and so does no signal.
+/// A caught signal that asks the task to stop (here SIGINT, bit 1, or
+/// SIGTERM, bit 14) and that the task does not block ends the wait too:
+/// its handler runs only after the request. A blocked signal waits, and so
+/// do no signal and another signal: SIGWINCH of a resize (bit 27), SIGCHLD
+/// (bit 16), SIGTSTP of Ctrl-Z (bit 19) and SIGUSR1 (bit 9).
 #[test]
 fn a_pending_signal_that_the_task_does_not_block_ends_the_wait() {
     let status = |thread: &str, process: &str, blocked: &str| {
@@ -63,11 +65,21 @@ fn a_pending_signal_that_the_task_does_not_block_ends_the_wait() {
     )));
     assert!(!signal_pending(&status(none, none, none)));
     assert!(!signal_pending("Name:\tls\n"));
+    for other in [
+        "0000000008000000",
+        "0000000000010000",
+        "0000000000080000",
+        "0000000000000200",
+    ] {
+        assert!(!signal_pending(&status(other, other, none)), "{other}");
+    }
+    assert!(signal_pending(&status("0000000000000001", none, none)));
+    assert!(signal_pending(&status("0000000000000004", none, none)));
 }
 
-/// A real task with a caught signal that waits stops to wait. A stopped
-/// task runs no handler, so its SIGUSR1 stays pending, as the signal of a
-/// task in a FUSE request does.
+/// A real task with a caught SIGINT that waits stops to wait; a caught
+/// SIGWINCH does not end it. A stopped task runs no handler, so its
+/// signals stay pending, as the signals of a task in a FUSE request do.
 #[test]
 fn a_caught_signal_of_a_real_task_ends_the_wait() -> Result<(), Box<dyn std::error::Error>> {
     let path = std::env::var("PATH").unwrap_or_default();
@@ -78,7 +90,7 @@ fn a_caught_signal_of_a_real_task_ends_the_wait() -> Result<(), Box<dyn std::err
     };
     let proc_dir = std::fs::File::open("/proc")?;
     let mut child = std::process::Command::new(sh)
-        .args(["-c", "trap : USR1; while :; do sleep 1; done"])
+        .args(["-c", "trap : INT WINCH; while :; do sleep 1; done"])
         .spawn()?;
     let pid = child.id().to_string();
     // The shell sets its trap before the loop.
@@ -87,13 +99,17 @@ fn a_caught_signal_of_a_real_task_ends_the_wait() -> Result<(), Box<dyn std::err
     let stopped = signal("-STOP")?.success();
     // The control: a stopped task with no signal waits.
     let before = task_ends(proc_dir.as_fd(), child.id());
-    let sent = signal("-USR1")?.success();
+    let resized = signal("-WINCH")?.success();
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    let after_resize = task_ends(proc_dir.as_fd(), child.id());
+    let sent = signal("-INT")?.success();
     std::thread::sleep(std::time::Duration::from_millis(100));
     let after = task_ends(proc_dir.as_fd(), child.id());
     child.kill()?;
     child.wait()?;
-    assert!(stopped && sent, "kill failed");
+    assert!(stopped && resized && sent, "kill failed");
     assert!(!before, "a stopped task with no signal ends");
+    assert!(!after_resize, "a caught SIGWINCH ends the wait");
     assert!(after, "a caught signal that waits does not end the wait");
     Ok(())
 }

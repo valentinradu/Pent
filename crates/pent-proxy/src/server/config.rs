@@ -169,8 +169,7 @@ pub enum ConfigError {
         "the most accesses that wait for questions ({questions}) must be below the limit of the {server} ({slots})"
     )]
     QuestionLimit {
-        /// The most waits: the limit of the names that wait (see
-        /// `SharedState::question_limit`) times the waits of one name.
+        /// The most accesses that wait (`MAX_WAITS`).
         questions: usize,
         /// The server: "DNS queries" or "proxy connections".
         server: &'static str,

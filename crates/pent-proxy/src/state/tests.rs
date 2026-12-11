@@ -60,41 +60,39 @@ async fn the_questions_that_wait_have_one_shared_limit() -> std::result::Result<
     Ok(())
 }
 
-/// A resolver can send each try of one name with a new ID (Go). The
-/// waits for one name share one slot, so the tries of one name never take
-/// the slots of the other names; the slot goes free with the last wait.
-/// One name has at most [`WAITS_PER_NAME`] waits: a further try gets
-/// `Busy`, and another name still waits.
+/// A resolver can send each try of one name with a new ID (Go), and a
+/// client opens many connections to one name (npm). The waits for one
+/// name share one slot of the names, so they never take the slots of the
+/// other names, and each of them waits. The waits of all names together
+/// have their own limit, below the slots of a server: above it an access
+/// gets `Busy`. The slot of a name goes free with its last wait.
 #[tokio::test]
 async fn the_waits_for_one_name_share_one_slot() -> std::result::Result<(), DomainNameError> {
     let (one, other) = (
         "one.example".parse::<DomainName>()?,
         "other.example".parse::<DomainName>()?,
     );
+    // Two names, and 8 waits in all.
     let state = Arc::new(
         SharedState::new(Vec::new())
             .with_decider(Some(Arc::new(NeverDecider)))
             .with_question_limit(2),
     );
-    let waits: Vec<_> = (0..WAITS_PER_NAME)
+    let waits: Vec<_> = (0..7)
         .map(|_| {
             let (state, one) = (Arc::clone(&state), one.clone());
             tokio::spawn(async move { state.decide_domain(&one).await })
         })
         .collect();
     let started = tokio::time::timeout(std::time::Duration::from_secs(5), async {
-        while state.questions.available_permits() > 1 {
+        while state.waits.available_permits() > 1 {
             tokio::task::yield_now().await;
         }
     })
     .await;
-    assert!(started.is_ok(), "the waits took no slot");
-    for _ in 0..20 {
-        tokio::task::yield_now().await;
-    }
-    assert_eq!(state.questions.available_permits(), 1, "a try took a second slot");
+    assert!(started.is_ok(), "the waits did not start");
     assert!(waits.iter().all(|w| !w.is_finished()), "a wait ended");
-    assert_eq!(state.decide_domain(&one).await, DomainVerdict::Busy);
+    assert_eq!(state.questions.available_permits(), 1, "a wait took a second slot");
     let other_wait = {
         let state = Arc::clone(&state);
         tokio::spawn(async move { state.decide_domain(&other).await })
@@ -104,6 +102,8 @@ async fn the_waits_for_one_name_share_one_slot() -> std::result::Result<(), Doma
     }
     assert!(!other_wait.is_finished(), "the other name did not wait");
     assert_eq!(state.questions.available_permits(), 0);
+    // Each place of the waits is taken: one more access gets `Busy`.
+    assert_eq!(state.decide_domain(&one).await, DomainVerdict::Busy);
     other_wait.abort();
     // The aborted wait gives its slot back; its result does not matter.
     let _ = other_wait.await;
@@ -114,6 +114,7 @@ async fn the_waits_for_one_name_share_one_slot() -> std::result::Result<(), Doma
         let _ = wait.await;
     }
     assert_eq!(state.questions.available_permits(), 2);
+    assert_eq!(state.waits.available_permits(), 8);
     Ok(())
 }
 
@@ -122,7 +123,7 @@ fn a_server_needs_more_slots_than_the_questions() {
     let state = SharedState::new(Vec::new());
     assert_eq!(state.question_limit(), MAX_WAITING_QUESTIONS);
     // The waits of all names together must stay below the slots.
-    let waits = MAX_WAITING_QUESTIONS * WAITS_PER_NAME;
+    let waits = MAX_WAITS;
     assert!(state.check_question_limit("DNS queries", waits + 1).is_ok());
     assert!(matches!(
         state.check_question_limit("DNS queries", waits),

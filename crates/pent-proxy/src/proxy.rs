@@ -178,8 +178,8 @@ impl TcpProxy {
     /// * `state` - Shared state containing resolution cache
     ///
     /// # Errors
-    /// `ProxyError::Config` when the question limit of `state` is not below
-    /// `max_connections` (see [`SharedState::question_limit`]).
+    /// `ProxyError::Config` when the limit of the waits of `state` is not below
+    /// `max_connections` (see `MAX_WAITS`).
     pub fn new(config: TcpProxyConfig, state: Arc<SharedState>) -> Result<Self> {
         state.check_question_limit("proxy connections", config.max_connections)?;
         Ok(Self {

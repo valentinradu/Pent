@@ -118,3 +118,31 @@ fn the_names_come_from_the_checked_directory() {
     assert!(names.contains("main.rs"), "{names}");
     assert!(!names.contains("id_ed25519"), "{names}");
 }
+
+/// A FIFO that the program named gets no open of pentd: a writer that
+/// waits in its open stays blocked, and the FIFO gives no content.
+#[test]
+fn a_fifo_gets_no_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let fifo = dir.path().join("pipe");
+    let made = std::process::Command::new("mkfifo").arg(&fifo).status();
+    if !made.is_ok_and(|s| s.success()) {
+        eprintln!("skip: mkfifo is not on this machine");
+        return;
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    let writer_path = fifo.clone();
+    let writer = std::thread::spawn(move || {
+        let opened = std::fs::OpenOptions::new().write(true).open(&writer_path);
+        // The test reads the channel; a closed channel only ends the test.
+        let _ = tx.send(opened.is_ok());
+    });
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    assert_eq!(content_of(&file(FileKind::Read, &fifo), Class::Normal), None);
+    let early = rx.recv_timeout(std::time::Duration::from_millis(300));
+    assert!(early.is_err(), "the writer left its open: pentd opened the FIFO");
+    // The test opens the FIFO itself, so the writer ends.
+    let _reader = std::fs::File::open(&fifo).unwrap();
+    assert_eq!(rx.recv_timeout(std::time::Duration::from_secs(5)), Ok(true));
+    writer.join().unwrap();
+}

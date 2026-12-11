@@ -78,8 +78,8 @@ impl DnsServer {
     /// * `state` - Shared state containing domain filter and cache
     ///
     /// # Errors
-    /// `ProxyError::Config` when the question limit of `state` is not below
-    /// `max_concurrent_queries` (see [`SharedState::question_limit`]).
+    /// `ProxyError::Config` when the limit of the waits of `state` is not below
+    /// `max_concurrent_queries` (see `MAX_WAITS`).
     pub fn new(config: DnsServerConfig, state: Arc<SharedState>) -> Result<Self> {
         state.check_question_limit("DNS queries", config.max_concurrent_queries)?;
         let upstreams = config.get_upstream().into();

@@ -11,13 +11,15 @@ use std::sync::{Arc, Weak};
 
 use tokio::sync::OwnedSemaphorePermit;
 
-/// The default number of questions of the proxy and of DNS that wait at one
-/// time (see [`SharedState::question_limit`]).
+/// The default number of names of the proxy and of DNS that wait for a
+/// question at one time (see [`SharedState::question_limit`]).
 pub(crate) const MAX_WAITING_QUESTIONS: usize = 64;
 
-/// The most accesses that wait for a question of one name. The tries of a
-/// resolver of one name then cannot hold the slots of a server.
-pub(crate) const WAITS_PER_NAME: usize = 3;
+/// The most accesses (DNS queries and proxy connections) that wait for a
+/// question at one time, of all names together. It is below the slots of
+/// each server, so the waits never hold all of them; a client can still
+/// open many connections to one name (npm, pip), and each of them waits.
+pub(crate) const MAX_WAITS: usize = 128;
 
 /// Shared state between DNS server and TCP proxy.
 ///
@@ -41,13 +43,21 @@ pub(crate) struct SharedState {
     /// together (see [`SharedState::question_limit`]).
     questions: Arc<tokio::sync::Semaphore>,
 
-    /// The number of slots of `questions`.
+    /// The number of slots of `questions`, for the tests.
+    #[cfg(test)]
     question_limit: usize,
+
+    /// The slots of the accesses that wait, of all names together (see
+    /// [`MAX_WAITS`]).
+    waits: Arc<tokio::sync::Semaphore>,
+
+    /// The number of slots of `waits`.
+    wait_limit: usize,
 
     /// The slot of each name that waits. All the waits for one name share
     /// one slot, which goes free when the last of them ends: a resolver
     /// that sends each try with a new ID takes one slot, not one for each
-    /// try. A name has at most [`WAITS_PER_NAME`] waits.
+    /// try.
     waiting_names: std::sync::Mutex<HashMap<DomainName, Weak<OwnedSemaphorePermit>>>,
 }
 
@@ -81,7 +91,10 @@ impl SharedState {
             event_tx: None,
             decider: None,
             questions: Arc::new(tokio::sync::Semaphore::new(MAX_WAITING_QUESTIONS)),
+            #[cfg(test)]
             question_limit: MAX_WAITING_QUESTIONS,
+            waits: Arc::new(tokio::sync::Semaphore::new(MAX_WAITS)),
+            wait_limit: MAX_WAITS,
             waiting_names: std::sync::Mutex::new(HashMap::new()),
         }
     }
@@ -111,22 +124,25 @@ impl SharedState {
     pub fn with_question_limit(mut self, limit: usize) -> Self {
         self.questions = Arc::new(tokio::sync::Semaphore::new(limit));
         self.question_limit = limit;
+        let waits = limit.saturating_mul(4);
+        self.waits = Arc::new(tokio::sync::Semaphore::new(waits));
+        self.wait_limit = waits;
         self
     }
 
-    /// The number of DNS queries and proxy connections that can wait for a
-    /// question at one time. An access above it gets
-    /// [`DomainVerdict::Busy`] at once, so the waiting accesses never hold
-    /// each slot of a server, and a name with a rule still gets its
-    /// answer. Each server checks at its start that the limit is below its
-    /// own number of slots.
+    /// The number of names that can wait for a question at one time. The
+    /// waits for one name share one slot. An access above it, or above
+    /// [`MAX_WAITS`] waits of all names, gets [`DomainVerdict::Busy`] at
+    /// once, so the waiting accesses never hold each slot of a server, and
+    /// a name with a rule still gets its answer. Each server checks at its
+    /// start that [`MAX_WAITS`] is below its own number of slots.
     #[cfg(test)]
     #[must_use]
     pub const fn question_limit(&self) -> usize {
         self.question_limit
     }
 
-    /// Check that the question limit is below `slots`, the number of
+    /// Check that the limit of the waits is below `slots`, the number of
     /// slots of `server`.
     ///
     /// # Errors
@@ -136,12 +152,11 @@ impl SharedState {
         server: &'static str,
         slots: usize,
     ) -> std::result::Result<(), crate::server::ConfigError> {
-        let waits = self.question_limit.saturating_mul(WAITS_PER_NAME);
-        if waits < slots {
+        if self.wait_limit < slots {
             return Ok(());
         }
         Err(crate::server::ConfigError::QuestionLimit {
-            questions: waits,
+            questions: self.wait_limit,
             server,
             slots,
         })
@@ -187,8 +202,12 @@ impl SharedState {
         if let Some(verdict) = decider.known(name) {
             return Some(verdict);
         }
-        // The access waits for a question: it takes the slot of its name,
-        // which goes free when the last wait for the name ends.
+        // The access waits for a question: it takes a place of the waits,
+        // and the slot of its name, which goes free when the last wait for
+        // the name ends.
+        let Ok(_wait) = Arc::clone(&self.waits).try_acquire_owned() else {
+            return Some(DomainVerdict::Busy);
+        };
         let Some(_slot) = self.slot_of(name) else {
             return Some(DomainVerdict::Busy);
         };
@@ -200,15 +219,14 @@ impl SharedState {
 
     /// The slot of the shared limit for a wait for `name`: the slot of
     /// another wait for the same name, or a new one. `None` when the limit
-    /// has no free slot, or the name has [`WAITS_PER_NAME`] waits.
+    /// has no free slot.
     fn slot_of(&self, name: &DomainName) -> Option<Arc<OwnedSemaphorePermit>> {
         let mut names = self
             .waiting_names
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(slot) = names.get(name).and_then(Weak::upgrade) {
-            // The count holds the waits of the name and this one.
-            return (Arc::strong_count(&slot) <= WAITS_PER_NAME).then_some(slot);
+            return Some(slot);
         }
         // A name whose waits all ended has no slot: it goes, so the map
         // holds at most the names that wait, and one more.

@@ -8,8 +8,9 @@
 //! - **The real path only.** pentd opens the file with `O_NOFOLLOW`, and
 //!   the path of the open descriptor must be the path of the question.
 //!   Thus a link in the path, to a secret, gives no content.
-//! - **No wait.** `O_NONBLOCK` and a regular file only, so a FIFO or a
-//!   device never holds pentd.
+//! - **No open of a FIFO or a device.** pentd names the path with
+//!   `O_PATH` and checks its kind first; only a regular file gets an open
+//!   for a read (with `O_NONBLOCK`), through the checked descriptor.
 //! - **A limit.** At most [`super::advice::MAX_CONTENT`] bytes of a file,
 //!   and [`MAX_NAMES`] names of a directory. A file with a NUL byte is
 //!   binary: the advisor gets only its size.
@@ -52,17 +53,32 @@ fn same_path(file: &std::fs::File, path: &Path) -> bool {
     std::fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd())).is_ok_and(|real| real == path)
 }
 
-/// The start of the regular file `path`, or its size when it is binary.
-fn start_of(path: &Path) -> Option<String> {
-    let mut file = std::fs::OpenOptions::new()
+/// An `O_PATH` descriptor of `path`, with no link at its end. An `O_PATH`
+/// open reads nothing and opens no FIFO or device: it only names the file.
+fn pin(path: &Path) -> Option<std::fs::File> {
+    std::fs::OpenOptions::new()
         .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .custom_flags(libc::O_PATH | libc::O_NOFOLLOW)
         .open(path)
-        .ok()?;
-    let meta = file.metadata().ok()?;
-    if !meta.is_file() || !same_path(&file, path) {
+        .ok()
+}
+
+/// The start of the regular file `path`, or its size when it is binary.
+/// The check of the kind comes before an open for a read, so a FIFO or a
+/// device that the program named never gets an open of pentd.
+fn start_of(path: &Path) -> Option<String> {
+    use std::os::fd::AsRawFd as _;
+    let pinned = pin(path)?;
+    let meta = pinned.metadata().ok()?;
+    if !meta.is_file() || !same_path(&pinned, path) {
         return None;
     }
+    // The read opens the checked file itself, not the path again.
+    let mut file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(format!("/proc/self/fd/{}", pinned.as_raw_fd()))
+        .ok()?;
     let mut buf = Vec::new();
     let limit = u64::try_from(MAX_CONTENT).unwrap_or(u64::MAX);
     (&mut file).take(limit).read_to_end(&mut buf).ok()?;
@@ -81,12 +97,8 @@ fn start_of(path: &Path) -> Option<String> {
 
 /// The names in the directory `path`, sorted, at most [`MAX_NAMES`].
 fn names_of(path: &Path) -> Option<String> {
-    let dir = std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_DIRECTORY)
-        .open(path)
-        .ok()?;
-    if !same_path(&dir, path) {
+    let dir = pin(path)?;
+    if !dir.metadata().ok()?.is_dir() || !same_path(&dir, path) {
         return None;
     }
     names_in(&dir)

@@ -148,8 +148,9 @@ pub(crate) fn read_comm(dir: BorrowedFd<'_>, pid: u32) -> Option<String> {
 }
 
 /// Return true when the task `pid` below the `/proc` directory `dir` stops
-/// to wait: it is gone, a SIGKILL waits for it, or another signal that it
-/// does not block waits for it. The kernel turns a signal into a SIGKILL
+/// to wait: it is gone, a SIGKILL waits for it, or a signal that asks it
+/// to stop (SIGHUP, SIGINT, SIGQUIT, SIGTERM) and that it does not block
+/// waits for it. The kernel turns a signal into a SIGKILL
 /// of each thread when its default action ends the task with no core dump
 /// (SIGINT, SIGTERM, SIGHUP), the task does not catch it, and no tracer
 /// holds the task. A caught signal (the Ctrl-C handler of Python) gives no
@@ -192,12 +193,19 @@ fn status_mask(status: &str, field: &str) -> u64 {
         .unwrap_or(0)
 }
 
+/// The signals that ask a program to stop: SIGHUP (1), SIGINT (2),
+/// SIGQUIT (3) and SIGTERM (15). The signal `n` is the bit `n - 1` of a
+/// mask. Another signal (SIGWINCH of a resize, SIGCHLD of a child,
+/// SIGTSTP of Ctrl-Z) does not end a wait: the program wants to keep it.
+const STOP_SIGNALS: u64 = 1 | 1 << 1 | 1 << 2 | 1 << 14;
+
 /// Return true if the text of `/proc/<pid>/status` shows a pending signal
-/// that the task does not block, for the thread (`SigPnd`) or for the
-/// process (`ShdPnd`). The kernel queues no signal that the task ignores.
+/// of [`STOP_SIGNALS`] that the task does not block, for the thread
+/// (`SigPnd`) or for the process (`ShdPnd`). The kernel queues no signal
+/// that the task ignores.
 pub(crate) fn signal_pending(status: &str) -> bool {
     let pending = status_mask(status, "SigPnd:") | status_mask(status, "ShdPnd:");
-    pending & !status_mask(status, "SigBlk:") != 0
+    pending & STOP_SIGNALS & !status_mask(status, "SigBlk:") != 0
 }
 
 /// An `O_PATH` descriptor of the directory of the process `pid` below the

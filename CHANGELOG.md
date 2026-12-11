@@ -67,7 +67,8 @@ Your profiles of 0.2.x are not used: each program starts from the base.
 - **Ctrl-C stops a program that waits for a question about a file.**
   Before, the program stayed until the deadline (120 s). A program that
   catches SIGINT itself (Python, Node) gets `EINTR` for the call, and its
-  handler runs.
+  handler runs. Only SIGHUP, SIGINT, SIGQUIT and SIGTERM end the wait: a
+  resize (SIGWINCH), the end of a child (SIGCHLD) or Ctrl-Z keep it.
 - **No question fails at a deadline.** Before, a file, a socket or a port
   failed after 120 s, a proxy connection after 20 s and a DNS query after
   4 s, while you read the question. Now each access waits until you
