@@ -51,7 +51,8 @@ fn system_true_blocked_network_exits_quickly() -> TestResult {
     Ok(())
 }
 
-/// `curl --version`: a real binary with shared libraries.
+/// `curl --version`: a real binary with shared libraries. It must end
+/// before 10 s.
 #[test]
 fn system_curl_version_exits_quickly() -> TestResult {
     if common::e2e::which("curl").is_none() {
@@ -72,11 +73,14 @@ fn system_curl_version_exits_quickly() -> TestResult {
             "curl",
             "--version",
         ],
-        2,
+        // A hang never ends. The first `curl` on a fresh CI machine loads
+        // its shared libraries from a cold disk cache, which took more
+        // than 2 s once; 10 s still catches a hang.
+        10,
     );
     assert!(
         ok,
-        "pent run -- curl --version timed out (2s)\nstderr:\n{stderr}"
+        "pent run -- curl --version timed out (10s)\nstderr:\n{stderr}"
     );
     Ok(())
 }
