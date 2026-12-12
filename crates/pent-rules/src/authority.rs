@@ -1,9 +1,8 @@
 //! The parse of an authority: `host`, `host:port`, `[v6]` or `[v6]:port`.
 //!
 //! The proxy reads an authority in an HTTP `CONNECT` line, in the URL of a
-//! plain HTTP request and in a `Host` header. The settings read one in the
-//! URL of the advisor. All of them use [`parse_authority`], so they agree on
-//! the IPv6 brackets and on the port.
+//! plain HTTP request and in a `Host` header. All of them use
+//! [`parse_authority`], so they agree on the IPv6 brackets and on the port.
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::num::NonZeroU16;

@@ -2,8 +2,7 @@
 //! domain, a socket or a port is, for example "the package cache of cargo"
 //! for `~/.cargo/registry`.
 //!
-//! A description comes from a fixed table and from the request alone, with
-//! no model, so a screen can show it before the note of the advisor. Some
+//! A description comes from a fixed table and from the request alone. Some
 //! descriptions hold a name from the path (`~/.cache/NAME` is "the cache of
 //! NAME"): the program chose that name, so a screen shows a description
 //! through [`crate::safe`].

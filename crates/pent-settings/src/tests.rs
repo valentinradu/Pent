@@ -1,111 +1,6 @@
 use super::*;
 
 #[test]
-fn the_advisor_has_its_section_and_the_old_one_says_where_it_went() {
-    assert_eq!(
-        PentConfig::parse("").unwrap().advisor,
-        AdvisorSettings::default()
-    );
-    let protected = PentConfig::parse(
-        "[advisor]\nprotect = [\"/m/models\", \"/etc/llama-swap.yaml\"]\nports = [5800, 5801]\n",
-    )
-    .unwrap()
-    .advisor;
-    assert_eq!(
-        protected.protect_paths(None),
-        [
-            PathBuf::from("/m/models"),
-            PathBuf::from("/etc/llama-swap.yaml")
-        ]
-    );
-    let tilde = PentConfig::parse("[advisor]\nprotect = [\"~/models\"]\n")
-        .unwrap()
-        .advisor;
-    assert_eq!(
-        tilde.protect_paths(Some(Path::new("/home/u"))),
-        [PathBuf::from("/home/u/models")]
-    );
-    assert_eq!(
-        protected.ports.iter().map(|p| p.get()).collect::<Vec<_>>(),
-        [5800, 5801]
-    );
-    assert!(PentConfig::parse("[advisor]\nports = [0]\n").is_err());
-    // The old section names the new one.
-    let old = PentConfig::parse("[judge]\nserver = \"http://127.0.0.1:8012\"\n");
-    assert!(
-        matches!(&old, Err(SettingsError::MovedKey { message, .. }) if message.contains("it is [advisor]")),
-        "{old:?}"
-    );
-    for bad in [
-        "[advisor]\nmodel = \"\"\n",
-        "[advisor]\nmode = \"recommend\"\n",
-        "[advisor]\npath = \"/m/advisor.gguf\"\n",
-    ] {
-        assert!(PentConfig::parse(bad).is_err(), "{bad}");
-    }
-}
-
-#[test]
-fn the_advisor_server_is_on_loopback_only() {
-    let config = PentConfig::parse(
-        "[advisor]\nserver = \"http://127.0.0.1:8012\"\nmodel = \"qwen\"\n\
-             api_key_file = \"/k/api-key\"\n",
-    )
-    .unwrap();
-    let server = config.advisor.server.unwrap();
-    assert_eq!(server.addrs(), ["127.0.0.1:8012".parse().unwrap()]);
-    assert_eq!(server.port(), 8012);
-    assert_eq!(server.url(), "http://127.0.0.1:8012");
-    assert_eq!(config.advisor.model.unwrap().as_str(), "qwen");
-    assert_eq!(
-        config.advisor.api_key_file.as_deref(),
-        Some(Path::new("/k/api-key"))
-    );
-    for (url, addrs) in [
-        (
-            "http://localhost:8012/",
-            &["127.0.0.1:8012", "[::1]:8012"][..],
-        ),
-        ("http://[::1]:9000", &["[::1]:9000"][..]),
-        ("http://[::1]", &["[::1]:80"][..]),
-        ("http://127.0.0.1", &["127.0.0.1:80"][..]),
-    ] {
-        let server = AdvisorServer::try_from(url.to_string()).unwrap();
-        let want: Vec<std::net::SocketAddr> = addrs.iter().map(|a| a.parse().unwrap()).collect();
-        assert_eq!(server.addrs(), want, "{url}");
-    }
-    for url in [
-        "https://127.0.0.1:8012",
-        "http://10.0.0.2:8012",
-        "http://example.com:8012",
-        "http://127.0.0.1.example.com:80",
-        "http://127.0.0.2:8012",
-        "http://127.0.0.1:8012/v1",
-        "http://127.0.0.1:8012@example.com",
-        "http://127.0.0.1:0",
-        "http://127.0.0.1:99999",
-        "http://:8012",
-        "127.0.0.1:8012",
-        "http://127.0.0.1:+8012",
-        "http://localhost:",
-        "http://[::1]:",
-        "http://[::1",
-        "http://::1:8012",
-    ] {
-        assert!(AdvisorServer::try_from(url.to_string()).is_err(), "{url}");
-    }
-    assert!(AdvisorModel::try_from("a\nb".to_string()).is_err());
-    // A bidi or zero-width mark would show a name that is not the name.
-    let bidi = AdvisorModel::try_from("qw\u{200b}en".to_string());
-    assert!(
-        matches!(&bidi, Err(e) if e.to_string().contains("no control or format character")),
-        "{bidi:?}"
-    );
-    assert!(AdvisorModel::try_from("a\u{202e}b".to_string()).is_err());
-    assert!(AdvisorModel::try_from("m".repeat(257)).is_err());
-}
-
-#[test]
 fn the_notify_command_is_a_program_and_its_arguments() {
     let config =
         PentConfig::parse("[notify]\ncommand = [\"notify-send\", \"pent\", \"$PENT_PENDING\"]\n")
@@ -121,6 +16,20 @@ fn the_notify_command_is_a_program_and_its_arguments() {
         "[notify]\ncmd = [\"x\"]\n",
     ] {
         assert!(PentConfig::parse(bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn the_old_sections_of_a_model_say_that_it_is_gone() {
+    for old in [
+        "[judge]\nserver = \"http://127.0.0.1:8012\"\n",
+        "[advisor]\nmodel = \"qwen\"\n",
+    ] {
+        let parsed = PentConfig::parse(old);
+        assert!(
+            matches!(&parsed, Err(SettingsError::MovedKey { message, .. }) if message.contains("remove the section")),
+            "{old}: {parsed:?}"
+        );
     }
 }
 

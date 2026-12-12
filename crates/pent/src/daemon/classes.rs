@@ -10,7 +10,6 @@
 //! and a normal access gets the shortest menu of the forms of the home
 //! directory, so no form offers a subtree that another form refuses.
 
-use std::num::NonZeroU16;
 use std::path::{Path, PathBuf};
 
 use pent_rules::{exact_target, Class, Classifier, FileKind, Request, RulePath, Target};
@@ -24,8 +23,6 @@ pub(crate) struct Classes {
     /// The directories of pent in both forms, for the views of another
     /// home ([`Classes::with_home`]).
     dirs: Vec<PathBuf>,
-    /// The ports of the pent class.
-    ports: Vec<NonZeroU16>,
 }
 
 impl Classes {
@@ -43,7 +40,6 @@ impl Classes {
             views: Vec::new(),
             homes: Vec::new(),
             dirs,
-            ports: Vec::new(),
         };
         classes.add_home(home);
         classes
@@ -65,62 +61,17 @@ impl Classes {
     fn add_home(&mut self, home: &Path) {
         for form in [home.to_path_buf(), resolve(home)] {
             if !self.homes.contains(&form) {
-                self.views
-                    .push(Classifier::new(&form, &self.dirs).with_pent_ports(&self.ports));
+                self.views.push(Classifier::new(&form, &self.dirs));
                 self.homes.push(form);
             }
         }
     }
 
-    /// The classes of the user for pentd and `pent run`: the directories
-    /// of pent ([`super::server::pent_dirs`]), and from the settings of the
-    /// advisor:
-    ///
-    /// - the port of the server and the ports of `[advisor] ports`;
-    /// - the file of the API key, also before it exists. A key path that is
-    ///   a directory or relative adds nothing (pentd refuses a relative key
-    ///   path, [`crate::advisor::server::ApiKey::read`]);
-    /// - the paths of `[advisor] protect`, a file or a directory, with `~` as
-    ///   `home`. A relative path adds nothing, and neither does a path that
-    ///   [`hides_home`] names: `/`, the home directory or a parent of it.
-    ///
-    /// Each path is also in the class with its links resolved (see
-    /// [`Classes::new`]). No setting can hide a whole tree, and pentd and
-    /// `pent run` (in other directories) see the same class. The sandbox
-    /// thus never reaches the server of the advisor or reads its key.
-    pub(crate) fn of_user(home: &Path, advisor: &pent_settings::AdvisorSettings) -> Self {
-        let mut dirs = super::server::pent_dirs();
-        dirs.extend(
-            advisor
-                .api_key_path()
-                .filter(|p| p.is_absolute() && !p.is_dir()),
-        );
-        // The files of the server and of its models: also a directory, which
-        // the user named for this.
-        dirs.extend(
-            advisor
-                .protect_paths(Some(home))
-                .into_iter()
-                .filter(|p| p.is_absolute() && !hides_home(p, home)),
-        );
-        let mut ports: Vec<NonZeroU16> = advisor
-            .server
-            .iter()
-            .filter_map(|s| NonZeroU16::new(s.port()))
-            .collect();
-        ports.extend(advisor.ports.iter().copied());
-        Self::new(home, &dirs).with_pent_ports(&ports)
-    }
-
-    /// The same classes, with `ports` on localhost in the pent class.
-    pub(crate) fn with_pent_ports(mut self, ports: &[NonZeroU16]) -> Self {
-        self.ports.extend_from_slice(ports);
-        self.views = self
-            .views
-            .into_iter()
-            .map(|view| view.with_pent_ports(ports))
-            .collect();
-        self
+    /// The classes of the user for pentd and `pent run`: the home
+    /// directory `home` and the directories of pent
+    /// ([`super::server::pent_dirs`]).
+    pub(crate) fn of_user(home: &Path) -> Self {
+        Self::new(home, &super::server::pent_dirs())
     }
 
     /// The class and the menu of `request`.
@@ -263,21 +214,11 @@ fn strictness(class: &Class) -> u8 {
     }
 }
 
-/// Return true if `path` is `/`, the home directory `home` or a parent of
-/// it, in the form as written or with the links resolved: a protected path
-/// there would hide the whole home directory from each sandbox.
-pub(crate) fn hides_home(path: &Path, home: &Path) -> bool {
-    let (path_real, home_real) = (resolve(path), resolve(home));
-    [path, path_real.as_path()]
-        .iter()
-        .any(|p| home.starts_with(p) || home_real.starts_with(p))
-}
-
 /// `path` with the links of its longest existing ancestor resolved, and the
 /// rest as it is. A path with no existing ancestor stays as it is.
 ///
-/// This is not [`pent_rules::PathForms`]: a protected path need not
-/// exist, and its ancestor can still be a link to the home directory.
+/// This is not [`pent_rules::PathForms`]: a directory of pent need not
+/// exist, and its ancestor can still be a link.
 fn resolve(path: &Path) -> PathBuf {
     for ancestor in path.ancestors() {
         if let Ok(real) = std::fs::canonicalize(ancestor) {

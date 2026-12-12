@@ -6,7 +6,7 @@ use super::*;
 
 #[tokio::test]
 async fn a_watcher_gets_the_sessions_and_the_events_in_batches_and_each_loss() {
-    let hub = Hub::new(None, None, None);
+    let hub = Hub::new(None, None);
     let (watcher, mut watched, _close) = Outbox::new();
     hub.handle(&mut Role::Client, &watcher, Message::Watch)
         .await;
@@ -78,7 +78,7 @@ async fn a_watcher_gets_the_sessions_and_the_events_in_batches_and_each_loss() {
 /// say that pentd keeps no rule.
 #[tokio::test]
 async fn the_end_of_a_session_keeps_its_workspace() {
-    let hub = Hub::new(None, None, None);
+    let hub = Hub::new(None, None);
     let (watcher, mut watched, _close) = Outbox::new();
     hub.handle(&mut Role::Client, &watcher, Message::Watch)
         .await;
@@ -166,7 +166,7 @@ async fn each_watcher_learns_that_an_old_orphan_is_gone() {
 
 #[tokio::test]
 async fn a_new_watcher_gets_the_sessions_the_questions_and_the_recent_events() {
-    let hub = Hub::new(None, None, None);
+    let hub = Hub::new(None, None);
     let (session, _rx, _c) = Outbox::new();
     let mut role = Role::Client;
     let hold = Hold::Run {

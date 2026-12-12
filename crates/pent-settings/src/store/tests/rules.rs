@@ -186,7 +186,7 @@ fn sample(k: &str) -> RuleSet {
     set.rules.push(Rule {
         target: Target::Domain("*.npmjs.org".parse().unwrap()),
         decision: Decision::Deny,
-        source: Source::Model,
+        source: Source::Human,
         created: SystemTime::UNIX_EPOCH + Duration::from_secs(1_795_348_801),
         workspace: None,
     });

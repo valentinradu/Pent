@@ -74,8 +74,6 @@ pub(crate) fn draw(frame: &mut Frame<'_>, model: &Model) {
             ("a", "allow"),
             ("d", "deny"),
             ("A/D", "group"),
-            ("r", "advice"),
-            ("R R", "all advice"),
             ("←→", "width"),
             ("s", "scope"),
             ("space", "open"),

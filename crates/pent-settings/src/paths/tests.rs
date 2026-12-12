@@ -173,17 +173,22 @@ fn child_home_takes_the_home_of_the_run_first() {
     assert_eq!(child_home_with(None, None, cwd), None);
 }
 
-/// [`expand_home`] expands a leading `~` and keeps every other path.
+/// [`expand_tilde`] expands a leading `~` and keeps every other path.
 #[test]
-fn test_expand_home_keeps_an_absolute_path_and_expands_a_tilde() {
-    assert_eq!(expand_home(Path::new("/abs/x")), PathBuf::from("/abs/x"));
+fn test_expand_tilde_keeps_an_absolute_path_and_expands_a_tilde() {
+    let home = Some(Path::new("/home/u"));
     assert_eq!(
-        expand_home(Path::new("relative/x")),
+        expand_tilde(Path::new("/abs/x"), home),
+        PathBuf::from("/abs/x")
+    );
+    assert_eq!(
+        expand_tilde(Path::new("relative/x"), home),
         PathBuf::from("relative/x")
     );
-    match dirs::home_dir() {
-        Some(home) => assert_eq!(expand_home(Path::new("~/x")), home.join("x")),
-        // Without a home directory the path does not change.
-        None => assert_eq!(expand_home(Path::new("~/x")), PathBuf::from("~/x")),
-    }
+    assert_eq!(
+        expand_tilde(Path::new("~/x"), home),
+        PathBuf::from("/home/u/x")
+    );
+    // Without a home directory the path does not change.
+    assert_eq!(expand_tilde(Path::new("~/x"), None), PathBuf::from("~/x"));
 }

@@ -14,7 +14,7 @@ pub enum RejectReason {
     UnknownQuestion,
     /// The `MenuIndex` is not in the menu of the question.
     BadWidth,
-    /// Only the human answers on the socket: the advisor runs in pentd.
+    /// Only the human answers on the socket.
     NotHuman,
     /// This connection may not send this message: a session cannot answer
     /// or watch, and only a session can ask.

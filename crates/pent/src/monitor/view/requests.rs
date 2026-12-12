@@ -19,7 +19,7 @@ const SIDE_BY_SIDE: u16 = 110;
 /// The style of the name of a program.
 const PROGRAM: Style = Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD);
 
-/// The style of a text of the agent or of the model: untrusted.
+/// The style of a text of the agent: untrusted.
 const UNTRUSTED: Style = Style::new().fg(Color::Yellow);
 
 /// Draw the requests tab.
@@ -117,14 +117,6 @@ fn age(asked: Timestamp) -> String {
     }
 }
 
-/// The style of a recommendation of the model.
-fn recommendation_style(decision: Decision) -> Style {
-    match decision {
-        Decision::Allow => Style::new().fg(Color::Green),
-        Decision::Deny => Style::new().fg(Color::Red),
-    }
-}
-
 /// The line of one request in the list.
 fn request_line(
     model: &Model,
@@ -152,15 +144,6 @@ fn request_line(
     }
     if model.reason(question.id).is_some() {
         spans.push(Span::styled("  the agent asks you", UNTRUSTED));
-    }
-    if let Some(advice) = model.advice(question.id) {
-        spans.push(match advice.recommendation {
-            Some(decision) => Span::styled(
-                format!("  model: {}", decision.name()),
-                recommendation_style(decision),
-            ),
-            None => Span::styled("  note", DIM),
-        });
     }
     spans.push(Span::styled(format!("  {}", age(question.ask.asked)), DIM));
     let line = Line::from(spans);
@@ -262,27 +245,6 @@ fn detail_lines(model: &Model) -> Vec<Line<'static>> {
         lines.push(Line::raw(""));
         lines.push(section("Why"));
         lines.extend(facts.into_iter().map(Line::raw));
-    }
-    if let Some(advice) = model.advice(question.id) {
-        lines.push(Line::raw(""));
-        lines.push(section("Advisor (a model; untrusted)"));
-        if let Some(decision) = advice.recommendation {
-            lines.push(Line::from(vec![
-                Span::raw("the model recommends "),
-                Span::styled(
-                    decision.name().to_string(),
-                    recommendation_style(decision).add_modifier(Modifier::BOLD),
-                ),
-                Span::styled("  (r accepts it)", DIM),
-            ]));
-        }
-        lines.push(Line::styled(
-            format!(
-                "the model notes (untrusted): {}",
-                safe(advice.note.as_str())
-            ),
-            UNTRUSTED,
-        ));
     }
     if let Some(reason) = model.reason(question.id) {
         lines.push(Line::raw(""));

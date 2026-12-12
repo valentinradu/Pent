@@ -21,7 +21,6 @@
 //! println!("{:?}", config.proxy.upstream_dns);
 //! ```
 
-mod advisor;
 mod loader;
 mod network;
 mod notify;
@@ -30,9 +29,6 @@ mod private_file;
 mod runtime;
 mod store;
 
-pub use advisor::{
-    AdvisorModel, AdvisorServer, AdvisorSettings, BadAdvisorModel, BadAdvisorServer,
-};
 pub use loader::ConfigLoader;
 pub use network::NetworkMode;
 pub use notify::{EmptyNotifyCommand, NotifyCommand, NotifySettings};
@@ -170,8 +166,12 @@ const MOVED_KEYS: &[(&str, &str, &str)] = &[
     (
         "",
         "judge",
-        "pent has no section [judge] now: it is [advisor], with the same keys and no `mode`; \
-         the advisor only annotates, and the human decides each question",
+        "pent has no model now: remove the section [judge]; the human decides each question",
+    ),
+    (
+        "",
+        "advisor",
+        "pent has no advisor now: remove the section [advisor]; the human decides each question",
     ),
     (
         "",
@@ -231,10 +231,6 @@ pub struct PentConfig {
     /// The notification hook of pentd.
     #[serde(default)]
     pub notify: NotifySettings,
-
-    /// The advisor model of pentd.
-    #[serde(default)]
-    pub advisor: AdvisorSettings,
 }
 
 impl PentConfig {

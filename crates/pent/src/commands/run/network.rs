@@ -30,29 +30,6 @@ pub(super) fn closed_ports_source(
     }
 }
 
-/// The ports of `--localhost` that the sandbox can open: a port in the pent
-/// class (the port of the advisor) stays closed, with a warning.
-pub(super) fn open_flag_ports(
-    flags: &[NonZeroU16],
-    classes: Option<&crate::daemon::classes::Classes>,
-) -> Vec<NonZeroU16> {
-    flags
-        .iter()
-        .copied()
-        .filter(|port| {
-            let pent = classes.is_some_and(|c| {
-                c.decide(&pent_rules::Request::Localhost(*port)).0 == pent_rules::Class::Pent
-            });
-            if pent {
-                ui::warn(format!(
-                    "--localhost {port} has no effect: it is the port of the advisor"
-                ));
-            }
-            !pent
-        })
-        .collect()
-}
-
 /// The ports of the rules and of `--localhost`, without duplicates.
 pub(super) fn merge_ports(rules: &[NonZeroU16], flags: &[NonZeroU16]) -> LocalhostPorts {
     rules.iter().chain(flags).copied().collect()

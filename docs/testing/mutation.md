@@ -233,21 +233,11 @@ hand. The test must fail on the mutant. The rows of removed code are gone.
 | `pent run` does not relay a deny. `pent run` does not relay a skip. `pent run` gives no exec access to its own binary. The normal end of the run does not drop the socket of the agent. `pent questions --json` writes a skip with no tag. | `pentd::agent::the_agent_can_deny_and_skip_but_never_allow` |
 | An idle connection to `agent.sock` has no time limit. | `agent::tests::an_idle_connection_frees_its_place_and_the_drop_removes_the_socket` |
 
-### The advisor and the private sockets
+### The private sockets
 
 | Mutations | The test that fails |
 |---|---|
 | The supervisor takes a socket of any device as private. | `containment_supervisor::refused::a_socket_of_the_private_tmp_is_reachable_and_a_host_socket_is_not` |
-| The advisor decides. | `hub::tests::advisor::the_advisor_only_advises`, `hub::tests::advisor::the_advisor_never_decides` |
-| A skip does not ask the advisor again. | `hub::tests::advisor::the_advisor_only_advises` |
-| A server on a host that is not loopback is taken. | `pent_settings::tests::the_advisor_server_is_on_loopback_only` |
-| The classifier does not put the port of the advisor in the pent class. | `class::tests::the_port_of_the_advisor_is_in_the_pent_class_and_gets_no_menu`, `decide::tests::grants::no_rule_opens_the_port_of_the_advisor` |
-| `Classes::of_user` drops the port or the key file of the advisor. | `classes::tests::the_port_and_the_key_of_the_advisor_are_in_the_pent_class` |
-| A rule on the port of the advisor goes into the static ports. | `decide::tests::grants::no_rule_opens_the_port_of_the_advisor` |
-| `--localhost` opens the port of the advisor. | `run::tests::the_localhost_status_names_the_ports` |
-| The API key takes any byte. | `server::tests::the_api_key_is_one_word_from_an_absolute_file` |
-| The reply has no limit of bytes. The read has no limit of time. | `server::tests::a_bad_server_gives_an_error_and_no_answer` |
-| The advisor does not see the questions of the load. | `hub::tests::advisor::a_question_during_the_load_gets_its_advice_later` |
 | The supervisor never finds a private socket (the old limit). | `containment_supervisor::refused::a_socket_of_the_private_tmp_is_reachable_and_a_host_socket_is_not`, `security_linux_sandbox::private_dirs::test_python_multiprocessing_works` |
 
 ### Notes on the checks by hand

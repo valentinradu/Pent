@@ -16,16 +16,6 @@ libfuzzer-sys = "0.4"
 arbitrary = { version = "1", features = ["derive"] }
 pent-rules = { path = "../crates/pent-rules" }
 pent-proxy = { path = "../crates/pent-proxy" }
-# advisor_reply includes the reader of the advisor (crates/pent), which
-# needs only this crate.
-thiserror = "2"
-
-[[bin]]
-name = "advisor_reply"
-path = "fuzz_targets/advisor_reply.rs"
-test = false
-doc = false
-bench = false
 
 [[bin]]
 name = "domain_filter"

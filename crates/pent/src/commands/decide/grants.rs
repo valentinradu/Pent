@@ -38,8 +38,6 @@ pub(crate) enum HeldBack {
     Missing,
     /// The rule names a file of pent.
     PentFiles,
-    /// The rule names the port of the advisor.
-    PentPort,
     /// A subtree covers a sensitive path or a file of pent: only an exact
     /// rule gives such a path.
     Sensitive,
@@ -56,7 +54,6 @@ impl HeldBack {
             Self::Directory => "it names one directory, and the sandbox gives only whole trees",
             Self::Missing => "it names one path that is missing at the start",
             Self::PentFiles => "it names the files of pent",
-            Self::PentPort => "it names the port of the advisor",
             Self::PathForm => {
                 "the sandbox cannot take this path as it is (a name that is not UTF-8, or a trailing *)"
             }
@@ -148,17 +145,7 @@ impl Grants {
                         grants.unix_sockets.push(path.as_path().to_path_buf());
                     }
                 }
-                Target::Localhost(port) => {
-                    let pent = classes
-                        .is_some_and(|c| c.decide(&Request::Localhost(*port)).0 == Class::Pent);
-                    if pent {
-                        grants
-                            .held_back
-                            .push((rule.target.clone(), HeldBack::PentPort));
-                    } else {
-                        grants.ports.push(*port);
-                    }
-                }
+                Target::Localhost(port) => grants.ports.push(*port),
             }
         }
         grants

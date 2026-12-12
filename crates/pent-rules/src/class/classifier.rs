@@ -21,8 +21,6 @@ pub struct Classifier {
     /// `agent.sock` ([`AGENT_DIR_PREFIX`]): the parent of each directory of
     /// pent, and `/tmp`.
     agent_parents: Vec<PathBuf>,
-    /// The ports on localhost in the pent class: the port of the advisor.
-    pent_ports: Vec<std::num::NonZeroU16>,
 }
 
 impl Classifier {
@@ -51,17 +49,7 @@ impl Classifier {
             guard: guard_rules_with(home, pent_dirs),
             pent,
             agent_parents,
-            pent_ports: Vec::new(),
         }
-    }
-
-    /// The same classes, with `ports` on localhost in the pent class: the
-    /// server of the advisor (`docs/design/pent.md`, section 8.1). No answer
-    /// and no rule opens such a port to the sandbox.
-    #[must_use]
-    pub fn with_pent_ports(mut self, ports: &[std::num::NonZeroU16]) -> Self {
-        self.pent_ports.extend_from_slice(ports);
-        self
     }
 
     /// The class of `access`.
@@ -72,9 +60,7 @@ impl Classifier {
             Access::Domain(_) => Class::Normal,
             Access::UnixSocket(path) => self.unix_socket(path.as_path()),
             Access::Localhost(port) => {
-                if self.pent_ports.contains(port) {
-                    Class::Pent
-                } else if CONTROL_PORTS.iter().any(|(p, _)| *p == port.get()) {
+                if CONTROL_PORTS.iter().any(|(p, _)| *p == port.get()) {
                     Class::Sensitive(Sensitive::ControlPort)
                 } else {
                     Class::Normal

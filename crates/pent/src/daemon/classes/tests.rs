@@ -9,93 +9,6 @@ fn read(p: &Path) -> Request {
     }
 }
 
-/// The settings of the advisor put its port and its key file in the pent
-/// class: also a key file that does not exist yet, and the target of a
-/// link. A key path that is a directory adds nothing.
-#[test]
-fn the_port_and_the_key_of_the_advisor_are_in_the_pent_class() {
-    let tmp = tempfile::tempdir().unwrap();
-    let key = tmp.path().join("api-key");
-    std::fs::write(&key, "k\n").unwrap();
-    let advisor = pent_settings::PentConfig::parse(&format!(
-        "[advisor]\nserver = \"http://127.0.0.1:8012\"\napi_key_file = {:?}\n",
-        key.display().to_string()
-    ))
-    .unwrap()
-    .advisor;
-    let classes = Classes::of_user(Path::new("/home/u"), &advisor);
-    let port = |n| Request::Localhost(NonZeroU16::new(n).unwrap());
-    assert_eq!(classes.decide(&port(8012)), (Class::Pent, Vec::new()));
-    assert_eq!(classes.decide(&port(8013)).0, Class::Normal);
-    assert_eq!(classes.decide(&read(&key)).0, Class::Pent);
-    assert_eq!(
-        classes.decide(&read(&tmp.path().join("other"))).0,
-        Class::Normal
-    );
-    let none = Classes::of_user(Path::new("/home/u"), &Default::default());
-    assert_eq!(none.decide(&port(8012)).0, Class::Normal);
-    let dir = pent_settings::PentConfig::parse(&format!(
-        "[advisor]\napi_key_file = {:?}\n",
-        tmp.path().display().to_string()
-    ))
-    .unwrap()
-    .advisor;
-    let dir = Classes::of_user(Path::new("/home/u"), &dir);
-    assert_eq!(dir.decide(&read(&key)).0, Class::Normal);
-
-    let with_key = |path: &Path| {
-        let advisor = pent_settings::PentConfig::parse(&format!(
-            "[advisor]\napi_key_file = {:?}\n",
-            path.display().to_string()
-        ))
-        .unwrap()
-        .advisor;
-        Classes::of_user(Path::new("/home/u"), &advisor)
-    };
-    let relative = with_key(Path::new("api-key"));
-    assert_eq!(
-        relative
-            .decide(&read(&std::env::current_dir().unwrap().join("api-key")))
-            .0,
-        Class::Normal
-    );
-    let later = tmp.path().join("later-key");
-    assert_eq!(with_key(&later).decide(&read(&later)).0, Class::Pent);
-    let link = tmp.path().join("link-key");
-    std::os::unix::fs::symlink(&key, &link).unwrap();
-    let linked = with_key(&link);
-    assert_eq!(linked.decide(&read(&link)).0, Class::Pent);
-    assert_eq!(linked.decide(&read(&key)).0, Class::Pent);
-}
-
-/// The paths of `[advisor] protect` and the ports of `[advisor] ports` are in
-/// the pent class; a relative path adds nothing.
-#[test]
-fn the_protected_files_and_ports_of_the_advisor_are_in_the_pent_class() {
-    let tmp = tempfile::tempdir().unwrap();
-    let models = tmp.path().join("models");
-    std::fs::create_dir(&models).unwrap();
-    let advisor = pent_settings::PentConfig::parse(&format!(
-        "[advisor]\nprotect = [{:?}, \"models\"]\nports = [5800]\n",
-        models.display().to_string()
-    ))
-    .unwrap()
-    .advisor;
-    let classes = Classes::of_user(Path::new("/home/u"), &advisor);
-    let model = models.join("qwen.gguf");
-    assert_eq!(classes.decide(&read(&model)).0, Class::Pent);
-    let write = Request::File {
-        kind: FileKind::Write,
-        path: RulePath::new(&model).unwrap(),
-    };
-    assert_eq!(classes.decide(&write), (Class::Pent, Vec::new()));
-    let port = |n| Request::Localhost(NonZeroU16::new(n).unwrap());
-    assert_eq!(classes.decide(&port(5800)).0, Class::Pent);
-    assert_eq!(classes.decide(&port(5801)).0, Class::Normal);
-    let here = std::env::current_dir().unwrap().join("models");
-    assert_eq!(classes.decide(&read(&here.join("x"))).0, Class::Normal);
-}
-
 /// A real home below a temporary directory, and a link to it.
 fn homes() -> (tempfile::TempDir, PathBuf, PathBuf) {
     let tmp = tempfile::tempdir().unwrap();
@@ -105,36 +18,6 @@ fn homes() -> (tempfile::TempDir, PathBuf, PathBuf) {
     std::fs::create_dir_all(real.join(".config/foo")).unwrap();
     std::os::unix::fs::symlink(root.join("var/home"), root.join("home")).unwrap();
     (tmp, root.join("home/u"), real)
-}
-
-/// A protected path that is `/`, the home directory or a parent of it,
-/// also by another name of the home, hides nothing: no setting hides
-/// the whole home directory.
-#[test]
-fn a_protected_path_cannot_hide_the_home_directory() {
-    let (_tmp, link_home, real_home) = homes();
-    let link_parent = link_home.parent().unwrap().to_path_buf();
-    let real_parent = real_home.parent().unwrap().to_path_buf();
-    for wide in [
-        PathBuf::from("/"),
-        link_home.clone(),
-        real_home.clone(),
-        link_parent,
-        real_parent,
-    ] {
-        assert!(hides_home(&wide, &link_home), "{wide:?}");
-        let advisor = pent_settings::PentConfig::parse(&format!(
-            "[advisor]\nprotect = [{:?}]\n",
-            wide.display().to_string()
-        ))
-        .unwrap()
-        .advisor;
-        let classes = Classes::of_user(&link_home, &advisor);
-        for file in [link_home.join("notes"), real_home.join("notes")] {
-            assert_eq!(classes.decide(&read(&file)).0, Class::Normal, "{wide:?}");
-        }
-    }
-    assert!(!hides_home(&link_home.join("models"), &link_home));
 }
 
 #[test]

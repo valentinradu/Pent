@@ -15,7 +15,6 @@ The reports describe the current code of the branch `next`.
 | [run.md](run.md) | The rules in `pent run`: the key, the chain of deciders, the grants, the questions and the events |
 | [fuse.md](fuse.md) | The FUSE server, the grafts and the FUSE areas |
 | [agent.md](agent.md) | `agent.sock`, the channel of the agent in the sandbox |
-| [advisor.md](advisor.md) | The advisor of pentd; the advisor recommends, and only a key of the human accepts |
 | [differential.md](differential.md) | The differential tests: the rules against the kernel |
 | [fuzzing.md](fuzzing.md) | The findings of the fuzz runs of the parsers |
 

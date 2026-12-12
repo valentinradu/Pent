@@ -226,23 +226,3 @@ fn no_rule_gives_a_socket_of_pent_at_the_start() {
         vec![(Target::UnixSocket(socket), HeldBack::PentFiles)]
     );
 }
-
-/// The port of the advisor is in the pent class: no rule and no flag
-/// opens it, at the start or during the run.
-#[test]
-fn no_rule_opens_the_port_of_the_advisor() {
-    let advisor = std::num::NonZeroU16::new(8012).unwrap();
-    let classes = Some(Classes::new(Path::new("/home/u"), &[]).with_pent_ports(&[advisor]));
-    let allow = || set(vec![rule(Target::Localhost(advisor), Decision::Allow)]);
-    let grants = Grants::of(&allow(), classes.as_ref(), |_| PathKind::File);
-    assert!(grants.ports.is_empty());
-    assert_eq!(
-        grants.held_back.first().map(|h| h.1),
-        Some(HeldBack::PentPort)
-    );
-    let decider = Decider::new(allow(), allow(), classes, None);
-    assert!(matches!(
-        decider.known(&Request::Localhost(advisor)),
-        Some(DecidedBy::Base(Decision::Deny))
-    ));
-}

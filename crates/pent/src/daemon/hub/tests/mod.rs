@@ -6,13 +6,12 @@ use std::num::NonZeroU16;
 
 use pent_rules::{
     Answer, Class, DecidedBy, Decision, Event, Hold, MenuIndex, QuestionId, Rejected, Request,
-    Rule, Scope, Skip, Source, Target, Timestamp, Verdict,
+    Scope, Skip, Source, Target, Timestamp, Verdict,
 };
 use tokio::sync::mpsc;
 
 use super::*;
 
-mod advisor;
 mod agent;
 mod answers;
 mod classes;
@@ -47,7 +46,6 @@ fn event(time: i64) -> Message {
 fn hub_with(rules: Option<RuleStore>) -> Arc<Hub> {
     Hub::new(
         rules,
-        None,
         Some(Classes::new(std::path::Path::new("/home/u"), &[])),
     )
 }

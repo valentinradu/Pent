@@ -150,17 +150,6 @@ fn each_sensitive_reason_has_a_warning() {
     }
 }
 
-#[test]
-fn the_port_of_the_advisor_is_in_the_pent_class_and_gets_no_menu() {
-    let advisor = port(8012);
-    let c = Classifier::new(Path::new("/home/u"), &[]);
-    assert_eq!(c.classify(&Access::Localhost(advisor)), Class::Normal);
-    let c = c.with_pent_ports(&[advisor]);
-    assert_eq!(c.classify(&Access::Localhost(advisor)), Class::Pent);
-    assert!(c.widths(&Access::Localhost(advisor)).is_empty());
-    assert_eq!(c.classify(&Access::Localhost(port(8013))), Class::Normal);
-}
-
 /// SEC-7: the `agent.sock` of another run is in the pent class. Only a
 /// directory with the prefix next to a directory of pent or in `/tmp`
 /// counts.

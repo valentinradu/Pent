@@ -4,6 +4,25 @@ The format follows [Keep a Changelog](https://keepachangelog.com/1.1.0/),
 and the versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Pent is below 1.0, so a minor version can break what you have.
 
+## Unreleased
+
+### Removed
+
+- **The advisor model.** It was too slow on a normal machine. The keys
+  `r` and `R`, the section `[advisor]` of `pent.toml`, the advice in
+  `pent questions` and the advisor check of `pent check` are gone. You
+  decide each question; the facts of the question and the groups of the
+  monitor stay. A `pent.toml` with `[advisor]` now gives an error that
+  tells you to remove the section.
+- **The source `model` in a rule file.** No version of pent wrote it.
+
+### Changed
+
+- **The protocol of `pentd.sock` is version 4.** A `pent run` or a
+  `pent monitor` of 0.3.0 gets a clear version error from a pentd of this
+  version. Stop the old pentd after the update (`systemctl --user restart
+  pentd`, or end each run).
+
 ## 0.3.0 — 2026-12-11
 
 This release replaces the flow of record, review and trust with questions

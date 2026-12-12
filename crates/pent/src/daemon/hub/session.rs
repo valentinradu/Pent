@@ -26,14 +26,10 @@ impl Hub {
                 home,
                 workspace,
             } => {
-                // The run read the settings at its start: so does pentd.
-                self.reload_classes();
                 // A run with another home gets its classes one time here,
                 // not again for each question.
                 let classes = home.and_then(|home| {
                     self.classes
-                        .read()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
                         .clone()
                         .map(|classes| Box::new(classes.with_home(home.as_path())))
                 });
@@ -69,8 +65,6 @@ impl Hub {
             Some(classes) => Some(classes.decide(&ask.request)),
             None => self
                 .classes
-                .read()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .as_ref()
                 .map(|classes| classes.decide(&ask.request)),
         };
@@ -93,7 +87,6 @@ impl Hub {
         };
         let id = question.id;
         let new = asked == Asked::New;
-        let consult = new.then(|| question.clone());
         // pentd adds the number, the key and its menu, so a question can be
         // too long for one line where its ask was not. The context goes
         // first, also in the queue, so the question still goes. Else the
@@ -124,15 +117,6 @@ impl Hub {
         if new {
             self.new_questions.send_modify(|n| *n = n.wrapping_add(1));
         }
-        let command = state
-            .denials
-            .info(session)
-            .map(|info| info.command)
-            .unwrap_or_default();
         self.publish(&state);
-        drop(state);
-        if let Some(question) = consult {
-            self.consult(question, command, None);
-        }
     }
 }

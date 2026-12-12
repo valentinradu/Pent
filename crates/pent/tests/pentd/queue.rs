@@ -194,9 +194,9 @@ fn pentd_refuses_a_bad_answer_and_a_message_of_the_wrong_role() -> TestResult {
     assert_eq!(r.reason, RejectReason::UnknownQuestion);
     let r = rejected(&mut client, Message::Answer(answer(id, 1, Scope::Run)))?;
     assert_eq!(r.reason, RejectReason::BadWidth);
-    let mut model = answer(id, 0, Scope::Remember);
-    model.source = Source::Model;
-    let r = rejected(&mut client, Message::Answer(model))?;
+    let mut agent = answer(id, 0, Scope::Remember);
+    agent.source = Source::Agent;
+    let r = rejected(&mut client, Message::Answer(agent))?;
     assert_eq!(r.reason, RejectReason::NotHuman);
 
     // The question is still open, and pentd wrote no rule.

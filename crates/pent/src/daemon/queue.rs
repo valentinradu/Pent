@@ -14,7 +14,7 @@
 //!   menu that the session sent, so a menu with a wider entry does not help.
 //!   A wider answer to another question never resolves it either.
 //! - **pentd checks each answer:** the question exists, the `MenuIndex` is
-//!   in its menu, the source is the human (the advisor runs in pentd), and
+//!   in its menu, the source is the human, and
 //!   the target has the kind of the access and covers it.
 //! - **One run has at most [`MAX_OPEN_PER_SESSION`] open questions.** An
 //!   index finds the same access again without a scan.
@@ -34,7 +34,7 @@ use std::time::Duration;
 
 use super::random;
 use pent_rules::{
-    exact_target, Access, Advice, AgentReason, Answer, Ask, Class, Decision, MenuIndex, Question,
+    exact_target, Access, AgentReason, Answer, Ask, Class, Decision, MenuIndex, Question,
     QuestionId, RejectReason, Request, RuleKey, Scope, SessionId, Skip, Source, Target, Verdict,
 };
 
@@ -50,19 +50,7 @@ struct Entry {
     /// The reason of the agent of the session, after a skip. It is
     /// untrusted.
     reason: Option<AgentReason>,
-    /// The advice of the advisor.
-    advice: Option<Advice>,
-    /// The number of the newest consult of the advisor.
-    consult: u32,
-    /// The number of the consult of `advice`. An advice replaces only an
-    /// advice of an older consult, so a slow old consult cannot replace a
-    /// newer advice, and an old advice stays until a newer one comes.
-    advised: u32,
 }
-
-/// The most consults of the advisor for one question: the first one, and
-/// one for each of three new reasons of the agent.
-const MAX_CONSULTS: u32 = 4;
 
 /// The most open questions of one session. A run waits on far fewer; the
 /// limit stops a faulty run from making pentd grow without a limit.
@@ -147,9 +135,6 @@ impl Queue {
                 question: question.clone(),
                 orphaned: None,
                 reason: None,
-                advice: None,
-                consult: 0,
-                advised: 0,
             },
         );
         Ok((question, Asked::New))
@@ -316,56 +301,15 @@ impl Queue {
         Ok(true)
     }
 
-    /// Start a new consult of the advisor for the open question `id`, and
-    /// return its number. Returns `None` when the question is not open, or
-    /// when it had [`MAX_CONSULTS`] consults: the skips of an agent cannot
-    /// keep the advisor busy with one question.
-    pub(crate) fn begin_consult(&mut self, id: QuestionId) -> Option<u32> {
-        let entry = self.entry_mut(id)?;
-        if entry.consult >= MAX_CONSULTS {
-            return None;
-        }
-        entry.consult = entry.consult.saturating_add(1);
-        Some(entry.consult)
-    }
-
-    /// Return true if `ticket` is the newest consult of the open question
-    /// `id`.
-    pub(crate) fn is_consult(&self, id: QuestionId, ticket: u32) -> bool {
-        self.entry(id).is_some_and(|e| e.consult == ticket)
-    }
-
-    /// Keep the advice of the consult `ticket` on its open question.
-    /// Returns false when the question is not open any more, or when it
-    /// keeps the advice of a newer consult already. An older consult can
-    /// thus give the advice while a newer one runs, or when the newer one
-    /// fails.
-    pub(crate) fn set_advice(&mut self, advice: &Advice, ticket: u32) -> bool {
-        let Some(entry) = self.entry_mut(advice.id) else {
-            return false;
-        };
-        if entry.advice.is_some() && ticket <= entry.advised {
-            return false;
-        }
-        entry.advice = Some(advice.clone());
-        entry.advised = ticket;
-        true
-    }
-
     /// The entry of the open question `id`, to change.
     fn entry_mut(&mut self, id: QuestionId) -> Option<&mut Entry> {
         self.seq_of.get(&id).and_then(|seq| self.open.get_mut(seq))
     }
 
-    /// The open question `id`.
+    /// The open question `id`. Only the tests read one question.
+    #[cfg(test)]
     pub(crate) fn question(&self, id: QuestionId) -> Option<&Question> {
         self.entry(id).map(|e| &e.question)
-    }
-
-    /// The advice of each open question that has one, in the order of the
-    /// questions.
-    pub(crate) fn advices(&self) -> impl Iterator<Item = &Advice> + '_ {
-        self.open.values().filter_map(|e| e.advice.as_ref())
     }
 
     /// The skip of each open question that has a reason, in the order of

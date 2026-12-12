@@ -31,7 +31,7 @@ impl Hub {
         }
     }
 
-    /// Send the open questions, the skips and the advices to `outbox`, as
+    /// Send the open questions and the skips to `outbox`, as
     /// one batch with an end.
     pub(super) fn send_questions(&self, outbox: &Outbox) {
         let mut batch = Batch::default();
@@ -41,9 +41,6 @@ impl Hub {
         }
         for skip in state.queue.skips() {
             batch.push(&Message::Skip(skip));
-        }
-        for advice in state.queue.advices() {
-            batch.push(&Message::Advice(advice.clone()));
         }
         drop(state);
         batch.push(&Message::End);
@@ -86,9 +83,6 @@ impl Hub {
         }
         for skip in state.queue.skips() {
             batch.push(&Message::Skip(skip));
-        }
-        for advice in state.queue.advices() {
-            batch.push(&Message::Advice(advice.clone()));
         }
         for event in state.denials.recent() {
             batch.push(&Message::Event(event));

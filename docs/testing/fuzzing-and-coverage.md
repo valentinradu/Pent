@@ -72,7 +72,6 @@ The HTML report is in `target/llvm-cov/html/index.html`.
 
 | Target | The code that it reads | The property |
 |---|---|---|
-| `advisor_reply` | `pent/src/advisor/http.rs`, included as it is (the reader is private to the binary) | `parse_reply` does not panic, and its body is never longer than the reply. A reply that the target builds (status 200 to 999, with `Content-Length` or chunks, and bytes after the body) reads back to its status and its body. The target does not read `ReplyEnd`, which has its own unit tests. |
 | `domain_filter` | `pent_proxy::DomainFilter`, which matches with `DomainWidth::covers` of `pent-rules` | A wildcard matches only a name below its suffix, and each wildcard has a base. |
 | `hostname` | `pent_rules::DomainName` | The validator gives a name that follows the rules (no label starts or ends with `-`), and a second parse gives the same name. |
 | `protocol_line` | `Message::decode_line` of `pentd.sock` (`pent-rules`) | A line that the decoder accepts encodes to one line that decodes to the same message (PR-7). |
@@ -101,7 +100,7 @@ inputs is the honest measure, not the time.
 
 | Target | Inputs | Coverage (edges) | Features | Corpus |
 |--------|-------:|-----------------:|---------:|-------:|
-| `advisor_reply` | 32,351,965 | 188 | 573 | 126 |
+| `advisor_reply` (removed in 0.3.1 with the advisor) | 32,351,965 | 188 | 573 | 126 |
 | `domain_filter` | 11,084,509 | 364 | 1,630 | 546 |
 | `hostname` | 124,838,533 | 144 | 378 | 121 |
 | `protocol_line` | 159,966,966 | 804 | 2,403 | 1,243 |
@@ -109,12 +108,16 @@ inputs is the honest measure, not the time.
 | **Total** | **369,232,183** | | | |
 
 No target found a crash, a leak, a time-out or a broken property. The run
-covers the current forms: `protocol_line` with `PROTOCOL_VERSION` 2 and
+covered the forms of that date: `protocol_line` with `PROTOCOL_VERSION` 2 and
 each message of `pentd.sock` (the cause `base`, the operation `list`,
 `AgentDeny`, `Skip`, `Advice` with one note, the `home` and `workspace` of
 `Hold::Run`, the `context` of `Ask`, the `workspace` of `Forget`);
 `hostname` and `domain_filter` with `DomainName` and `DomainWidth`;
 `rule_file` with the field `workspace` and the scope `remember_here`.
+
+0.3.1 removes the message `Advice` and the source `model`, and the
+version of the protocol is now 4. The decoder and the rule parser have no
+new form, but no long run has read this code yet.
 
 ### The earlier runs
 

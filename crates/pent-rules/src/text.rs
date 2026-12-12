@@ -1,7 +1,7 @@
 //! The escape of text that a program chose, before it reaches a terminal
 //! or a log: [`safe`], for one field of one line.
 //!
-//! A path, a domain, a command line or a note of the advisor can hold a
+//! A path, a domain, a command line or a reason of the agent can hold a
 //! control character (an escape sequence of the terminal) or an invisible
 //! format character (a bidi override). Each screen and each log of pent
 //! shows such text only through these functions.

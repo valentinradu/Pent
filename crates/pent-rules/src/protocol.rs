@@ -1,6 +1,6 @@
 //! The protocol of `pentd.sock`: JSON lines.
 //!
-//! Each line is one frame, `{"v":3,"msg":{...}}`, and ends with `\n`. The
+//! Each line is one frame, `{"v":4,"msg":{...}}`, and ends with `\n`. The
 //! decoder reads only the version first, so a frame of a newer pent gives
 //! [`ProtocolError::Version`], also when the frame has new fields. A line
 //! has at most [`MAX_LINE_LEN`] bytes.
@@ -45,8 +45,6 @@
 //!   `agent.sock` and `pent run`.
 //! - [`Skip`]: the agent of a session sends one question of that session
 //!   up to the human, with a reason. pentd sends it to each watcher too.
-//! - [`Advice`]: the annotation of the advisor for an open question; pentd
-//!   sends it to each watcher.
 //!
 //! The agent in the sandbox has its own protocol on `agent.sock` (see
 //! [`crate::agent`]); `pent run` relays two of its requests with the
@@ -68,16 +66,14 @@ mod time;
 pub use code::{BadCode, QuestionId, SessionId, CODE_SPACE};
 pub use event::{DecidedBy, Denial, Event, EventsDropped};
 pub use forget::{Forget, Forgotten};
-pub use notes::{
-    Advice, AdvisorNote, AgentReason, BadNote, BadReason, Skip, MAX_NOTE_LEN, MAX_REASON_LEN,
-};
+pub use notes::{AgentReason, BadReason, Skip, MAX_REASON_LEN};
 pub use question::{Answer, Ask, MenuIndex, Question, Request, Scope, Verdict};
 pub use reject::{RejectReason, Rejected};
 pub use session::{Hold, SessionInfo};
 pub use time::{Deadline, DeadlineTooLong, Timestamp, MAX_DEADLINE};
 
 /// The version of the protocol that this code speaks.
-pub(crate) const PROTOCOL_VERSION: u32 = 3;
+pub(crate) const PROTOCOL_VERSION: u32 = 4;
 
 /// The longest line, in bytes, without the `\n`. A question with a long
 /// path and its menu fits many times.
@@ -142,8 +138,6 @@ pub enum Message {
     AgentDeny(QuestionId),
     /// See [`Skip`].
     Skip(Skip),
-    /// See [`Advice`].
-    Advice(Advice),
     /// The end of the reply to [`Message::Questions`] or
     /// [`Message::Denials`].
     End,

@@ -72,8 +72,6 @@ no question fails at a deadline.
 | `s` | Change the scope: this run, `remember` (a rule), or `remember here` (a rule for this workspace only). |
 | `a` / `d` | Allow or deny the question. |
 | `A` / `D` | Allow or deny the group of the question. |
-| `r` | Accept the recommendation of the advisor for the request. |
-| `R`, then `R` | Accept each recommendation of the advisor (never for a sensitive request). The first `R` shows the count. |
 | `Enter` or `i` | Show the facts: the place, the process chain, the earlier accesses. |
 | `Space` | Open the file of the request in your editor (`$VISUAL` or `$EDITOR`). Quit the editor to come back. |
 | `Tab` | Go to the events tab or the rules tab. |
@@ -165,20 +163,10 @@ your system gives.
 
 ## Configuration
 
-`pent config init` writes `~/.config/pent/pent.toml`. Both sections are
+`pent config init` writes `~/.config/pent/pent.toml`. Each section is
 optional.
 
 ```toml
-# A local model: it says what each request is, sums up the file, and
-# recommends allow or deny. Only your key (r, R) accepts it. The program can
-# steer the model, so read the request first.
-[advisor]
-server = "http://127.0.0.1:8012"            # llama-server or llama-swap
-model  = "qwen3.6-35b-a3b"
-api_key_file = "~/.config/llama-swap/api-key"
-protect = ["~/.storage/models"]             # the files of the model server
-ports   = [5800]                            # the other ports of the server
-
 # A command that pent runs when questions wait.
 [notify]
 command = ["notify-send", "pent", "a program waits for your answer"]

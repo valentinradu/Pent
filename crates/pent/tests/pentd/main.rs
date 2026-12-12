@@ -15,7 +15,6 @@
 #[path = "../common/mod.rs"]
 mod common;
 
-mod advisor;
 mod agent;
 mod clients;
 mod file_questions;

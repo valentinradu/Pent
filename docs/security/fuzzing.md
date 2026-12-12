@@ -15,7 +15,6 @@ The scope is each parser that reads bytes which an attacker chooses:
 | The address classification | `crates/pent-proxy/src/netaddr.rs` | The upstream DNS answer and the request |
 | The protocol of `pentd.sock` | `crates/pent-rules/src/protocol.rs` | A client of the socket ([protocol.md](protocol.md), PR-7) |
 | The rule files | `crates/pent-rules/src/rule_file.rs` | The user, by hand ([rules.md](rules.md), RF-11) |
-| The HTTP reply of the advisor server (`parse_reply`) | `crates/pent/src/advisor/http.rs` | The process that serves the port of the advisor |
 
 `agent.sock` and the requests of the FUSE server have no fuzz target. The
 decoder of `agent.sock` is the one of `pentd.sock` (AG-1 in

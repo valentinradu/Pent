@@ -9,10 +9,6 @@ use super::{Action, Key, KindFilter, Model, Tab};
 impl Model {
     /// Take a key of the user.
     pub(crate) fn key(&mut self, key: Key) -> Vec<Action> {
-        // Each key but `R` cancels a first `R`, also a key of another tab.
-        if key != Key::Char('R') {
-            self.disarm_accept_all();
-        }
         match key {
             Key::Char('q') | Key::Esc => return vec![Action::Quit],
             Key::Tab | Key::BackTab => {
@@ -63,7 +59,7 @@ impl Model {
                 self.status = None;
                 self.details = true;
             }
-            Key::Char('a' | 'd' | 'A' | 'D' | 'r' | 'R')
+            Key::Char('a' | 'd' | 'A' | 'D')
                 if !self.confirmed(matches!(key, Key::Char('A' | 'D'))) => {}
             // A move from a selection that the human did not confirm does
             // not confirm the new selection: the key can come just after the
@@ -97,8 +93,6 @@ impl Model {
             Key::Char('d') => return self.answer(Decision::Deny),
             Key::Char('A') => return self.answer_group(Decision::Allow),
             Key::Char('D') => return self.answer_group(Decision::Deny),
-            Key::Char('r') => return self.accept_recommendation(),
-            Key::Char('R') => return self.accept_all(),
             _ => {}
         }
         Vec::new()

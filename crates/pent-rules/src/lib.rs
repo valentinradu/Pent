@@ -52,11 +52,10 @@ pub use localhost::{is_localhost_name, is_loopback, LocalhostPorts, CONTROL_PORT
 pub use path::{lexical_normal, PathForms};
 pub use place::{describe_place, tool_root};
 pub use protocol::{
-    Advice, AdvisorNote, AgentReason, Answer, Ask, BadCode, BadNote, BadReason, Deadline,
-    DeadlineTooLong, DecidedBy, Denial, Event, EventsDropped, Forget, Forgotten, Hold, MenuIndex,
-    Message, ProtocolError, Question, QuestionId, RejectReason, Rejected, Request, Scope,
-    SessionId, SessionInfo, Skip, Timestamp, Verdict, CODE_SPACE, MAX_DEADLINE, MAX_LINE_LEN,
-    MAX_NOTE_LEN, MAX_REASON_LEN,
+    AgentReason, Answer, Ask, BadCode, BadReason, Deadline, DeadlineTooLong, DecidedBy, Denial,
+    Event, EventsDropped, Forget, Forgotten, Hold, MenuIndex, Message, ProtocolError, Question,
+    QuestionId, RejectReason, Rejected, Request, Scope, SessionId, SessionInfo, Skip, Timestamp,
+    Verdict, CODE_SPACE, MAX_DEADLINE, MAX_LINE_LEN, MAX_REASON_LEN,
 };
 pub use rule::{
     Access, Decision, Depth, DomainName, DomainNameError, DomainWidth, FileKind, PathWidth, Rule,

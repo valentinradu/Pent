@@ -40,9 +40,9 @@ fn an_answer_is_checked() {
         q.answer(&answer(a.id, Decision::Allow, 9, Scope::Run)),
         Err(RejectReason::BadWidth)
     );
-    let mut model = answer(a.id, Decision::Allow, 0, Scope::Run);
-    model.source = Source::Model;
-    assert_eq!(q.answer(&model), Err(RejectReason::NotHuman));
+    let mut agent = answer(a.id, Decision::Allow, 0, Scope::Run);
+    agent.source = Source::Agent;
+    assert_eq!(q.answer(&agent), Err(RejectReason::NotHuman));
     // A refused answer leaves the question open.
     assert_eq!(q.len(), 1);
 }

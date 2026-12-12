@@ -1,56 +1,7 @@
-//! The tests of the classes of a session: pentd reads them again at each
-//! run, and a run with another home gets the classes of that home too.
+//! The tests of the classes of a session: a run with another home gets the
+//! classes of that home too.
 
 use super::*;
-
-/// pentd reads its classes again at the start of each run: a port that
-/// the settings put into the pent class after the start of pentd gets
-/// no question in a later run. A source that gives `None` (settings
-/// that pentd cannot read) keeps the classes.
-#[tokio::test]
-async fn each_run_reads_the_classes_again() {
-    let hub = hub_with(None);
-    let port = NonZeroU16::new(8012).unwrap();
-    // Before the change, the port is a normal question.
-    let _first = ask_port(&hub, 8012).await;
-    let advised = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let flag = Arc::clone(&advised);
-    hub.set_class_source(Box::new(move || {
-        flag.load(std::sync::atomic::Ordering::SeqCst)
-            .then(|| Classes::new(std::path::Path::new("/home/u"), &[]).with_pent_ports(&[port]))
-    }));
-    // A source with no answer keeps the classes: still a question.
-    let _kept = ask_port(&hub, 8012).await;
-    advised.store(true, std::sync::atomic::Ordering::SeqCst);
-    let (session, mut rx, _c) = Outbox::new();
-    let mut role = Role::Client;
-    let hold = Hold::Run {
-        workspace: None,
-        key: "cargo".parse().unwrap(),
-        command: vec![],
-        home: None,
-    };
-    hub.handle(&mut role, &session, Message::Hold(hold)).await;
-    let request = pent_rules::Ask {
-        session: SessionId(0),
-        key: "cargo".parse().unwrap(),
-        program: "psql".into(),
-        context: pent_rules::Context::default(),
-        request: Request::Localhost(port),
-        class: Class::Normal,
-        menu: vec![],
-        asked: Timestamp(0),
-        deadline: None,
-    };
-    hub.handle(&mut role, &session, Message::Ask(request)).await;
-    assert!(matches!(
-        &messages(&mut rx)[..],
-        [Message::Rejected(Rejected {
-            reason: RejectReason::NoAnswer,
-            ..
-        })]
-    ));
-}
 
 /// The classes of a session with another home are built one time, at
 /// the hold; a session with no home uses the classes of pentd.

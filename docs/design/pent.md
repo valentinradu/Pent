@@ -29,9 +29,9 @@ the program runs. The answer is the rule, and pent keeps it for the next run.
  ┌──────────────────────────────────────────────┐   ┌──────────────────────────────┐
  │ namespaces, Landlock, seccomp                │   │ the queue of questions       │
  │ FUSE server + graft helper  (files)          │◄─►│ the open questions           │
- │ supervisor of connect(2)    (sockets, ports) │   │ the advisor (on a server)    │
- │ proxy and DNS               (network)        │   │ the writes to the rules      │
- │ lookups in the rules        (fast path)      │   │ the notification hook        │
+ │ supervisor of connect(2)    (sockets, ports) │   │ the writes to the rules      │
+ │ proxy and DNS               (network)        │   │ the notification hook        │
+ │ lookups in the rules        (fast path)      │   │                              │
  └──────────────────────────────────────────────┘   └──────────────▲───────────────┘
                      ▲                                             │ pentd.sock
                      │ agent.sock (denials, deny, skip)            │
@@ -40,8 +40,8 @@ the program runs. The answer is the rule, and pent keeps it for the next run.
 
 - **`pent run` holds the fast path.** It reads the rules itself and talks to
   pentd only when no rule answers.
-- **pentd holds the decisions:** the questions, the advisor,
-  the writes to the rules and the notification hook. It does no sandboxing.
+- **pentd holds the decisions:** the questions, the writes to the rules
+  and the notification hook. It does no sandboxing.
 - **If pentd fails,** each access that waits gets the error of a refusal.
   The rules still apply.
 
@@ -235,64 +235,21 @@ Each layer answers `allow`, `deny` or `skip` (the next layer decides).
   `--read`, `--write`, `--execute`, `--allow`, `--unix-socket`,
   `--localhost`. `--network blocked` refuses each network access with no
   question.
-- **The advisor model is no layer** (section 8).
 
-## 8. The advisor model
+## 8. No model
 
-**The model never decides by itself** (decisions of the user, 2026-11-29
-and 2026-12-11). It reads text that the program controls, so it gives an
-opinion, and only a key of the human accepts it: `r` for the selected
-question, `R` twice for each question with an opinion (never a sensitive
-one). There is no mode `auto`. A program can make the model recommend an
-allow (`docs/security/advisor.md`, Limits).
-
-### 8.1 A local server
-
-The advisor is a model behind a local llama.cpp server (`llama-server`,
-often under `llama-swap`). Without `[advisor] server` in `pent.toml`, there
-is no advisor.
-
-```toml
-[advisor]
-server = "http://127.0.0.1:8012"   # a llama.cpp server, on loopback only
-model  = "qwen3.6-35b-a3b"         # the name of the model on that server
-api_key_file = "~/.config/llama-swap/api-key"   # when the server has a key
-```
-
-- **The interface** is `/v1/chat/completions` with a GBNF `grammar`, greedy
-  sampling and a limit of tokens. Each reply has a limit of 1 MiB and 120 s.
-  `pent check` asks `/v1/models`.
-- **Loopback only.** Pent refuses a server that is not on `127.0.0.1`, `::1`
-  or `localhost`: the cases hold paths and command lines.
-- **The owner of the server.** pentd sends the key and the case only to a
-  server of its own user or of root (from `/proc/net/tcp`).
-- **The sandbox never reaches the server.** Its port, `[advisor] ports`,
-  `[advisor] protect` (the model files and the configuration) and the key
-  file are in the pent class.
-- **Each answer is untrusted.** Pent checks it with its own parser.
-- **The model** comes from the user; pent downloads nothing.
-  `docs/testing/advisor-models.md` lists the tested models.
-
-### 8.2 Input and output
-
-- **The input is typed fields:** the root program and its command line, the
-  program that makes the access, the kind, the target, the class, the rules
-  of the key, the reason of the agent, and for a normal file the start of
-  the file or the names in the directory. Each field can hold text of an
-  attacker, so the model gets it as untrusted data. A sensitive file gives
-  no content.
-- **The output is an opinion and one sentence** of at most 240 bytes (the
-  grammar forces it): `allow:` or `deny:`, then what the access is, what
-  the file holds, and why the program can need it, or that it does not fit
-  the command, or that it is a secret. It has no width. The facts of the
-  question (section 11) come first.
+**Pent has no model.** 0.3.0 had an advisor: a local model that
+recommended an answer, and a key of the human accepted it. It was too slow
+on a normal machine, and the facts of each question (section 11) and the
+fixed groups of the monitor give the human the same help. 0.3.1 removes it
+(decision of the user, 2026-12-12). The human decides each question.
 
 ## 9. Agents
 
 - **`pent run -- claude` is the supported way to run an agent.** Each child
   of the agent, also its file tools, is in the same sandbox.
 - **The agent cannot allow.** Inside the sandbox it cannot reach
-  `pentd.sock`, the rules, `pent.toml` or the model.
+  `pentd.sock`, the rules or `pent.toml`.
 - **`agent.sock` is the one channel of the agent.** `pent run` serves it for
   the life of the run, and `PENT_AGENT_SOCK` names it. The verbs:
   - `denials`: the refusals of the run;

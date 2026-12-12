@@ -8,7 +8,6 @@ use pent_rules::{FileKind, MenuIndex, PathWidth, Request, RulePath, Sensitive, T
 
 use super::*;
 
-mod advisor;
 mod answers;
 mod questions;
 mod writes;

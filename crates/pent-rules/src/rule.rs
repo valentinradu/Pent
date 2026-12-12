@@ -1,6 +1,6 @@
 //! The rules: the answers that pent keeps for the next run.
 //!
-//! A rule is one answer of the human or of the model: a target (a file width,
+//! A rule is one answer of the human: a target (a file width,
 //! a domain width, a Unix socket or a port on localhost) and a decision. The
 //! rules of one root program form a [`RuleSet`], and [`RuleSet::decide`] tells
 //! whether a rule answers one access.
@@ -126,8 +126,6 @@ impl Decision {
 pub enum Source {
     /// The human, in `pent monitor` or with `pent allow`.
     Human,
-    /// The advisor model.
-    Model,
     /// The agent in the sandbox, through `agent.sock`. It can only deny,
     /// for one run, so pentd never writes a rule with this source.
     Agent,
@@ -139,7 +137,6 @@ impl Source {
     pub const fn name(self) -> &'static str {
         match self {
             Self::Human => "human",
-            Self::Model => "model",
             Self::Agent => "agent",
         }
     }

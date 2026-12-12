@@ -62,7 +62,7 @@ impl ConfigLoader {
     }
 
     /// Load only the global config, for the settings that no other file may
-    /// set (`[notify]`, `[advisor]`). `None` when the directories are not
+    /// set (`[notify]`). `None` when the directories are not
     /// known or the file is absent.
     ///
     /// # Errors

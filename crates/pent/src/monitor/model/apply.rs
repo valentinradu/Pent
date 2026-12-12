@@ -80,13 +80,6 @@ impl Model {
             Message::Skip(skip) if self.questions.iter().any(|q| q.id == skip.id) => {
                 self.reasons.insert(skip.id, skip.reason);
             }
-            Message::Advice(advice) if self.questions.iter().any(|q| q.id == advice.id) => {
-                let before = self.advices.get(&advice.id).and_then(|a| a.recommendation);
-                if self.selected == Some(advice.id) && before != advice.recommendation {
-                    self.advice_changed = Some((advice.id, self.now()));
-                }
-                self.advices.insert(advice.id, advice);
-            }
             _ => {}
         }
         Vec::new()
@@ -107,7 +100,6 @@ impl Model {
         self.refresh_groups();
         self.widths.remove(&id);
         self.reasons.remove(&id);
-        self.advices.remove(&id);
         if self.selected != Some(id) {
             return;
         }

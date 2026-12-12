@@ -100,12 +100,10 @@ pub(crate) async fn questions(args: &QuestionsArgs) -> Result<(), CliError> {
     let mut call = Call::send(&RuntimeDir::from_env(), &Message::Questions).await?;
     let mut questions = Vec::new();
     let mut skips = Vec::new();
-    let mut advices = Vec::new();
     loop {
         match call.next().await? {
             Message::Question(question) => questions.push(question),
             Message::Skip(skip) => skips.push(skip),
-            Message::Advice(advice) => advices.push(advice),
             Message::Rejected(Rejected { reason, .. }) => {
                 return Err(DaemonError::Rejected(reason).into())
             }
@@ -122,21 +120,11 @@ pub(crate) async fn questions(args: &QuestionsArgs) -> Result<(), CliError> {
             let tagged = serde_json::json!({ "skip": skip });
             println!("{}", serde_json::to_string(&tagged).map_err(failed)?);
         }
-        for advice in &advices {
-            let tagged = serde_json::json!({ "advice": advice });
-            println!("{}", serde_json::to_string(&tagged).map_err(failed)?);
-        }
         return Ok(());
     }
     let home = dirs::home_dir();
     for question in &questions {
         print!("{}", question_text(question, home.as_deref()));
-        if let Some(advice) = advices.iter().find(|a| a.id == question.id) {
-            println!(
-                "    the model notes (untrusted): {}",
-                safe(advice.note.as_str())
-            );
-        }
         if let Some(skip) = skips.iter().find(|s| s.id == question.id) {
             println!(
                 "    the agent says (untrusted): {}",

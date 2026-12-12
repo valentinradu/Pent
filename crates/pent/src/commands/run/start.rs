@@ -11,7 +11,6 @@ use pent_rules::{RuleKey, RuleSet};
 use pent_sandbox::build_env;
 use pent_settings::{ConfigLoader, RuleStore};
 
-use super::network::open_flag_ports;
 use crate::cli::RunArgs;
 use crate::commands::decide::{flag_warnings, Decider, FlagLists, Grants};
 use crate::error::CliError;
@@ -74,11 +73,7 @@ pub(super) fn start(args: &RunArgs, cwd: &Path) -> Result<Start, CliError> {
     let run_home = pent_settings::child_home(env_map.get("HOME").map(String::as_str), cwd);
     // After the settings and the rules: a run that fails on them starts no
     // pentd.
-    let classes = run_classes(
-        dirs::home_dir().as_deref(),
-        run_home.as_deref(),
-        &settings.advisor,
-    );
+    let classes = run_classes(dirs::home_dir().as_deref(), run_home.as_deref());
     if let Some(text) = no_classes_warning(classes.is_some(), args.no_sandbox) {
         ui::warn(text);
     }
@@ -87,7 +82,7 @@ pub(super) fn start(args: &RunArgs, cwd: &Path) -> Result<Start, CliError> {
         classes.as_ref(),
         crate::commands::decide::PathKind::of,
     );
-    let flag_ports = open_flag_ports(&args.localhost, classes.as_ref());
+    let flag_ports = args.localhost.clone();
     // The flag layer takes the workspace as the user wrote it, and the
     // canonical form too (see `FlagLists::rules`).
     let written_workspace = args
@@ -308,9 +303,8 @@ pub(super) fn no_classes_warning(has_classes: bool, no_sandbox: bool) -> Option<
 pub(super) fn run_classes(
     real: Option<&Path>,
     run: Option<&Path>,
-    advisor: &pent_settings::AdvisorSettings,
 ) -> Option<crate::daemon::classes::Classes> {
-    let classes = crate::daemon::classes::Classes::of_user(real.or(run)?, advisor);
+    let classes = crate::daemon::classes::Classes::of_user(real.or(run)?);
     Some(match run {
         Some(run) => classes.with_home(run),
         None => classes,

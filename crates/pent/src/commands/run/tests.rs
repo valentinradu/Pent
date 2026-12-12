@@ -102,13 +102,8 @@ fn the_hold_names_only_another_home() {
 /// area) and the real home directory of the user.
 #[test]
 fn the_classes_of_a_run_guard_both_homes() -> Result<(), Box<dyn std::error::Error>> {
-    let advisor = pent_settings::AdvisorSettings::default();
-    let classes = run_classes(
-        Some(Path::new("/home/u")),
-        Some(Path::new("/srv/alt")),
-        &advisor,
-    )
-    .ok_or("no classes")?;
+    let classes =
+        run_classes(Some(Path::new("/home/u")), Some(Path::new("/srv/alt"))).ok_or("no classes")?;
     for path in ["/srv/alt/.ssh/id_ed25519", "/home/u/.ssh/id_ed25519"] {
         let request = pent_rules::Request::File {
             kind: pent_rules::FileKind::Read,
@@ -119,7 +114,7 @@ fn the_classes_of_a_run_guard_both_homes() -> Result<(), Box<dyn std::error::Err
             "{path} is not sensitive"
         );
     }
-    assert!(run_classes(None, None, &advisor).is_none());
+    assert!(run_classes(None, None).is_none());
     // A sandboxed run with no classes says so.
     assert!(no_classes_warning(false, false).is_some());
     assert!(no_classes_warning(true, false).is_none());
@@ -273,13 +268,6 @@ fn the_localhost_status_names_the_ports() {
     assert_eq!(
         merge_ports(&[port(3), port(2)], &[port(2), port(1)]),
         LocalhostPorts::new([port(1), port(2), port(3)])
-    );
-    // `--localhost` does not open the port of the advisor.
-    let classes = crate::daemon::classes::Classes::new(Path::new("/home/u"), &[])
-        .with_pent_ports(&[port(8012)]);
-    assert_eq!(
-        open_flag_ports(&[port(8012), port(3000)], Some(&classes)),
-        vec![port(3000)]
     );
     let flag = resolve_network(Some(NetworkModeArg::Blocked), &[], &[]);
     assert!(blocks_localhost(flag));

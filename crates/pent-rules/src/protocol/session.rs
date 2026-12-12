@@ -14,7 +14,7 @@ pub enum Hold {
     Run {
         /// The key of the run: the file name of the root program.
         key: RuleKey,
-        /// The command line, for the advisor and for `pent monitor`. The
+        /// The command line, for `pent monitor`. The
         /// program chose it, so it is untrusted text.
         command: Vec<String>,
         /// The home directory of the run (`HOME` of its environment), when

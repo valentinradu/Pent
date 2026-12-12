@@ -97,7 +97,7 @@ fn each_kind_survives_a_round_trip() -> Result<(), Box<dyn std::error::Error>> {
                     width: PathWidth::Subtree(path("/home/u/.cargo")?),
                 },
                 Decision::Allow,
-                Source::Model,
+                Source::Human,
                 1_795_000_000,
             ),
             rule(
@@ -121,7 +121,7 @@ fn each_kind_survives_a_round_trip() -> Result<(), Box<dyn std::error::Error>> {
             rule(
                 Target::Domain("**.cdn.example".parse()?),
                 Decision::Allow,
-                Source::Model,
+                Source::Human,
                 5,
             ),
             rule(
@@ -350,7 +350,7 @@ fn port_rule(port: u16, secs: u64) -> Rule {
     Rule {
         target: Target::Localhost(NonZeroU16::new(port).unwrap_or(NonZeroU16::MIN)),
         decision: Decision::Allow,
-        source: Source::Model,
+        source: Source::Human,
         created: at(secs),
         workspace: None,
     }

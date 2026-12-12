@@ -1,7 +1,6 @@
 #[cfg(not(target_os = "linux"))]
 compile_error!("pent runs on Linux only");
 
-mod advisor;
 mod agent;
 mod cli;
 mod commands;

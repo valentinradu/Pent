@@ -27,7 +27,6 @@
 //! Thus pentd never stops between the accept of a connection and its first
 //! message, and it stays while `pent monitor` is open.
 
-mod advisor;
 mod answer;
 mod outbox;
 mod session;
@@ -100,37 +99,16 @@ pub(crate) struct Hub {
     state: Mutex<State>,
     activity: watch::Sender<Activity>,
     rules: Option<RuleStore>,
-    /// The profiles, for the rules that the advisor reads. Only the
-    /// commands of the user write them.
-    profiles: Option<RuleStore>,
     /// The classes of the user. pentd computes the class and the menu of
     /// each question itself, so a faulty session cannot make a sensitive
     /// access look normal or offer a wide target for it.
-    classes: std::sync::RwLock<Option<Classes>>,
-    /// The source of the classes, which pentd reads again at the start of
-    /// each run: `pent run` reads the settings at its start too, so both
-    /// see the same `[advisor] protect` and `[advisor] ports`. `None` from the
-    /// source keeps the classes as they are.
-    class_source: std::sync::OnceLock<ClassSource>,
+    classes: Option<Classes>,
     /// One answer at a time from the queue to the rule file, so the file
     /// gets the answers in the order of the queue.
     writes: tokio::sync::Mutex<()>,
     /// The count of new questions, for the notification hook.
     new_questions: watch::Sender<u64>,
-    /// The advisor, when the settings name one. It only advises.
-    advisor: std::sync::OnceLock<Arc<dyn crate::advisor::Advisor>>,
-    /// The places for a call to the advisor: a burst of questions waits
-    /// here, and does not open a connection to the server for each one.
-    advisor_slots: tokio::sync::Semaphore,
 }
-
-/// A function that gives the classes of the user again, or `None` to keep
-/// them.
-pub(crate) type ClassSource = Box<dyn Fn() -> Option<Classes> + Send + Sync>;
-
-/// The most calls to the advisor at one time. A llama.cpp server answers few
-/// requests at one time; the others only wait at the server.
-const ADVISOR_CALLS: usize = 2;
 
 /// The role of one connection.
 #[derive(Debug)]
@@ -173,34 +151,11 @@ impl Drop for ConnectionGuard {
 }
 
 impl Hub {
-    /// Give the hub the source of its classes (see [`ClassSource`]). A
-    /// second source changes nothing.
-    pub(crate) fn set_class_source(&self, source: ClassSource) {
-        if self.class_source.set(source).is_err() {
-            tracing::debug!("pentd has a source of classes already");
-        }
-    }
-
-    /// Read the classes again from their source, if the hub has one.
-    fn reload_classes(&self) {
-        if let Some(classes) = self.class_source.get().and_then(|source| source()) {
-            *self
-                .classes
-                .write()
-                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(classes);
-        }
-    }
-
     /// A new hub. `rules` is `None` when pent cannot find the rule files;
     /// then an answer with the scope `remember` holds only for this run.
-    /// `profiles` is the store of the profiles, `None` when pent cannot
-    /// find it. `classes` is `None` when pent does not know the home
+    /// `classes` is `None` when pent does not know the home
     /// directory; then pentd refuses each question with `NoAnswer`.
-    pub(crate) fn new(
-        rules: Option<RuleStore>,
-        profiles: Option<RuleStore>,
-        classes: Option<Classes>,
-    ) -> Arc<Self> {
+    pub(crate) fn new(rules: Option<RuleStore>, classes: Option<Classes>) -> Arc<Self> {
         Arc::new(Self {
             state: Mutex::new(State {
                 queue: Queue::default(),
@@ -212,13 +167,9 @@ impl Hub {
             }),
             activity: watch::Sender::new(Activity::default()),
             rules,
-            profiles,
-            classes: std::sync::RwLock::new(classes),
-            class_source: std::sync::OnceLock::new(),
+            classes,
             writes: tokio::sync::Mutex::new(()),
             new_questions: watch::Sender::new(0),
-            advisor: std::sync::OnceLock::new(),
-            advisor_slots: tokio::sync::Semaphore::new(ADVISOR_CALLS),
         })
     }
 

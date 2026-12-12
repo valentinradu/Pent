@@ -181,8 +181,7 @@ The proxy (`crates/pent-proxy/tests/security_network/`, unless named):
 - A decimal IP string (`2130706433`) is a name, which the allowlist
   refuses. (`http_connect_decimal_ip_form_is_not_resolved_to_loopback`)
 - One parser (`pent_rules::parse_authority`) reads each `host:port` of a
-  CONNECT target, a plain HTTP target, a `Host` header and the URL of the
-  advisor. It refuses the port 0, a port with a sign, a port above 65535,
+  CONNECT target, a plain HTTP target and a `Host` header. It refuses the port 0, a port with a sign, a port above 65535,
   an IPv6 address without brackets, and brackets around a text that is not
   an IPv6 address. Such a request gets 400 and no event. (`authority::tests`
   in `pent-rules`, `test_parse_http_connect_target_ip_literal`,

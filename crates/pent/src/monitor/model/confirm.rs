@@ -46,10 +46,6 @@ impl Model {
     /// counts as a change now.
     pub(crate) fn editor_closed(&mut self) {
         self.mark_changed();
-        let now = self.now();
-        if let Some((_, at)) = self.advice_changed.as_mut() {
-            *at = now;
-        }
     }
 
     /// Return true if the last change came less than [`SETTLE_TIME`] ago.

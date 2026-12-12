@@ -10,7 +10,7 @@
 //! - **Normal:** everything else.
 //!
 //! The width menu lists the targets that an answer can name, from the
-//! narrowest to the widest. The human or the model picks one by its number,
+//! narrowest to the widest. The human picks one by its number,
 //! so nobody writes a path or a domain by hand.
 //!
 //! The sensitive data is here, in one place: the guard list
@@ -120,7 +120,7 @@ impl Sensitive {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Class {
-    /// The model or the human answers, with any width of the menu.
+    /// The human answers, with any width of the menu.
     Normal,
     /// Only the human answers, with the exact target.
     Sensitive(Sensitive),

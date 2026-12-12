@@ -70,22 +70,9 @@ impl Hub {
         };
         let batch = Batch::of(&Message::Skip(skip.clone()));
         outbox.send(batch.clone());
-        // A repeat of the same reason goes to no watcher and to no advisor.
-        if !new {
-            return;
-        }
-        broadcast(&mut state.watchers, &batch);
-        // The advisor reads the reason of the agent and gives its advice
-        // again (at most `MAX_CONSULTS` times). The advice decides nothing.
-        let question = state.queue.question(skip.id).cloned();
-        let command = state
-            .denials
-            .info(session)
-            .map(|info| info.command)
-            .unwrap_or_default();
-        drop(state);
-        if let Some(question) = question {
-            self.consult(question, command, Some(skip.reason));
+        // A repeat of the same reason goes to no watcher.
+        if new {
+            broadcast(&mut state.watchers, &batch);
         }
     }
 

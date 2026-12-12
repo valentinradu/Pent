@@ -131,41 +131,7 @@ async fn accept_loop(
             None
         }
     };
-    // One read of the advisor settings for the classes and the advisor, so the
-    // pent class holds the port of the server that the hub asks.
-    let advisor = match crate::advisor::settings() {
-        Ok(advisor) => Some(advisor),
-        Err(e) => {
-            tracing::error!(
-                "pentd cannot read the advisor settings: {e}; it runs without an advisor"
-            );
-            None
-        }
-    };
-    let profiles = match pent_settings::RuleStore::open_profiles() {
-        Ok(store) => Some(store),
-        Err(e) => {
-            tracing::warn!("pentd cannot find the profiles: {e}");
-            None
-        }
-    };
-    let hub = Hub::new(
-        rules,
-        profiles,
-        classifier(&advisor.clone().unwrap_or_default()),
-    );
-    // At the start of each run, the classes again from the settings; a
-    // settings file that pentd cannot read keeps the classes as they are.
-    hub.set_class_source(Box::new(|| {
-        crate::advisor::settings()
-            .ok()
-            .and_then(|advisor| classifier(&advisor))
-    }));
-    // The advisor before the first connection: a run that asks at once must
-    // find it. pentd does not wait for the server here.
-    if let Some(advisor) = &advisor {
-        crate::advisor::configure(&hub, advisor);
-    }
+    let hub = Hub::new(rules, classifier());
     // The hook watches the new questions from here, before the first
     // connection: a subscription inside the task could come after the
     // first question, and that question would start no hook.
@@ -223,15 +189,14 @@ async fn accept_loop(
 }
 
 /// The classes of the user: the home directory, the directories of pent
-/// (config, state, runtime) also when the XDG variables move them, and the
-/// port and the key file of the advisor of `advisor`. Returns
+/// (config, state, runtime) also when the XDG variables move them. Returns
 /// `None` when the home directory is not known.
-fn classifier(advisor: &pent_settings::AdvisorSettings) -> Option<super::classes::Classes> {
+fn classifier() -> Option<super::classes::Classes> {
     let Some(home) = dirs::home_dir() else {
         tracing::warn!("pentd does not know the home directory; it refuses each question");
         return None;
     };
-    Some(super::classes::Classes::of_user(&home, advisor))
+    Some(super::classes::Classes::of_user(&home))
 }
 
 /// The directories of pent that the XDG variables can move: the runtime

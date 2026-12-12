@@ -73,7 +73,6 @@ defects; they are fixed too (the first three rows below).
 | File | Test | Reason |
 |---|---|---|
 | `crates/pent-sandbox/src/linux/tests/stub.rs` | `helper_stub_for_the_parent_death_test` | a helper process of another test |
-| `crates/pent/src/advisor/quality/tests.rs` | `measure_the_annotations_of_the_environment`, `diagnose_the_model_of_the_environment` | a measurement or a diagnostic against a real server ([advisor-models.md](advisor-models.md)) |
 
 The three `OPEN` tests of the audit pass now, with no mark:
 `test_unix_socket_connect_outside_the_rules` (LS-1),

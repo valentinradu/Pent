@@ -15,14 +15,10 @@
 //! - **An answer** names the selected place in the width menu and the
 //!   scope. pentd checks it (`docs/security/pentd.md`, QU-3); the model only
 //!   builds it. A sensitive question has only its exact target in its menu.
-//! - **A recommendation of the advisor** decides nothing. `r` accepts the
-//!   recommendation of the selected question, and `R` twice accepts each
-//!   recommendation (see [`advised`]).
 //! - **The events** keep the last [`MAX_EVENTS`], with a filter by session
 //!   and by kind. pentd can drop events for a slow monitor; the model counts
 //!   them, so the screen shows each loss.
 
-mod advised;
 mod answer;
 mod apply;
 mod confirm;
@@ -127,8 +123,6 @@ pub(crate) struct Model {
     /// The reason of the agent for each question that it skipped. It is
     /// untrusted.
     reasons: HashMap<QuestionId, pent_rules::AgentReason>,
-    /// The advice of the advisor for each question that has one.
-    advices: HashMap<QuestionId, pent_rules::Advice>,
     selected: Option<QuestionId>,
     scope: Scope,
     details: bool,
@@ -156,16 +150,9 @@ pub(crate) struct Model {
     /// The group of the selection at the last key of the human. A group
     /// answer goes only when the group is still the same (SEC-1).
     seen_group: Option<Group>,
-    /// The answers that the first `R` showed: the next key `R` sends them,
-    /// if they are still the same (see [`advised`]).
-    accept_all_armed: Option<Vec<pent_rules::Answer>>,
     /// The time of the last change of the selection or of its group with
     /// no key of the human (see [`confirm`]).
     changed_at: Option<std::time::Instant>,
-    /// The question and the time of the last change of the recommendation
-    /// of the selected question: `r` then needs a confirmation (see
-    /// [`advised`]).
-    advice_changed: Option<(QuestionId, std::time::Instant)>,
     /// The time of a test, in place of the clock.
     #[cfg(test)]
     fixed_now: Option<std::time::Instant>,
@@ -177,7 +164,6 @@ impl Default for Model {
             questions: Vec::new(),
             widths: HashMap::new(),
             reasons: HashMap::new(),
-            advices: HashMap::new(),
             selected: None,
             scope: Scope::Run,
             details: false,
@@ -194,9 +180,7 @@ impl Default for Model {
             status: None,
             unconfirmed: false,
             seen_group: None,
-            accept_all_armed: None,
             changed_at: None,
-            advice_changed: None,
             #[cfg(test)]
             fixed_now: None,
         }
@@ -352,11 +336,6 @@ impl Model {
     /// Show `text` on the status line.
     pub(crate) fn set_status(&mut self, text: String) {
         self.status = Some(text);
-    }
-
-    /// The advice of the advisor for the question `id`.
-    pub(crate) fn advice(&self, id: QuestionId) -> Option<&pent_rules::Advice> {
-        self.advices.get(&id)
     }
 
     /// The reason of the agent for the question `id`, after a skip.
