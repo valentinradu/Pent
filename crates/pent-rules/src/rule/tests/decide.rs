@@ -1,5 +1,5 @@
-//! The tests of the decision of a rule set: the kinds, the widths, the
-//! rank of a match and a tie.
+//! The tests of the decision of a rule set: the kinds, the widths, and a
+//! deny that always wins.
 
 use super::*;
 
@@ -60,7 +60,7 @@ fn an_exact_list_rule_covers_only_that_directory() -> TestResult {
 }
 
 #[test]
-fn the_most_specific_rule_wins() -> TestResult {
+fn a_deny_always_wins() -> TestResult {
     let rules = set(vec![
         file(
             FileKind::Read,
@@ -82,14 +82,16 @@ fn the_most_specific_rule_wins() -> TestResult {
         rules.decide(&read(&path("/home/u/x/secret")?)),
         Some(Decision::Deny)
     );
+    // The exact allow inside the subtree of a deny does not apply.
     assert_eq!(
         rules.decide(&read(&path("/home/u/x/a")?)),
-        Some(Decision::Allow)
+        Some(Decision::Deny)
     );
     assert_eq!(
         rules.decide(&read(&path("/home/u/y")?)),
         Some(Decision::Deny)
     );
+    assert_eq!(rules.decide(&read(&path("/home/v")?)), None);
     Ok(())
 }
 

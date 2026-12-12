@@ -60,6 +60,8 @@ pub(super) fn start(args: &RunArgs, cwd: &Path) -> Result<Start, CliError> {
         &key,
         rule_workspace.as_ref(),
     )?;
+    let rules =
+        crate::commands::rules::global_layer(rules, &global_policy()?, rule_workspace.as_ref());
     for (profile, count) in profiles {
         ui::status(
             "profile",
@@ -77,11 +79,6 @@ pub(super) fn start(args: &RunArgs, cwd: &Path) -> Result<Start, CliError> {
     if let Some(text) = no_classes_warning(classes.is_some(), args.no_sandbox) {
         ui::warn(text);
     }
-    let grants = Grants::of(
-        &rules,
-        classes.as_ref(),
-        crate::commands::decide::PathKind::of,
-    );
     let flag_ports = args.localhost.clone();
     // The flag layer takes the workspace as the user wrote it, and the
     // canonical form too (see `FlagLists::rules`).
@@ -102,6 +99,12 @@ pub(super) fn start(args: &RunArgs, cwd: &Path) -> Result<Start, CliError> {
             rule_workspace.as_ref(),
         ),
     ));
+    let grants = Grants::of(
+        decider.policy(),
+        crate::commands::decide::GLOBAL,
+        decider.classes(),
+        crate::commands::decide::PathKind::of,
+    );
     // `agent.sock` (design, section 9): the agent reads the refusals of the
     // run, and it can deny or skip a question of the run. Without a sandbox
     // the program reaches pentd anyway, so it gets no socket.
@@ -225,6 +228,21 @@ pub(super) fn resolve_workspace(dir: &Path, cwd: &Path) -> Result<PathBuf, CliEr
         )));
     }
     Ok(real)
+}
+
+/// The global policy of the user, or an empty policy when the file is
+/// missing or the config directory is not known.
+///
+/// # Errors
+/// Returns an error when the file is not valid: a run does not start with
+/// a policy that pent cannot read.
+fn global_policy() -> Result<pent_rules::GlobalPolicy, CliError> {
+    let Some(dirs) = pent_settings::PentDirs::from_env() else {
+        return Ok(pent_rules::GlobalPolicy::default());
+    };
+    let policy =
+        pent_settings::load_global_policy(&dirs.global_policy(), dirs::home_dir().as_deref())?;
+    Ok(policy)
 }
 
 /// The chain of deciders of the run: the flags (with the workspace of

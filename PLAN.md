@@ -41,7 +41,7 @@ Commits `fb5f418` to the removal of the old keys, on `next`.
 - **The format holds the defaults**, but no decision uses them yet
   (step 2).
 
-### 2. The evaluator of the layers
+### 2. The evaluator of the layers (done)
 
 - One function computes the effective verdict: the strictest verdict of
   the layers, and the source of that verdict (file, section, key).

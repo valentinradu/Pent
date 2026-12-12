@@ -92,11 +92,6 @@ impl DomainName {
     pub fn as_str(&self) -> &str {
         &self.0
     }
-
-    /// The number of labels, used to rank two wildcards.
-    pub(super) fn labels(&self) -> usize {
-        self.0.split('.').count()
-    }
 }
 
 /// Check one label of the lowercase name `name`.
@@ -211,6 +206,20 @@ impl DomainWidth {
     #[must_use]
     pub const fn is_exact(&self) -> bool {
         matches!(self, Self::Exact(_))
+    }
+
+    /// Return true if each name of this width is also in `outer`.
+    #[must_use]
+    pub fn within(&self, outer: &Self) -> bool {
+        let under = |base: &DomainName, other: &DomainName| {
+            base == other || Self::AnyDepth(other.clone()).covers(base)
+        };
+        match (self, outer) {
+            (Self::Exact(name), _) => outer.covers(name),
+            (Self::OneLabel(a), Self::OneLabel(b)) => a == b,
+            (Self::OneLabel(a) | Self::AnyDepth(a), Self::AnyDepth(b)) => under(a, b),
+            _ => false,
+        }
     }
 
     /// Return true if the width covers `name`.

@@ -88,7 +88,7 @@ fn the_grants_hold_back_what_a_static_layer_cannot_hold() {
     let port = NonZeroU16::new(5432).unwrap();
     let rules = mixed_rules(port);
     let classes = classes();
-    let grants = Grants::of(&rules, classes.as_ref(), |p| {
+    let grants = grants_of(&rules, classes.as_ref(), |p| {
         if p == Path::new("/srv/data") {
             PathKind::Directory
         } else {
@@ -134,7 +134,7 @@ fn the_grants_hold_back_what_a_static_layer_cannot_hold() {
     );
     // Without the classes, no subtree goes into Landlock; an exact rule
     // does.
-    let blind = Grants::of(&rules, None, |_| PathKind::File);
+    let blind = grants_of(&rules, None, |_| PathKind::File);
     assert_eq!(
         blind.paths.read,
         vec!["/srv/data", "/home/u/.ssh/id_ed25519"]
@@ -172,7 +172,7 @@ fn a_static_grant_holds_each_kind_that_the_sandbox_gives() {
         ),
     ]);
     let classes = classes();
-    let grants = Grants::of(&rules, classes.as_ref(), |_| PathKind::File);
+    let grants = grants_of(&rules, classes.as_ref(), |_| PathKind::File);
     assert_eq!(grants.paths.read, vec!["/opt/tool"]);
     assert_eq!(grants.paths.execute, vec!["/opt/tool"]);
     assert!(grants.paths.read_write.is_empty());
@@ -195,7 +195,7 @@ fn a_static_grant_holds_each_kind_that_the_sandbox_gives() {
         PathWidth::Exact(RulePath::new(latin).unwrap()),
         Decision::Allow,
     )]);
-    let grants = Grants::of(&rules, classes.as_ref(), |_| PathKind::File);
+    let grants = grants_of(&rules, classes.as_ref(), |_| PathKind::File);
     assert!(grants.paths.read.is_empty());
     assert_eq!(grants.held_back.len(), 1);
     assert_eq!(
@@ -219,7 +219,7 @@ fn no_rule_gives_a_socket_of_pent_at_the_start() {
         rule(Target::UnixSocket(socket.clone()), Decision::Allow),
         rule(Target::UnixSocket(other), Decision::Allow),
     ]);
-    let grants = Grants::of(&rules, classes.as_ref(), |_| PathKind::File);
+    let grants = grants_of(&rules, classes.as_ref(), |_| PathKind::File);
     assert_eq!(grants.unix_sockets, vec![PathBuf::from("/run/x.sock")]);
     assert_eq!(
         grants.held_back,

@@ -126,7 +126,7 @@ fn an_exact_rule_on_a_missing_directory_gives_no_tree() {
         ),
     ]);
     // The directory does not exist at the start of the run.
-    let grants = Grants::of(&rules, classes().as_ref(), |_| PathKind::Missing);
+    let grants = grants_of(&rules, classes().as_ref(), |_| PathKind::Missing);
     assert!(
         !grants
             .paths
@@ -160,7 +160,7 @@ fn an_exact_rule_on_a_missing_directory_gives_no_tree() {
         PathWidth::Exact(path("/home/u/notes.txt")),
         Decision::Allow,
     )]);
-    let grants = Grants::of(&file_rule, classes().as_ref(), |_| PathKind::File);
+    let grants = grants_of(&file_rule, classes().as_ref(), |_| PathKind::File);
     assert_eq!(grants.paths.read_write, vec!["/home/u/notes.txt"]);
 }
 

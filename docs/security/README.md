@@ -10,6 +10,7 @@ The reports describe the current code of the branch `next`.
 | [containment.md](containment.md) | The tests of the private directories, the PID namespace and the `connect(2)` supervisor |
 | [network.md](network.md) | The proxy, the DNS server, the network namespace and the loopback of the host |
 | [rules.md](rules.md) | The rule model, the classes, the guard list, the rule files and the profiles |
+| [policy.md](policy.md) | The layers of a run, the global policy and the project policies |
 | [protocol.md](protocol.md) | The messages and the codec of `pentd.sock` |
 | [pentd.md](pentd.md) | The daemon, its socket, its lock, its queue, the clients of the CLI and `pent monitor` |
 | [run.md](run.md) | The rules in `pent run`: the key, the chain of deciders, the grants, the questions and the events |

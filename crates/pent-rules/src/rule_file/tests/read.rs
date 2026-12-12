@@ -102,7 +102,7 @@ allow = [\"~/p/s.sock\"]
         },
     ];
     assert!(same_rules(&set.rules, &want), "{:?}", set.rules);
-    assert_eq!(set.defaults.files, Some(DefaultVerdict::Deny));
+    assert_eq!(set.defaults.files, Some(PolicyVerdict::Deny));
     assert_eq!(set.defaults.network, None);
     Ok(())
 }
@@ -168,7 +168,7 @@ fn a_value_of_the_wrong_type_or_form_is_an_error() {
         ),
         (
             "version = 2\n[workspace.\"/p\".files]\ndefault = \"deny\"\n",
-            Problem::NestedDefault,
+            Problem::Nested,
         ),
         (
             "version = 2\n[sockets]\nallow = [\"/run/**\"]\n",
@@ -228,4 +228,35 @@ fn the_version_comes_first_and_must_be_known() {
         parse("version = 2\n[files\n"),
         Err(RuleFileError::Syntax(_))
     ));
+}
+
+#[test]
+fn an_only_list_is_read_at_the_top_of_its_area() -> Result<(), RuleFileError> {
+    let Ok(crates) = "*.crates.io".parse() else {
+        panic!("a valid width");
+    };
+    let set = parse(
+        "version = 2\n[network]\nonly = [\"*.crates.io\"]\n[localhost]\nonly = []\n[sockets]\nonly = [\"~/s.sock\"]\n",
+    )?;
+    assert!(set.rules.is_empty());
+    assert_eq!(
+        set.only.get(Area::Network),
+        Some(&[Target::Domain(crates)][..])
+    );
+    assert_eq!(set.only.get(Area::Localhost), Some(&[][..]));
+    assert_eq!(
+        set.only.get(Area::Sockets),
+        Some(&[Target::UnixSocket(path("/home/u/s.sock"))][..])
+    );
+    assert_eq!(set.only.get(Area::Files), None);
+    // No `only` for files, and none in a workspace section.
+    assert_eq!(
+        error_place("version = 2\n[files]\nonly = [\"/x\"]\n"),
+        Some(("files.only".to_string(), Problem::UnknownKey))
+    );
+    assert_eq!(
+        error_place("version = 2\n[workspace.\"/p\".network]\nonly = [\"a.com\"]\n").map(|e| e.1),
+        Some(Problem::Nested)
+    );
+    Ok(())
 }

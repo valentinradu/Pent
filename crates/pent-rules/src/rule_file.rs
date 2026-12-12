@@ -36,6 +36,10 @@
 //!   write and an exec. The kinds of `deny` are `read`, `write`, `exec` and
 //!   `all`; a deny of a read also refuses a write and an exec, because they
 //!   read the file.
+//! - **An `only` list** of `network`, `localhost` or `sockets` is a filter:
+//!   an access of the area outside the list is a deny. It allows nothing
+//!   by itself. Only the top of the file has `only` lists.
+//! - **A deny wins** over an allow, also over an allow inside its width.
 //! - **A workspace section** holds lines that apply only to a run in that
 //!   workspace (`remember here`).
 //!
@@ -52,11 +56,13 @@ use toml_edit::DocumentMut;
 use crate::rule::{RuleError, RuleKey, RuleSet};
 
 mod date;
+mod global;
 mod read;
 mod text;
 mod write;
 
 pub use date::format_date;
+pub use global::{GlobalPolicy, PolicyBody};
 
 /// The version of the format that this code reads and writes.
 const VERSION: i64 = 2;
@@ -104,9 +110,9 @@ pub enum Problem {
     /// A default is not `allow`, `ask` or `deny`.
     #[error("a default is \"allow\", \"ask\" or \"deny\"")]
     BadDefault,
-    /// A workspace section has a default.
-    #[error("a default is only at the top of the file, not in a workspace")]
-    NestedDefault,
+    /// A workspace section has a default or an `only` list.
+    #[error("a default or an only list is only at the top of the file, not in a workspace")]
+    Nested,
     /// A path, a domain or a key is not valid.
     #[error(transparent)]
     Value(#[from] RuleError),
@@ -139,6 +145,7 @@ impl RuleSet {
         let parsed = read::parse(&doc, home)?;
         let mut set = Self::new(key);
         set.defaults = parsed.defaults;
+        set.only = parsed.only;
         set.rules = parsed.lines.into_iter().flat_map(|l| l.rules).collect();
         Ok(set)
     }

@@ -6,12 +6,12 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use pent_rules::{
-    Class, DecidedBy, Decision, FileKind, PathWidth, Request, RulePath, RuleSet, Target,
+    Class, DecidedBy, Decision, FileKind, PathWidth, Request, Rule, RulePath, RuleSet, Target,
 };
 use pent_sandbox::{Caller, Waiter};
 
 use super::grants::{file_held_back, static_kinds, HeldBack, PathKind};
-use super::Decider;
+use super::{Decider, FLAGS, GLOBAL};
 
 impl Decider {
     /// The plan of a graft of `target` (see
@@ -34,13 +34,23 @@ impl Decider {
             .answers
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        for set in [&self.flags, &self.rules, &answers.rules] {
-            match file_held_back(set, *kind, width, Some(classes), PathKind::of) {
+        let sets = [
+            self.user_set(FLAGS),
+            self.user_set(GLOBAL),
+            Some(&answers.rules),
+        ];
+        for set in sets.into_iter().flatten() {
+            let whole = |r: &Rule| set.is_whole(r);
+            match file_held_back(&whole, *kind, width, Some(classes), PathKind::of) {
                 None | Some(HeldBack::Sensitive) => {}
                 Some(_) => return None,
             }
         }
         drop(answers);
+        // A project layer that narrows the width keeps it in FUSE.
+        if self.policy().narrowed(target, true) {
+            return None;
+        }
         let mut holes = Vec::new();
         for &given in static_kinds(*kind) {
             let request = Request::File {
@@ -74,8 +84,8 @@ impl Decider {
                 .map(|r| r.target.clone())
         };
         match decided {
-            DecidedBy::Flag(Decision::Allow) => find(&self.flags),
-            DecidedBy::Rule(Decision::Allow) => find(&self.rules),
+            DecidedBy::Flag(Decision::Allow) => self.user_set(FLAGS).and_then(find),
+            DecidedBy::Rule(Decision::Allow) => self.user_set(GLOBAL).and_then(find),
             DecidedBy::Answer {
                 question,
                 decision: Decision::Allow,

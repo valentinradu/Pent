@@ -12,7 +12,7 @@ use std::os::unix::ffi::OsStrExt as _;
 use super::events::request_of;
 use super::recent::MAX_PROGRAMS;
 use super::*;
-use pent_rules::{FileKind, Outcome, RulePath, Source, WatchEvent};
+use pent_rules::{FileKind, Outcome, PathWidth, RulePath, Source, Target, WatchEvent};
 use std::num::NonZeroU16;
 use std::path::{Path, PathBuf};
 
@@ -49,6 +49,7 @@ fn set(rules: Vec<Rule>) -> RuleSet {
         key: key(),
         rules,
         defaults: pent_rules::Defaults::empty(),
+        only: pent_rules::OnlyLists::new(),
     }
 }
 
@@ -114,4 +115,26 @@ fn fake_pentd(
         }
     });
     (rx, task)
+}
+
+/// The grants of `rules` as the global layer, with no flag and no project.
+fn grants_of(
+    rules: &RuleSet,
+    classes: Option<&Classes>,
+    kind_of: impl Fn(&Path) -> PathKind,
+) -> Grants {
+    let policy = Policy {
+        user: vec![
+            Layer {
+                source: LayerSource::Flags,
+                set: RuleSet::new(rules.key.clone()),
+            },
+            Layer {
+                source: LayerSource::Global,
+                set: rules.clone(),
+            },
+        ],
+        narrow: Vec::new(),
+    };
+    Grants::of(&policy, GLOBAL, classes, kind_of)
 }

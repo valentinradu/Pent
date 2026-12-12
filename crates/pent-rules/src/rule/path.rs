@@ -58,14 +58,6 @@ impl RulePath {
     pub fn as_path(&self) -> &Path {
         &self.0
     }
-
-    /// The number of normal components, used to rank two subtrees.
-    pub(super) fn depth(&self) -> usize {
-        self.0
-            .components()
-            .filter(|c| matches!(c, Component::Normal(_)))
-            .count()
-    }
 }
 
 /// The paths that a file rule covers.

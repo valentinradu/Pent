@@ -45,5 +45,6 @@ fn set(rules: Vec<Rule>) -> Result<RuleSet, RuleError> {
         key: "claude".parse()?,
         rules,
         defaults: Defaults::default(),
+        only: crate::OnlyLists::new(),
     })
 }

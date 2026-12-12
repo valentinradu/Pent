@@ -3,16 +3,21 @@
 
 use std::path::Path;
 
-use toml_edit::{DocumentMut, Item, Value};
+use toml_edit::{DocumentMut, Item, TableLike, Value};
 
 use super::{text, Problem, RuleFileError, VERSION};
-use crate::rule::{Area, Decision, DefaultVerdict, Defaults, FileKind, Rule, RulePath, Target};
+use crate::rule::{
+    Area, Decision, Defaults, FileKind, OnlyLists, PolicyVerdict, Rule, RulePath, Target,
+};
 
 /// The key of the workspace sections.
 pub(super) const WORKSPACE: &str = "workspace";
 
 /// The key of the default of an area.
 pub(super) const DEFAULT: &str = "default";
+
+/// The key of the `only` list of an area.
+pub(super) const ONLY: &str = "only";
 
 /// One line of a list: its place and the rules that it holds. A file line
 /// `allow.all` holds two rules: a write and an exec.
@@ -33,6 +38,8 @@ pub(super) struct Parsed {
     pub(super) lines: Vec<Line>,
     /// The defaults of the top of the file.
     pub(super) defaults: Defaults,
+    /// The `only` lists of the top of the file.
+    pub(super) only: OnlyLists,
 }
 
 /// The kinds of the rules of the file key `key` on the side `decision`, or
@@ -84,7 +91,7 @@ pub(super) fn place(keys: &[String], index: Option<usize>) -> String {
 }
 
 /// The error `problem` at the place `keys` (and `index`).
-fn at(keys: &[String], index: Option<usize>, problem: Problem) -> RuleFileError {
+pub(super) fn at(keys: &[String], index: Option<usize>, problem: Problem) -> RuleFileError {
     RuleFileError::Entry {
         place: place(keys, index),
         problem,
@@ -92,33 +99,52 @@ fn at(keys: &[String], index: Option<usize>, problem: Problem) -> RuleFileError 
 }
 
 /// `keys` with `key` at the end.
-fn with(keys: &[String], key: &str) -> Vec<String> {
+pub(super) fn with(keys: &[String], key: &str) -> Vec<String> {
     let mut keys = keys.to_vec();
     keys.push(key.to_string());
     keys
 }
 
-/// Read the lines and the defaults of `doc`. The version comes first, so a
-/// file of another version gives the version error and not an unknown key.
+/// Check the version of `doc`. The version comes first, so a file of
+/// another version gives the version error and not an unknown key.
+///
+/// # Errors
+/// Returns the version error, or an error for a version of another type.
+pub(super) fn check_version(doc: &DocumentMut) -> Result<(), RuleFileError> {
+    match doc.as_table().get("version").map(Item::as_integer) {
+        None => Err(RuleFileError::NoVersion),
+        Some(Some(VERSION)) => Ok(()),
+        Some(Some(other)) => Err(RuleFileError::Version(other)),
+        Some(None) => Err(at(&["version".into()], None, Problem::NotA("an integer"))),
+    }
+}
+
+/// Read the lines and the defaults of `doc`.
 ///
 /// # Errors
 /// Returns the first problem of the file, with its place.
 pub(super) fn parse(doc: &DocumentMut, home: Option<&Path>) -> Result<Parsed, RuleFileError> {
-    let top = doc.as_table();
-    match top.get("version").map(Item::as_integer) {
-        None => return Err(RuleFileError::NoVersion),
-        Some(Some(VERSION)) => {}
-        Some(Some(other)) => return Err(RuleFileError::Version(other)),
-        Some(None) => {
-            return Err(at(&["version".into()], None, Problem::NotA("an integer")));
-        }
-    }
+    check_version(doc)?;
+    body(doc.as_table(), &[], home)
+}
+
+/// Read a body of areas and workspace sections: the top of a rule file, or
+/// one section of the global policy at `prefix`. The top of a file also
+/// holds its `version`.
+///
+/// # Errors
+/// Returns the first problem of the body, with its place.
+pub(super) fn body(
+    table: &dyn TableLike,
+    prefix: &[String],
+    home: Option<&Path>,
+) -> Result<Parsed, RuleFileError> {
     let mut parsed = Parsed::default();
-    for (key, item) in top.iter() {
-        let keys = vec![key.to_string()];
+    for (key, item) in table.iter() {
+        let keys = with(prefix, key);
         match key {
-            "version" => {}
-            WORKSPACE => workspaces(item, home, &mut parsed)?,
+            "version" if prefix.is_empty() => {}
+            WORKSPACE => workspaces(item, &keys, home, &mut parsed)?,
             _ => {
                 let area =
                     Area::from_name(key).ok_or_else(|| at(&keys, None, Problem::UnknownKey))?;
@@ -129,14 +155,18 @@ pub(super) fn parse(doc: &DocumentMut, home: Option<&Path>) -> Result<Parsed, Ru
     Ok(parsed)
 }
 
-/// Read the workspace sections: `[workspace."PATH".AREA]`.
-fn workspaces(item: &Item, home: Option<&Path>, parsed: &mut Parsed) -> Result<(), RuleFileError> {
-    let keys = vec![WORKSPACE.to_string()];
+/// Read the workspace sections at `keys`: `[workspace."PATH".AREA]`.
+fn workspaces(
+    item: &Item,
+    keys: &[String],
+    home: Option<&Path>,
+    parsed: &mut Parsed,
+) -> Result<(), RuleFileError> {
     let table = item
         .as_table_like()
-        .ok_or_else(|| at(&keys, None, Problem::NotA("a table")))?;
+        .ok_or_else(|| at(keys, None, Problem::NotA("a table")))?;
     for (path, item) in table.iter() {
-        let keys = with(&keys, path);
+        let keys = with(keys, path);
         let workspace = text::rule_path(path, home).map_err(|p| at(&keys, None, p))?;
         let areas = item
             .as_table_like()
@@ -166,14 +196,32 @@ fn area_lines(
     for (key, item) in table.iter() {
         let keys = with(keys, key);
         let decision = match key {
+            DEFAULT | ONLY if workspace.is_some() => {
+                return Err(at(&keys, None, Problem::Nested));
+            }
+            ONLY if OnlyLists::AREAS.contains(&area) => {
+                let side = Side {
+                    area,
+                    decision: Decision::Allow,
+                    workspace: None,
+                    home,
+                };
+                let mut lines = Parsed::default();
+                side.list(item, &keys, &[], &mut lines)?;
+                let targets = lines
+                    .lines
+                    .into_iter()
+                    .flat_map(|l| l.rules)
+                    .map(|r| r.target)
+                    .collect();
+                parsed.only.set(area, Some(targets));
+                continue;
+            }
             DEFAULT => {
-                if workspace.is_some() {
-                    return Err(at(&keys, None, Problem::NestedDefault));
-                }
                 let verdict = item
                     .as_str()
                     .ok_or_else(|| at(&keys, None, Problem::NotA("a string")))?;
-                let verdict = DefaultVerdict::from_name(verdict)
+                let verdict = PolicyVerdict::from_name(verdict)
                     .ok_or_else(|| at(&keys, None, Problem::BadDefault))?;
                 parsed.defaults.set(area, Some(verdict));
                 continue;

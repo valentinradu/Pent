@@ -182,3 +182,47 @@ fn the_count_has_the_right_form() {
     assert_eq!(count_text(1), "1 rule");
     assert_eq!(count_text(2), "2 rules");
 }
+
+#[test]
+fn the_global_layer_adds_the_policy_after_the_rules_of_the_key() {
+    let policy = pent_rules::GlobalPolicy::from_toml(
+        "version = 2
+[default.network]
+default = \"deny\"
+deny = [\"ads.example\"]
+[default.localhost]
+default = \"ask\"
+[program.cargo.network]
+default = \"ask\"
+allow = [\"crates.io\"]
+[program.cargo.workspace.\"/srv/app\".network]
+allow = [\"app.example\"]
+",
+        None,
+    )
+    .unwrap();
+    let mut own = RuleSet::new(key("cargo"));
+    own.defaults.set(
+        pent_rules::Area::Localhost,
+        Some(pent_rules::PolicyVerdict::Allow),
+    );
+    let app = RulePath::new("/srv/app").unwrap();
+    let set = global_layer(own.clone(), &policy, None);
+    let targets: Vec<String> = set.rules.iter().map(|r| r.target.to_string()).collect();
+    assert_eq!(targets, ["domain crates.io", "domain ads.example"]);
+    // The first default wins: the key, then its section, then `[default]`.
+    assert_eq!(set.defaults.network, Some(pent_rules::PolicyVerdict::Ask));
+    assert_eq!(
+        set.defaults.localhost,
+        Some(pent_rules::PolicyVerdict::Allow)
+    );
+    // A rule of a workspace holds only there; another key gets `[default]`.
+    let here = global_layer(own, &policy, Some(&app));
+    assert_eq!(here.rules.len(), 3);
+    let other = global_layer(RuleSet::new(key("make")), &policy, Some(&app));
+    assert_eq!(other.rules.len(), 1);
+    assert_eq!(
+        other.defaults.network,
+        Some(pent_rules::PolicyVerdict::Deny)
+    );
+}

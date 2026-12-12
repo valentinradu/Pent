@@ -217,7 +217,7 @@ Each layer answers `allow`, `deny` or `skip` (the next layer decides).
 | Layer | allow | deny | skip |
 |---|---|---|---|
 | 1. Fixed rules (the base, the pent class) | yes | yes | yes |
-| 2. The flags of `pent run`, then the rules | yes | yes | yes |
+| 2. The policy: the flags of `pent run`, the global layer, the projects | yes | yes | yes |
 | 3. The agent, through `agent.sock` | **no** | yes | yes |
 | 4. The human, in `pent monitor` | yes | yes | — |
 
@@ -231,6 +231,13 @@ Each layer answers `allow`, `deny` or `skip` (the next layer decides).
   next run.
 - **One question for a group.** An access inside a width that waits already
   waits for the same question.
+- **The policy has layers.** The user's layers come first: the flags of
+  the run, then the global layer (`~/.config/pent/policy.toml` and the
+  remembered answers). A project layer can only narrow. The strictest
+  verdict wins: `allow` < `ask` < `deny`. In one layer a deny always wins,
+  and a default (`allow`, `ask` or `deny`) decides what no rule names. An
+  `only` list refuses each access of its area outside the list. A verdict
+  of `ask` goes on to the human.
 - **The flags are answers in advance** for one run, not rules: `-w`,
   `--read`, `--write`, `--execute`, `--allow`, `--unix-socket`,
   `--localhost`. `--network blocked` refuses each network access with no
@@ -334,6 +341,10 @@ command = ["sh", "-c", "notify-send -A open=Open pent \"$PENT_PENDING programs n
   writes `# added YYYY-MM-DD` above each line that it adds, and an update
   keeps the comments of the user.
 - **pentd is the only writer.** The sandbox cannot see the rules.
+- **The global policy** is `~/.config/pent/policy.toml`, in the same
+  format, with a section `[default]` for each program and `[program.KEY]`
+  for one program. Only the user writes it. It joins the remembered
+  answers in the global layer of a run (section 7).
 - **Profiles** are named sets of rules in `~/.local/state/pent/profiles/`.
   `pent rules profile save NAME --from KEY [N...]` copies rules into a
   profile, and `pent rules profile use NAME KEY` links a key to it. At the

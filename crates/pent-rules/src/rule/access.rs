@@ -81,3 +81,16 @@ pub enum Access<'a> {
     /// A TCP connection to a port on the loopback of the host.
     Localhost(NonZeroU16),
 }
+
+impl Access<'_> {
+    /// The area of the access.
+    #[must_use]
+    pub const fn area(&self) -> super::Area {
+        match self {
+            Self::File { .. } => super::Area::Files,
+            Self::Domain(_) => super::Area::Network,
+            Self::UnixSocket(_) => super::Area::Sockets,
+            Self::Localhost(_) => super::Area::Localhost,
+        }
+    }
+}

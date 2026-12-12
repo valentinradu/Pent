@@ -1,11 +1,17 @@
-//! The verdict for an access that no rule names: the default of each area.
+//! The verdict of a policy, the default of each area, and the `only` lists.
+
+use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-/// What pent does with an access that no rule of its area names.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+use super::Target;
+
+/// What a policy says about an access. The order is the order of
+/// strictness: `Allow` < `Ask` < `Deny`, so the strictest layer is the
+/// largest value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum DefaultVerdict {
+pub enum PolicyVerdict {
     /// Permit the access with no question.
     Allow,
     /// Ask the human.
@@ -14,7 +20,7 @@ pub enum DefaultVerdict {
     Deny,
 }
 
-impl DefaultVerdict {
+impl PolicyVerdict {
     /// The name of the verdict, as a policy file writes it.
     #[must_use]
     pub const fn name(self) -> &'static str {
@@ -74,13 +80,13 @@ impl Area {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Defaults {
     /// The default for files.
-    pub files: Option<DefaultVerdict>,
+    pub files: Option<PolicyVerdict>,
     /// The default for domains.
-    pub network: Option<DefaultVerdict>,
+    pub network: Option<PolicyVerdict>,
     /// The default for ports on localhost.
-    pub localhost: Option<DefaultVerdict>,
+    pub localhost: Option<PolicyVerdict>,
     /// The default for Unix sockets.
-    pub sockets: Option<DefaultVerdict>,
+    pub sockets: Option<PolicyVerdict>,
 }
 
 impl Defaults {
@@ -97,7 +103,7 @@ impl Defaults {
 
     /// The default of `area`.
     #[must_use]
-    pub const fn get(&self, area: Area) -> Option<DefaultVerdict> {
+    pub const fn get(&self, area: Area) -> Option<PolicyVerdict> {
         match area {
             Area::Files => self.files,
             Area::Network => self.network,
@@ -107,7 +113,7 @@ impl Defaults {
     }
 
     /// Set the default of `area`.
-    pub fn set(&mut self, area: Area, verdict: Option<DefaultVerdict>) {
+    pub fn set(&mut self, area: Area, verdict: Option<PolicyVerdict>) {
         let slot = match area {
             Area::Files => &mut self.files,
             Area::Network => &mut self.network,
@@ -115,5 +121,47 @@ impl Defaults {
             Area::Sockets => &mut self.sockets,
         };
         *slot = verdict;
+    }
+}
+
+/// The `only` lists of a set: for each area that has one, the targets
+/// outside of which each access is a deny. An area with no list has no
+/// filter; an empty list refuses each access of the area.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct OnlyLists(BTreeMap<Area, Vec<Target>>);
+
+impl OnlyLists {
+    /// No list in any area.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self(BTreeMap::new())
+    }
+
+    /// The areas that can have an `only` list. A file area has none: the
+    /// sandbox already gives no file outside the base.
+    pub const AREAS: [Area; 3] = [Area::Network, Area::Localhost, Area::Sockets];
+
+    /// The list of `area`, or `None` when the area has no filter.
+    #[must_use]
+    pub fn get(&self, area: Area) -> Option<&[Target]> {
+        self.0.get(&area).map(Vec::as_slice)
+    }
+
+    /// Set the list of `area`, or remove it with `None`.
+    pub fn set(&mut self, area: Area, list: Option<Vec<Target>>) {
+        match list {
+            Some(list) => {
+                self.0.insert(area, list);
+            }
+            None => {
+                self.0.remove(&area);
+            }
+        }
+    }
+
+    /// Return true if no area has a list.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
     }
 }

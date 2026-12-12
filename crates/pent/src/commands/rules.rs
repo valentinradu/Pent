@@ -188,8 +188,9 @@ fn list(store: &RuleStore) -> Result<(), CliError> {
 
 /// The rules of `key` for a run in the workspace `workspace`: its own
 /// rules, then the rules of each profile that it uses, in the order of the
-/// links, each only when it holds in the workspace (`Rule::holds_in`). Also each profile with the
-/// number of its rules, for the status. A profile with no file adds
+/// links, each only when it holds in the workspace (`Rule::holds_in`). A
+/// default or an `only` list of a profile applies when the key has none.
+/// Also each profile with the number of its rules, for the status. A profile with no file adds
 /// nothing.
 ///
 /// # Errors
@@ -206,12 +207,60 @@ pub(crate) fn run_rules(
     rules.rules.retain(|r| r.holds_in(workspace));
     let mut used = Vec::new();
     for profile in profiles.links()?.of(key) {
-        let mut set = profiles.load(profile)?;
-        set.rules.retain(|r| r.holds_in(workspace));
-        used.push((profile.clone(), set.rules.len()));
-        rules.rules.extend(set.rules);
+        let set = profiles.load(profile)?;
+        let count = set.rules.iter().filter(|r| r.holds_in(workspace)).count();
+        used.push((profile.clone(), count));
+        add_body(&mut rules, set.rules, set.defaults, &set.only, workspace);
     }
     Ok((rules, used))
+}
+
+/// The global layer of a run of `rules.key`: the rules of the key and of
+/// its profiles (`rules`), then the section of the key in the global
+/// policy, then its section `[default]`. Each rule applies when it holds in
+/// `workspace`. A default and an `only` list come from the first of these
+/// that has one for the area.
+pub(crate) fn global_layer(
+    mut rules: RuleSet,
+    policy: &pent_rules::GlobalPolicy,
+    workspace: Option<&RulePath>,
+) -> RuleSet {
+    let sections = policy
+        .programs
+        .get(&rules.key)
+        .into_iter()
+        .chain(std::iter::once(&policy.default));
+    for body in sections {
+        add_body(
+            &mut rules,
+            body.rules.clone(),
+            body.defaults,
+            &body.only,
+            workspace,
+        );
+    }
+    rules
+}
+
+/// Add the rules of a body that hold in `workspace` to `set`, and each
+/// default and `only` list that `set` does not have yet.
+fn add_body(
+    set: &mut RuleSet,
+    rules: Vec<Rule>,
+    defaults: pent_rules::Defaults,
+    only: &pent_rules::OnlyLists,
+    workspace: Option<&RulePath>,
+) {
+    set.rules
+        .extend(rules.into_iter().filter(|r| r.holds_in(workspace)));
+    for area in pent_rules::Area::ALL {
+        if set.defaults.get(area).is_none() {
+            set.defaults.set(area, defaults.get(area));
+        }
+        if set.only.get(area).is_none() {
+            set.only.set(area, only.get(area).map(<[_]>::to_vec));
+        }
+    }
 }
 
 /// `1 rule` or `N rules`.

@@ -104,6 +104,7 @@ impl FlagLists<'_> {
             key,
             rules,
             defaults: pent_rules::Defaults::empty(),
+            only: pent_rules::OnlyLists::new(),
         }
     }
 }
@@ -123,7 +124,8 @@ pub(crate) fn flag_warnings(flags: &RuleSet, classes: &Classes) -> Vec<String> {
         // One line for each path: `-w` gives four kinds on one path.
         let text = base.as_path().to_string_lossy();
         let shown = pent_rules::safe(&text);
-        let line = match file_held_back(flags, *kind, width, Some(classes), PathKind::of) {
+        let whole = |r: &Rule| flags.is_whole(r);
+        let line = match file_held_back(&whole, *kind, width, Some(classes), PathKind::of) {
             Some(HeldBack::Sensitive) => {
                 format!("a flag gives {shown} for this run, and a sensitive location is inside it")
             }

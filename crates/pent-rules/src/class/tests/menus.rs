@@ -201,6 +201,7 @@ fn each_menu_entry_covers_the_access() {
                     workspace: None,
                 }],
                 defaults: crate::rule::Defaults::default(),
+                only: crate::OnlyLists::new(),
             };
             assert_eq!(
                 set.decide(&access),

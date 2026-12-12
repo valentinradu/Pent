@@ -1,10 +1,11 @@
 //! The chain of deciders of `pent run` (`docs/design/pent.md`, section 7),
 //! and the grants that the rules give to the static layers.
 //!
-//! The order of the chain: the pent class, the flags of `pent run` (the
-//! answers in advance), the rules of the key, the answers of this run, and
-//! last a question to pentd. The flags come before the rules: the user gave
-//! them for this run.
+//! The order of the chain: the pent class, the layers of the policy
+//! ([`Policy`]: the flags of `pent run`, then the global layer, and the
+//! project layers that can only narrow), the answers of this run, and last
+//! a question to pentd. The flags come before the global layer: the user
+//! gave them for this run. A verdict of `ask` goes on to the answers.
 //!
 //! The rules also go into the static layers at the start: Landlock, the
 //! list of the proxy, the list of the Unix sockets and the list of the
@@ -23,8 +24,8 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use pent_rules::{
-    Access, Ask, Class, Context, Deadline, DecidedBy, Decision, DomainWidth, PathWidth, QuestionId,
-    Request, Rule, RuleKey, RuleSet, SessionId, Target, Timestamp,
+    is_exact, Access, Ask, Class, Context, Deadline, DecidedBy, Decision, Layer, LayerSource,
+    Policy, PolicyVerdict, QuestionId, Request, Rule, RuleKey, RuleSet, SessionId, Timestamp,
 };
 use pent_sandbox::Caller;
 
@@ -61,12 +62,19 @@ impl Answers {
     }
 }
 
+/// The index of the flags in the user layers of [`Decider::policy`].
+pub(crate) const FLAGS: usize = 0;
+/// The index of the global layer in the user layers of
+/// [`Decider::policy`].
+pub(crate) const GLOBAL: usize = 1;
+
 /// The chain of deciders of one run.
 pub(crate) struct Decider {
-    /// The answers in advance: the flags of `pent run`.
-    flags: RuleSet,
-    /// The rules of the key, as `pent run` read them at the start.
-    rules: RuleSet,
+    /// The key of the run.
+    key: RuleKey,
+    /// The layers: the flags of `pent run` and the global layer (as `pent
+    /// run` read it at the start), then the project layers.
+    policy: Policy,
     /// The answers of this run, of each scope, with their questions. pentd
     /// writes the rules of the scope "remember"; this list applies them at
     /// once.
@@ -124,7 +132,8 @@ struct Hooked {
 }
 
 impl Decider {
-    /// A chain with the flags `flags` and the rules `rules`.
+    /// A chain with the flags `flags` and the global layer `rules`, and no
+    /// project layer.
     pub(crate) fn new(
         flags: RuleSet,
         rules: RuleSet,
@@ -133,8 +142,20 @@ impl Decider {
     ) -> Self {
         let answers = RuleSet::new(rules.key.clone());
         Self {
-            flags,
-            rules,
+            key: rules.key.clone(),
+            policy: Policy {
+                user: vec![
+                    Layer {
+                        source: LayerSource::Flags,
+                        set: flags,
+                    },
+                    Layer {
+                        source: LayerSource::Global,
+                        set: rules,
+                    },
+                ],
+                narrow: Vec::new(),
+            },
             answers: Mutex::new(Answers {
                 rules: answers,
                 questions: Vec::new(),
@@ -191,7 +212,23 @@ impl Decider {
 
     /// The key of the run.
     pub(crate) const fn key(&self) -> &RuleKey {
-        &self.rules.key
+        &self.key
+    }
+
+    /// The layers of the run.
+    pub(crate) const fn policy(&self) -> &Policy {
+        &self.policy
+    }
+
+    /// The classes of the user, or `None` when the home directory is not
+    /// known.
+    pub(crate) const fn classes(&self) -> Option<&Classes> {
+        self.classes.as_ref()
+    }
+
+    /// The rules of the user layer `index` ([`FLAGS`] or [`GLOBAL`]).
+    fn user_set(&self, index: usize) -> Option<&RuleSet> {
+        self.policy.user.get(index).map(|layer| &layer.set)
     }
 
     /// Wait until the events of the run left for pentd. See
@@ -207,7 +244,8 @@ impl Decider {
     ///
     /// Only an exact rule or an exact answer allows a sensitive access; a
     /// wider one that contains it does not. A deny of any width refuses
-    /// it. A flag allows it: the user named the path for this run.
+    /// it. A flag allows it: the user named the path for this run. A
+    /// verdict of `ask` of the layers goes on to the answers of the run.
     pub(crate) fn known(&self, request: &Request) -> Option<DecidedBy> {
         let class = self.class(request);
         if class == Some(Class::Pent) {
@@ -218,11 +256,18 @@ impl Decider {
         }
         let sensitive = matches!(class, Some(Class::Sensitive(_)));
         let access = request.as_access();
-        if let Some(decision) = self.flags.decide(&access) {
-            return Some(DecidedBy::Flag(decision));
-        }
-        if let Some(decision) = decide_in(&self.rules, &access, sensitive) {
-            return Some(DecidedBy::Rule(decision));
+        if let Some(found) = self.policy.verdict(&access, sensitive) {
+            let decision = match found.verdict {
+                PolicyVerdict::Allow => Some(Decision::Allow),
+                PolicyVerdict::Deny => Some(Decision::Deny),
+                PolicyVerdict::Ask => None,
+            };
+            if let Some(decision) = decision {
+                return Some(match found.layer.source {
+                    LayerSource::Flags => DecidedBy::Flag(decision),
+                    LayerSource::Global | LayerSource::Project(_) => DecidedBy::Rule(decision),
+                });
+            }
         }
         let mut answers = self
             .answers
@@ -358,7 +403,7 @@ impl Decider {
         let (context, _asking) = self.context_of(caller, request, class);
         let ask = Ask {
             session: SessionId(0),
-            key: self.rules.key.clone(),
+            key: self.key.clone(),
             program: caller.name().to_string(),
             context,
             request: request.clone(),
@@ -401,16 +446,6 @@ fn decide_in(rules: &RuleSet, access: &Access<'_>, sensitive: bool) -> Option<De
         return Some(decision);
     }
     rules.decide_where(access, |rule| is_exact(&rule.target))
-}
-
-/// Return true if `target` names one path, one name, one socket or one
-/// port.
-const fn is_exact(target: &Target) -> bool {
-    match target {
-        Target::File { width, .. } => matches!(width, PathWidth::Exact(_)),
-        Target::Domain(width) => matches!(width, DomainWidth::Exact(_)),
-        Target::UnixSocket(_) | Target::Localhost(_) => true,
-    }
 }
 
 #[cfg(test)]

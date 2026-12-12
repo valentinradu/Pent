@@ -3,7 +3,7 @@ use std::path::Path;
 use std::time::{Duration, SystemTime};
 
 use super::*;
-use crate::rule::{Decision, DefaultVerdict, FileKind, PathWidth, Rule, RulePath, Target};
+use crate::rule::{Area, Decision, FileKind, PathWidth, PolicyVerdict, Rule, RulePath, Target};
 
 const HOME: &str = "/home/u";
 
@@ -140,10 +140,11 @@ fn each_kind() -> RuleSet {
             workspace: Some(path("/home/u/p")),
         },
     ];
-    set.defaults.files = Some(DefaultVerdict::Ask);
-    set.defaults.network = Some(DefaultVerdict::Deny);
+    set.defaults.files = Some(PolicyVerdict::Ask);
+    set.defaults.network = Some(PolicyVerdict::Deny);
     set
 }
 
+mod global;
 mod read;
 mod update;

@@ -4,7 +4,7 @@
 use std::num::NonZeroU16;
 use std::path::{Path, PathBuf};
 
-use pent_rules::{Class, Decision, FileKind, PathWidth, Request, Rule, RuleSet, Target};
+use pent_rules::{Class, Decision, FileKind, Grantor, PathWidth, Policy, Request, Rule, Target};
 use pent_settings::SandboxPaths;
 
 use crate::daemon::classes::Classes;
@@ -27,7 +27,8 @@ pub(crate) struct Grants {
 /// Why an allow rule does not go into a static layer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum HeldBack {
-    /// A deny rule is inside its width.
+    /// A deny rule, an `only` list or a default of a layer narrows its
+    /// width.
     Hole,
     /// The rule names one directory, and Landlock gives a whole tree.
     Directory,
@@ -49,7 +50,7 @@ impl HeldBack {
     /// The reason as text, for a warning.
     pub(crate) const fn text(self) -> &'static str {
         match self {
-            Self::Hole => "a deny rule is inside it",
+            Self::Hole => "a deny rule, an only list or a default of a policy narrows it",
             Self::Directory => "it names one directory, and the sandbox gives only whole trees",
             Self::Missing => "it names one path that is missing at the start",
             Self::PentFiles => "it names the files of pent",
@@ -87,23 +88,29 @@ impl PathKind {
 }
 
 impl Grants {
-    /// The grants of `rules`. `classes` holds the classes of the user, or
-    /// `None` when the home directory is not known: then no subtree goes
-    /// into Landlock. `kind_of` tells what a path is now.
+    /// The grants of the rules of the user layer `layer` of `policy`.
+    /// `classes` holds the classes of the user, or `None` when the home
+    /// directory is not known: then no subtree goes into Landlock.
+    /// `kind_of` tells what a path is now.
     pub(crate) fn of(
-        rules: &RuleSet,
+        policy: &Policy,
+        layer: usize,
         classes: Option<&Classes>,
         kind_of: impl Fn(&Path) -> PathKind,
     ) -> Self {
         let mut grants = Self::default();
+        let Some(rules) = policy.user.get(layer).map(|l| &l.set) else {
+            return grants;
+        };
+        let whole = |rule: &Rule| policy.is_whole(rule, Grantor::User(layer));
         for rule in rules.rules.iter().filter(|r| r.decision == Decision::Allow) {
-            if !rules.is_whole(rule) {
+            if !whole(rule) {
                 grants.held_back.push((rule.target.clone(), HeldBack::Hole));
                 continue;
             }
             match &rule.target {
                 Target::File { kind, width } => {
-                    if let Some(why) = file_held_back(rules, *kind, width, classes, &kind_of) {
+                    if let Some(why) = file_held_back(&whole, *kind, width, classes, &kind_of) {
                         grants.held_back.push((rule.target.clone(), why));
                         continue;
                     }
@@ -164,7 +171,8 @@ pub(super) const fn static_kinds(kind: FileKind) -> &'static [FileKind] {
 }
 
 /// Why a whole file rule of the kind `kind` on `width` cannot go into
-/// Landlock, or `None` when it can.
+/// Landlock, or `None` when it can. `whole` tells if an allow rule holds on
+/// its whole width against the layers.
 ///
 /// An exact rule goes in only for a file that exists at the start: the
 /// FUSE server gives a rule on a directory or on a missing path the tree
@@ -172,7 +180,7 @@ pub(super) const fn static_kinds(kind: FileKind) -> &'static [FileKind] {
 /// the class of its base alone; [`Classes::subtree_holds_guard`] checks the
 /// locations below it.
 pub(super) fn file_held_back(
-    rules: &RuleSet,
+    whole: &dyn Fn(&Rule) -> bool,
     kind: FileKind,
     width: &PathWidth,
     classes: Option<&Classes>,
@@ -193,7 +201,7 @@ pub(super) fn file_held_back(
             decision: Decision::Allow,
             workspace: None,
         };
-        if !rules.is_whole(&same_width) {
+        if !whole(&same_width) {
             return Some(HeldBack::Hole);
         }
         let class = classes.map(|c| {

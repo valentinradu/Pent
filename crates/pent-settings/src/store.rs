@@ -5,6 +5,7 @@
 //! | `<state>/rules/<key>.toml` | The rules of one key (see `docs/design/pent.md`). |
 //! | `<state>/profiles/<name>.toml` | A profile: a named set of rules. |
 //! | `<state>/profiles/.uses.toml` | The profiles that each key uses. |
+//! | `<config>/policy.toml` | The global policy. Only the user writes it. |
 //!
 //! `<config>` is `$XDG_CONFIG_HOME/pent` (default `~/.config/pent`) and
 //! `<state>` is `$XDG_STATE_HOME/pent` (default `~/.local/state/pent`).
@@ -15,9 +16,11 @@
 mod file;
 mod links;
 mod pent_dirs;
+mod policy;
 
 pub use links::{LinksError, ProfileLinks};
 pub use pent_dirs::PentDirs;
+pub use policy::load_global_policy;
 
 use std::path::PathBuf;
 

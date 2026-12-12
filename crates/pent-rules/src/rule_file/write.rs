@@ -6,9 +6,9 @@ use std::time::SystemTime;
 
 use toml_edit::{Array, DocumentMut, InlineTable, Item, Table, Value};
 
-use super::read::{file_key, place, Parsed, DEFAULT, WORKSPACE};
+use super::read::{file_key, place, Parsed, DEFAULT, ONLY, WORKSPACE};
 use super::{format_date, text, Problem, RuleFileError};
-use crate::rule::{Area, Rule, RuleSet, Target};
+use crate::rule::{Area, OnlyLists, Rule, RuleSet, Target};
 
 /// The indent of a line in a list.
 const INDENT: &str = "    ";
@@ -82,6 +82,7 @@ pub(super) fn update(
         push_line(array, value, &date);
     }
 
+    only_lists(set, doc, &parsed.only, home)?;
     for area in Area::ALL {
         let want = set.defaults.get(area);
         if want == parsed.defaults.get(area) {
@@ -104,6 +105,52 @@ pub(super) fn update(
                     table.remove(DEFAULT);
                 }
                 prune(doc.as_item_mut(), &keys);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Write each `only` list of `set` that differs from the file. A list that
+/// changes gets a new form; pentd never changes one, only a user does.
+fn only_lists(
+    set: &RuleSet,
+    doc: &mut DocumentMut,
+    old: &OnlyLists,
+    home: Option<&Path>,
+) -> Result<(), RuleFileError> {
+    for area in OnlyLists::AREAS {
+        let want = set.only.get(area);
+        if want == old.get(area) {
+            continue;
+        }
+        let keys = vec![area.name().to_string(), ONLY.to_string()];
+        match want {
+            Some(targets) => {
+                let mut array = Array::new();
+                for target in targets {
+                    let rule = Rule {
+                        target: target.clone(),
+                        decision: crate::rule::Decision::Allow,
+                        workspace: None,
+                    };
+                    let (_, value) = line_of(&rule, doc, home)?;
+                    array.push(value);
+                }
+                let table = child(doc.as_item_mut(), area.name(), Style::Header)
+                    .and_then(|t| t.as_table_like_mut().ok_or(Problem::Conflict))
+                    .map_err(|p| err(&keys, p))?;
+                table.insert(ONLY, Item::Value(Value::Array(array)));
+            }
+            None => {
+                if let Some(table) = doc
+                    .as_item_mut()
+                    .get_mut(area.name())
+                    .and_then(Item::as_table_like_mut)
+                {
+                    table.remove(ONLY);
+                }
+                prune(doc.as_item_mut(), &keys[..1]);
             }
         }
     }

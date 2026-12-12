@@ -5,9 +5,9 @@
 //! rules of one root program form a [`RuleSet`], and [`RuleSet::decide`] tells
 //! whether a rule answers one access.
 //!
-//! When more than one rule matches, the most specific rule wins: an exact
-//! path before a subtree, a deeper subtree before a shallower one, an exact
-//! domain before a wildcard. On a tie, `Deny` wins.
+//! When more than one rule matches, a deny always wins. A set also has a
+//! default and an `only` list for each area ([`RuleSet::verdict`]); the
+//! layers of a run are in [`crate::policy`].
 //!
 //! See `docs/design/pent.md`, sections 5 to 7 and 12.
 
@@ -28,8 +28,9 @@ pub use access::{Access, FileKind};
 pub use domain::{Depth, DomainName, DomainNameError, DomainWidth};
 pub use key::RuleKey;
 pub use path::{PathWidth, RulePath};
-pub use set::RuleSet;
-pub use verdict::{Area, DefaultVerdict, Defaults};
+pub use set::{is_exact, RuleSet};
+pub use set::{Found, Why};
+pub use verdict::{Area, Defaults, OnlyLists, PolicyVerdict};
 
 /// An invalid rule key, path or domain.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

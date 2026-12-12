@@ -32,6 +32,7 @@ mod common;
 
 mod agents;
 mod network;
+mod policy;
 mod run_rules;
 mod signals;
 mod support;

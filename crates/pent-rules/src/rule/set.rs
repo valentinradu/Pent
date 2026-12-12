@@ -1,28 +1,16 @@
-//! The rule set of one root program: the match of a rule, its rank, and the
-//! decision of the most specific rule.
+//! The rule set of one root program: the match of a rule, and the verdict
+//! of a set. In a set, a deny always wins: an allow inside the width of a
+//! deny does not apply.
 
 use super::{
-    Access, Decision, Defaults, DomainName, DomainWidth, FileKind, PathWidth, Rule, RuleKey, Target,
+    Access, Area, Decision, Defaults, DomainName, DomainWidth, FileKind, OnlyLists, PathWidth,
+    PolicyVerdict, Rule, RuleKey, Target,
 };
 
-/// How specific a match is. A larger value wins.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-struct Rank {
-    /// 1 for an exact match, 0 for a subtree or a wildcard.
-    exact: u8,
-    /// The depth of the subtree, or the number of labels of the wildcard.
-    depth: usize,
-}
-
 impl Rule {
-    /// Return true if this rule covers `access`, at any rank.
+    /// Return true if this rule covers `access`.
     #[must_use]
     pub fn covers(&self, access: &Access<'_>) -> bool {
-        self.matches(access).is_some()
-    }
-
-    /// Return the rank of the match if this rule covers `access`.
-    fn matches(&self, access: &Access<'_>) -> Option<Rank> {
         match (&self.target, access) {
             (Target::File { kind, width }, Access::File { kind: want, path }) => {
                 // An allow of a kind permits the narrower kinds too: a
@@ -34,47 +22,58 @@ impl Rule {
                     Decision::Allow => kind.covers(*want),
                     Decision::Deny => want.covers(*kind),
                 };
-                if !kind_fits {
-                    return None;
-                }
-                match width {
-                    PathWidth::Exact(p) => (p == *path).then_some(Rank {
-                        exact: 1,
-                        depth: p.depth(),
-                    }),
-                    PathWidth::Subtree(base) => {
-                        path.as_path().starts_with(base.as_path()).then(|| Rank {
-                            exact: 0,
-                            depth: base.depth(),
-                        })
+                kind_fits
+                    && match width {
+                        PathWidth::Exact(p) => p == *path,
+                        PathWidth::Subtree(base) => path.as_path().starts_with(base.as_path()),
                     }
-                }
             }
-            (Target::Domain(width), Access::Domain(name)) => domain_rank(width, name),
-            (Target::UnixSocket(p), Access::UnixSocket(want)) => (p == *want).then_some(Rank {
-                exact: 1,
-                depth: p.depth(),
-            }),
-            (Target::Localhost(port), Access::Localhost(want)) => {
-                (port == want).then_some(Rank { exact: 1, depth: 0 })
-            }
-            _ => None,
+            _ => target_covers(&self.target, access),
         }
     }
 }
 
-/// Return the rank if the domain width covers `name`.
-fn domain_rank(width: &DomainWidth, name: &DomainName) -> Option<Rank> {
-    width.covers(name).then(|| match width {
-        DomainWidth::Exact(d) => Rank {
-            exact: 1,
-            depth: d.labels(),
-        },
-        DomainWidth::OneLabel(base) | DomainWidth::AnyDepth(base) => Rank {
-            exact: 0,
-            depth: base.labels(),
-        },
-    })
+/// Return true if the target `target` of a domain, a socket or a port
+/// covers `access`. A file target covers nothing here: its kind depends on
+/// the decision (see [`Rule::covers`]).
+fn target_covers(target: &Target, access: &Access<'_>) -> bool {
+    match (target, access) {
+        (Target::Domain(width), Access::Domain(name)) => width.covers(name),
+        (Target::UnixSocket(p), Access::UnixSocket(want)) => p == *want,
+        (Target::Localhost(port), Access::Localhost(want)) => port == want,
+        _ => false,
+    }
+}
+
+/// Return true if each access that `inner` covers is also in `outer`. Only
+/// the areas of the `only` lists have such a check.
+fn target_within(inner: &Target, outer: &Target) -> bool {
+    match (inner, outer) {
+        (Target::Domain(a), Target::Domain(b)) => a.within(b),
+        (Target::UnixSocket(a), Target::UnixSocket(b)) => a == b,
+        (Target::Localhost(a), Target::Localhost(b)) => a == b,
+        _ => false,
+    }
+}
+
+/// Why a set gives its verdict.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Why {
+    /// The rule at this index of the set.
+    Rule(usize),
+    /// The access is outside the `only` list of this area.
+    Only(Area),
+    /// No rule names the access, and the area has this default.
+    Default(Area),
+}
+
+/// The verdict of a set for one access, and why.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Found {
+    /// The verdict.
+    pub verdict: PolicyVerdict,
+    /// Why.
+    pub why: Why,
 }
 
 /// The rules of one root program.
@@ -86,6 +85,8 @@ pub struct RuleSet {
     pub rules: Vec<Rule>,
     /// The default verdict of each area, for an access that no rule names.
     pub defaults: Defaults,
+    /// The `only` lists: an access outside the list of its area is a deny.
+    pub only: OnlyLists,
 }
 
 impl RuleSet {
@@ -96,34 +97,69 @@ impl RuleSet {
             key,
             rules: Vec::new(),
             defaults: Defaults::empty(),
+            only: OnlyLists::new(),
         }
     }
 
-    /// Return the decision of the most specific rule that covers `access`,
-    /// or `None` when no rule covers it. On a tie, `Deny` wins.
+    /// Return the decision of the rules for `access`, or `None` when no
+    /// rule covers it. A deny wins over an allow. The defaults and the
+    /// `only` lists have no effect here (see [`RuleSet::verdict`]).
     #[must_use]
     pub fn decide(&self, access: &Access<'_>) -> Option<Decision> {
         self.decide_where(access, |_| true)
     }
 
-    /// Return the decision of the most specific rule that `keep` takes and
-    /// that covers `access`, or `None` when no such rule covers it. On a
-    /// tie, `Deny` wins.
+    /// Return the decision of the rules that `keep` takes for `access`, or
+    /// `None` when no such rule covers it. A deny wins over an allow.
     #[must_use]
     pub fn decide_where(
         &self,
         access: &Access<'_>,
         keep: impl Fn(&Rule) -> bool,
     ) -> Option<Decision> {
-        self.rules
-            .iter()
-            .filter(|rule| keep(rule))
-            .filter_map(|rule| rule.matches(access).map(|rank| (rank, rule.decision)))
-            .max_by(|(ra, da), (rb, db)| {
-                ra.cmp(rb)
-                    .then_with(|| (*da == Decision::Deny).cmp(&(*db == Decision::Deny)))
-            })
-            .map(|(_, decision)| decision)
+        self.rule_where(access, keep)
+            .and_then(|i| self.rules.get(i))
+            .map(|rule| rule.decision)
+    }
+
+    /// The index of the rule that decides `access` among the rules that
+    /// `keep` takes: the first deny that covers it, else the first allow.
+    fn rule_where(&self, access: &Access<'_>, keep: impl Fn(&Rule) -> bool) -> Option<usize> {
+        let first = |decision| {
+            self.rules
+                .iter()
+                .position(|r| r.decision == decision && keep(r) && r.covers(access))
+        };
+        first(Decision::Deny).or_else(|| first(Decision::Allow))
+    }
+
+    /// The verdict of the set for `access`, or `None` when the set has no
+    /// opinion. The order: a deny rule, then the `only` list of the area,
+    /// then an allow rule, then the default of the area.
+    ///
+    /// For a sensitive access (`sensitive`), only an exact allow rule
+    /// allows, and a default of `allow` has no effect: the access then has
+    /// no verdict here, and a question decides it.
+    #[must_use]
+    pub fn verdict(&self, access: &Access<'_>, sensitive: bool) -> Option<Found> {
+        let found = |verdict, why| Some(Found { verdict, why });
+        if let Some(i) = self.rule_where(access, |r| r.decision == Decision::Deny) {
+            return found(PolicyVerdict::Deny, Why::Rule(i));
+        }
+        let area = access.area();
+        if let Some(list) = self.only.get(area) {
+            if !list.iter().any(|t| target_covers(t, access)) {
+                return found(PolicyVerdict::Deny, Why::Only(area));
+            }
+        }
+        if let Some(i) = self.rule_where(access, |r| !sensitive || is_exact(&r.target)) {
+            return found(PolicyVerdict::Allow, Why::Rule(i));
+        }
+        match self.defaults.get(area) {
+            Some(PolicyVerdict::Allow) if sensitive => None,
+            Some(verdict) => found(verdict, Why::Default(area)),
+            None => None,
+        }
     }
 
     /// Return true if `rule` is an allow rule that holds on its whole width
@@ -134,31 +170,37 @@ impl RuleSet {
     /// caller can ask this of a rule of another kind on the same width.
     #[must_use]
     pub fn is_whole(&self, rule: &Rule) -> bool {
-        rule.decision == Decision::Allow && !self.has_hole(rule)
+        rule.decision == Decision::Allow && self.narrows_nothing_of(&rule.target)
     }
 
-    /// Return true if a deny rule of the set wins over `allow` at a point
-    /// inside the width of `allow`.
+    /// Return true if no deny rule and no `only` list of the set refuses an
+    /// access inside the width of `target`.
+    #[must_use]
+    pub fn narrows_nothing_of(&self, target: &Target) -> bool {
+        let in_only = self
+            .only
+            .get(target.area())
+            .is_none_or(|list| list.iter().any(|outer| target_within(target, outer)));
+        in_only && !self.has_hole(target)
+    }
+
+    /// Return true if a deny rule of the set covers a point inside the
+    /// width of `target`, for a kind that an allow of `target` covers.
     ///
-    /// The check takes one deny rule at a time, with `allow` alone: another
-    /// allow rule can win at one point and not below it. The rank of a rule
-    /// is the same at each point of its width. Thus a deny rule that wins
-    /// somewhere inside the width wins at the top point of the overlap: the
-    /// exact path, or the deeper of the two bases. For a domain wildcard,
-    /// one name below the base stands for each name.
-    fn has_hole(&self, allow: &Rule) -> bool {
+    /// A deny rule that covers a point of the width covers the top point of
+    /// the overlap: the exact path, or the deeper of the two bases. For a
+    /// domain wildcard, one name below the base stands for each name.
+    fn has_hole(&self, target: &Target) -> bool {
+        let allow = Rule {
+            target: target.clone(),
+            decision: Decision::Allow,
+            workspace: None,
+        };
         self.rules
             .iter()
             .filter(|rule| rule.decision == Decision::Deny)
             .any(|deny| {
-                // A deny wins over the allow at a point when both cover it
-                // and its rank is not lower: a deny wins a tie.
-                let wins_at = |access: &Access<'_>| {
-                    matches!(
-                        (allow.matches(access), deny.matches(access)),
-                        (Some(ra), Some(rd)) if rd >= ra
-                    )
-                };
+                let both = |access: &Access<'_>| allow.covers(access) && deny.covers(access);
                 match (&allow.target, &deny.target) {
                     (Target::File { width: wa, .. }, Target::File { width: wd, .. }) => {
                         let (PathWidth::Exact(a) | PathWidth::Subtree(a)) = wa;
@@ -176,19 +218,28 @@ impl RuleSet {
                             FileKind::Exec,
                         ]
                         .into_iter()
-                        .any(|kind| wins_at(&Access::File { kind, path: point }))
+                        .any(|kind| both(&Access::File { kind, path: point }))
                     }
                     (Target::Domain(wa), Target::Domain(wd)) => domain_points(wa)
                         .iter()
                         .chain(domain_points(wd).iter())
-                        .any(|name| wins_at(&Access::Domain(name))),
-                    (Target::UnixSocket(a), Target::UnixSocket(_)) => {
-                        wins_at(&Access::UnixSocket(a))
-                    }
-                    (Target::Localhost(a), Target::Localhost(_)) => wins_at(&Access::Localhost(*a)),
+                        .any(|name| both(&Access::Domain(name))),
+                    (Target::UnixSocket(a), Target::UnixSocket(_)) => both(&Access::UnixSocket(a)),
+                    (Target::Localhost(a), Target::Localhost(_)) => both(&Access::Localhost(*a)),
                     _ => false,
                 }
             })
+    }
+}
+
+/// Return true if `target` names one path, one name, one socket or one
+/// port.
+#[must_use]
+pub const fn is_exact(target: &Target) -> bool {
+    match target {
+        Target::File { width, .. } => matches!(width, PathWidth::Exact(_)),
+        Target::Domain(width) => matches!(width, DomainWidth::Exact(_)),
+        Target::UnixSocket(_) | Target::Localhost(_) => true,
     }
 }
 

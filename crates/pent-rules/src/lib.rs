@@ -31,6 +31,7 @@ mod guard;
 pub mod localhost;
 pub mod path;
 pub mod place;
+pub mod policy;
 pub mod protocol;
 pub mod psl;
 pub mod rule;
@@ -51,6 +52,7 @@ pub use event::{FsOp, NetProtocol, Outcome, ProcessInfo, WatchEvent};
 pub use localhost::{is_localhost_name, is_loopback, LocalhostPorts, CONTROL_PORTS};
 pub use path::{lexical_normal, PathForms};
 pub use place::{describe_place, tool_root};
+pub use policy::{Effective, Grantor, Layer, LayerSource, Policy};
 pub use protocol::{
     AgentReason, Answer, Ask, BadCode, BadReason, Deadline, DeadlineTooLong, DecidedBy, Denial,
     Event, EventsDropped, Forget, Forgotten, Hold, MenuIndex, Message, ProtocolError, Question,
@@ -58,11 +60,13 @@ pub use protocol::{
     Verdict, CODE_SPACE, MAX_DEADLINE, MAX_LINE_LEN, MAX_REASON_LEN,
 };
 pub use rule::{
-    Access, Decision, Depth, DomainName, DomainNameError, DomainWidth, FileKind, PathWidth, Rule,
-    RuleError, RuleKey, RulePath, RuleSet, Source, Target,
+    is_exact, Access, Decision, Depth, DomainName, DomainNameError, DomainWidth, FileKind,
+    PathWidth, Rule, RuleError, RuleKey, RulePath, RuleSet, Source, Target,
 };
-pub use rule::{Area, DefaultVerdict, Defaults};
-pub use rule_file::{format_date, Problem as RuleFileProblem, RuleFileError};
+pub use rule::{Area, Defaults, Found, OnlyLists, PolicyVerdict, Why};
+pub use rule_file::{
+    format_date, GlobalPolicy, PolicyBody, Problem as RuleFileProblem, RuleFileError,
+};
 pub use text::{is_format_char, is_unsafe_char, safe};
 
 #[cfg(test)]

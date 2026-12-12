@@ -335,3 +335,31 @@ async fn without_pentd_an_open_access_is_a_refusal_of_the_base() {
         DecidedBy::Base(Decision::Deny)
     );
 }
+
+/// A default of the global layer decides an access that no rule names: a
+/// deny refuses with no question, and `ask` asks. A flag still comes first.
+#[test]
+fn a_default_of_the_global_layer_decides_with_no_rule() {
+    let mut rules = set(vec![]);
+    rules
+        .defaults
+        .set(pent_rules::Area::Network, Some(PolicyVerdict::Deny));
+    rules
+        .defaults
+        .set(pent_rules::Area::Localhost, Some(PolicyVerdict::Ask));
+    let flags = set(vec![rule(
+        Target::Domain("ok.example".parse().unwrap()),
+        Decision::Allow,
+    )]);
+    let chain = Decider::new(flags, rules, classes(), None);
+    assert_eq!(
+        chain.known(&domain("x.example")),
+        Some(DecidedBy::Rule(Decision::Deny))
+    );
+    assert_eq!(
+        chain.known(&domain("ok.example")),
+        Some(DecidedBy::Flag(Decision::Allow))
+    );
+    let port = Request::Localhost(NonZeroU16::new(5432).unwrap());
+    assert_eq!(chain.known(&port), None, "a question");
+}

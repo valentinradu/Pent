@@ -131,7 +131,7 @@ fn an_update_to_no_rules_drops_the_empty_lists_and_keeps_the_comments() -> Resul
 #[test]
 fn an_update_sets_and_removes_a_default() -> Result<(), RuleFileError> {
     let mut set = parse(EDITED)?;
-    set.defaults.network = Some(DefaultVerdict::Deny);
+    set.defaults.network = Some(PolicyVerdict::Deny);
     let text = update(&set, EDITED)?;
     assert!(text.contains("[network]\nallow = [\"crates.io\", \"static.crates.io\"]  # one line\ndefault = \"deny\"\n"), "{text}");
     assert_eq!(parse(&text)?.defaults, set.defaults);
@@ -203,4 +203,27 @@ fn the_date_is_in_utc_from_1970_to_9999() {
     assert_eq!(at(1_797_033_600).as_deref(), Some("2026-12-12T00:00:00Z"));
     assert_eq!(at(253_402_300_799).as_deref(), Some("9999-12-31T23:59:59Z"));
     assert_eq!(at(253_402_300_800), None);
+}
+
+#[test]
+fn an_update_keeps_an_only_list_and_writes_a_new_one() -> Result<(), RuleFileError> {
+    let text = "version = 2\n[network]\n# Only the registry.\nonly = [\"*.crates.io\"]\n";
+    let mut set = parse(text)?;
+    set.rules.push(domain("index.crates.io", Decision::Allow));
+    let after = update(&set, text)?;
+    assert!(
+        after.contains("# Only the registry.\nonly = [\"*.crates.io\"]"),
+        "{after}"
+    );
+    assert_eq!(parse(&after)?.only, set.only);
+    // A changed list gets its new value, and a removed list goes.
+    set.only.set(
+        Area::Localhost,
+        Some(vec![Target::Localhost(NonZeroU16::MIN)]),
+    );
+    set.only.set(Area::Network, None);
+    let after = update(&set, text)?;
+    assert_eq!(parse(&after)?.only, set.only, "{after}");
+    assert!(!after.contains("crates.io\"]"), "{after}");
+    Ok(())
 }

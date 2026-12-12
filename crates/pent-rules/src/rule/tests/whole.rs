@@ -23,15 +23,15 @@ fn a_deny_inside_an_allow_takes_the_allow_out_of_the_whole_allows() -> TestResul
         PathWidth::Subtree(ssh.clone()),
         Decision::Deny,
     );
-    // An exact allow at the top of the hole does not close the hole
-    // below it.
+    // An exact allow inside the deny is not whole either: the deny wins
+    // there.
     let top = file(
         FileKind::Read,
         PathWidth::Exact(ssh.clone()),
         Decision::Allow,
     );
-    let rules = set(vec![wide.clone(), hole, top.clone()])?;
-    assert_eq!(whole_allows(&rules), vec![&top]);
+    let rules = set(vec![wide.clone(), hole, top])?;
+    assert!(whole_allows(&rules).is_empty());
     assert_eq!(rules.decide(&read(&key)), Some(Decision::Deny));
 
     // A deny of a write leaves a read grant whole, and a deny of a read
@@ -49,17 +49,14 @@ fn a_deny_inside_an_allow_takes_the_allow_out_of_the_whole_allows() -> TestResul
     let no_read = file(FileKind::Read, PathWidth::Exact(key), Decision::Deny);
     assert!(whole_allows(&set(vec![write, no_read])?).is_empty());
 
-    // A wider deny loses to a deeper allow, so the allow stays whole.
+    // A wider deny wins over a deeper allow, so the allow is not whole.
     let deep = file(FileKind::Read, PathWidth::Subtree(ssh), Decision::Allow);
     let wide_deny = file(
         FileKind::Read,
         PathWidth::Subtree(path("/home")?),
         Decision::Deny,
     );
-    assert_eq!(
-        whole_allows(&set(vec![deep.clone(), wide_deny])?),
-        vec![&deep]
-    );
+    assert!(whole_allows(&set(vec![deep, wide_deny])?).is_empty());
     Ok(())
 }
 

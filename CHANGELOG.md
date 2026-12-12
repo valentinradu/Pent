@@ -6,6 +6,17 @@ Pent is below 1.0, so a minor version can break what you have.
 
 ## Unreleased
 
+### Added
+
+- **The global policy:** `~/.config/pent/policy.toml`, in the format of
+  the rule files, with `[default.AREA]` for each program and
+  `[program.KEY.AREA]` for one program. Pent only reads it.
+- **Defaults:** each area (`files`, `network`, `localhost`, `sockets`) can
+  have `default = "allow"`, `"ask"` or `"deny"` for an access that no rule
+  names. A default of `allow` never allows a sensitive access.
+- **`only` lists** for `network`, `localhost` and `sockets`: an access
+  outside the list is a deny.
+
 ### Removed
 
 - **The advisor model.** It was too slow on a normal machine. The keys
@@ -25,6 +36,8 @@ Pent is below 1.0, so a minor version can break what you have.
   `# added YYYY-MM-DD` above each line that it adds, and it keeps your
   comments. Pent does not read a file of version 1: remove the old files
   in `~/.local/state/pent/rules/` and `~/.local/state/pent/profiles/`.
+- **A deny always wins** over an allow, also over an exact allow inside
+  its width. Before, the most specific rule won.
 - **`pent rules show`** gives the number, the decision and the target of
   each rule, with no source and no date.
 - **The protocol of `pentd.sock` is version 4.** Restart pentd after the

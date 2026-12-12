@@ -131,7 +131,22 @@ allow = ["*.crates.io", "static.rust-lang.org"]
 ```
 
 `allow.all` is a write and an exec. A `deny` list refuses with no
-question. Pent keeps your comments when it adds a line.
+question, and a deny wins over an allow. `default = "deny"` in an area
+refuses each access that no line names, and `only = [...]` in `network`,
+`localhost` or `sockets` refuses each access outside the list. Pent keeps
+your comments when it adds a line.
+
+For each program, write the same areas in `~/.config/pent/policy.toml`:
+
+```toml
+version = 2
+
+[default.files]
+deny.all = ["~/.aws/**", "~/.ssh/**"]
+
+[program.cargo.network]
+only = ["*.crates.io", "static.rust-lang.org", "github.com"]
+```
 
 To answer from a script, use `pent questions`, then
 `pent allow ID [--width N] [--remember [--here]]` or `pent deny ID`.

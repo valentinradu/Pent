@@ -119,5 +119,6 @@ pub(super) fn covering_set(key: &RuleKey, target: &Target, decision: Decision) -
             workspace: None,
         }],
         defaults: pent_rules::Defaults::empty(),
+        only: pent_rules::OnlyLists::new(),
     }
 }
