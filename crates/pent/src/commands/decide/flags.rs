@@ -3,10 +3,9 @@
 
 use std::num::NonZeroU16;
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
 
 use pent_rules::{
-    Decision, DomainWidth, FileKind, PathWidth, Rule, RuleKey, RulePath, RuleSet, Source, Target,
+    Decision, DomainWidth, FileKind, PathWidth, Rule, RuleKey, RulePath, RuleSet, Target,
 };
 
 use super::grants::{file_held_back, HeldBack, PathKind};
@@ -43,12 +42,9 @@ impl FlagLists<'_> {
     /// more for its canonical form when the two differ, so a request in
     /// either form finds the flag (a link such as `/home` to `/var/home`).
     pub(crate) fn rules(&self, key: RuleKey, workspace: &Path) -> RuleSet {
-        let now = SystemTime::now();
         let rule = |target| Rule {
             target,
             decision: Decision::Allow,
-            source: Source::Human,
-            created: now,
             workspace: None,
         };
         let paths = |p: &Path| -> Vec<RulePath> {
@@ -104,7 +100,11 @@ impl FlagLists<'_> {
                 .iter()
                 .map(|port| rule(Target::Localhost(*port))),
         );
-        RuleSet { key, rules }
+        RuleSet {
+            key,
+            rules,
+            defaults: pent_rules::Defaults::empty(),
+        }
     }
 }
 

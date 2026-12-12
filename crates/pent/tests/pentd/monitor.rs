@@ -56,7 +56,7 @@ fn pent_monitor_answers_with_a_width_and_shows_the_new_rule() -> TestResult {
     // The tabs: requests, events, rules.
     screen.send("\t\t")?;
     screen.expect_screen(SIZE, "cargo            1 rule", WAIT)?;
-    screen.expect_screen(SIZE, "  1  allow  read /home/u/reg/**  human", WAIT)?;
+    screen.expect_screen(SIZE, "  1  allow  read /home/u/reg/**", WAIT)?;
     screen.send("q")?;
     let (status, text) = screen.wait(WAIT)?;
     assert!(status.success(), "{status:?}\n{text}");

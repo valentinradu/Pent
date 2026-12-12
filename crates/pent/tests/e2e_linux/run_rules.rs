@@ -40,7 +40,7 @@ fn run_without_rules_has_only_the_base() -> TestResult {
     fs::remove_file(&marker)?;
 
     let rules_path = env.rules_path("m");
-    fs::write(&rules_path, "version = 1\n[[rule]]\nkind = \"nothing\"\n")?;
+    fs::write(&rules_path, "version = 2\n[nothing]\n")?;
     let out = run()?;
     assert!(!out.status.success());
     let err = stderr(&out);

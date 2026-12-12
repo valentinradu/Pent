@@ -62,24 +62,15 @@ fn ready(rt: &Runtime, state: &Path) -> Result<Reap, common::e2e::BoxError> {
 }
 
 /// Two rules of the key `cargo`: a read and a port.
-const TWO_RULES: &str = r#"version = 1
+const TWO_RULES: &str = r#"version = 2
 
+[files]
 # The registry.
-[[rule]]
-kind = "read"
-width = "subtree"
-path = "/home/u/reg"
-decision = "allow"
-source = "human"
-created = 2026-11-22T12:00:00Z
+allow.read = ["/home/u/reg/**"]
 
+[localhost]
 # The database.
-[[rule]]
-kind = "localhost"
-port = 5432
-decision = "deny"
-source = "human"
-created = 2026-11-22T12:00:01Z
+deny = [5432]
 "#;
 
 #[test]
@@ -128,10 +119,7 @@ fn pent_questions_and_pent_allow_answer_with_a_width_and_a_rule() -> TestResult 
     let (out, _) = ok(&pent(&rt, state.path(), &["rules", "list"])?)?;
     assert_eq!(out, format!("{:<24} 1 rule\n", "cargo"));
     let (out, _) = ok(&pent(&rt, state.path(), &["rules", "show", "cargo"])?)?;
-    assert!(
-        out.starts_with("  1  allow  read /home/u/reg/**  human  "),
-        "{out}"
-    );
+    assert_eq!(out, "  1  allow  read /home/u/reg/**\n");
     let (_, err) = ok(&pent(&rt, state.path(), &["questions"])?)?;
     assert!(err.contains("none"), "{err}");
     Ok(())

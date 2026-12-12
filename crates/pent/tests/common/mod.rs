@@ -65,12 +65,15 @@ pub fn use_runtime<'a>(cmd: &'a mut Command, dir: &TempDir) -> &'a mut Command {
 /// `localhost 5432`. A target that starts with `deny ` gives a deny rule.
 ///
 /// # Errors
-/// Returns an error for a target that has no kind or no value.
+/// Returns an error for a target that has no kind or no value, or for a
+/// kind that a deny cannot have.
 pub fn rule_file_text(
     targets: &[&str],
 ) -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
+    use std::collections::BTreeMap;
     use std::fmt::Write as _;
-    let mut text = String::from("version = 1\n");
+    // The lines of each list: (area, key) to the values.
+    let mut lists: BTreeMap<(&str, String), Vec<String>> = BTreeMap::new();
     for target in targets {
         let (decision, target) = match target.strip_prefix("deny ") {
             Some(rest) => ("deny", rest),
@@ -79,25 +82,26 @@ pub fn rule_file_text(
         let (kind, value) = target
             .split_once(' ')
             .ok_or_else(|| format!("the target {target:?} has no value"))?;
-        text.push_str("\n[[rule]]\n");
-        writeln!(text, "kind = \"{kind}\"")?;
-        match kind {
-            "list" | "read" | "write" | "exec" => match value.strip_suffix("/**") {
-                Some(base) => {
-                    let base = if base.is_empty() { "/" } else { base };
-                    writeln!(text, "width = \"subtree\"\npath = {base:?}")?;
-                }
-                None => writeln!(text, "width = \"exact\"\npath = {value:?}")?,
-            },
-            "domain" => writeln!(text, "domain = {value:?}")?,
-            "unix-socket" => writeln!(text, "path = {value:?}")?,
-            "localhost" => writeln!(text, "port = {value}")?,
+        let (area, key, value) = match kind {
+            "list" if decision == "deny" => ("files", "deny.all".to_string(), format!("{value:?}")),
+            "list" | "read" | "write" | "exec" => {
+                ("files", format!("{decision}.{kind}"), format!("{value:?}"))
+            }
+            "domain" => ("network", decision.to_string(), format!("{value:?}")),
+            "unix-socket" => ("sockets", decision.to_string(), format!("{value:?}")),
+            "localhost" => ("localhost", decision.to_string(), value.to_string()),
             other => return Err(format!("unknown kind {other:?}").into()),
+        };
+        lists.entry((area, key)).or_default().push(value);
+    }
+    let mut text = String::from("version = 2\n");
+    let mut last = "";
+    for ((area, key), values) in &lists {
+        if *area != last {
+            writeln!(text, "\n[{area}]")?;
+            last = area;
         }
-        writeln!(
-            text,
-            "decision = \"{decision}\"\nsource = \"human\"\ncreated = 2026-11-22T12:00:00Z"
-        )?;
+        writeln!(text, "{key} = [{}]", values.join(", "))?;
     }
     Ok(text)
 }

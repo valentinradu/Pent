@@ -61,7 +61,8 @@ pub use rule::{
     Access, Decision, Depth, DomainName, DomainNameError, DomainWidth, FileKind, PathWidth, Rule,
     RuleError, RuleKey, RulePath, RuleSet, Source, Target,
 };
-pub use rule_file::{format_date, EntryError, Kind as RuleFileKind, RuleFileError};
+pub use rule::{Area, DefaultVerdict, Defaults};
+pub use rule_file::{format_date, Problem as RuleFileProblem, RuleFileError};
 pub use text::{is_format_char, is_unsafe_char, safe};
 
 #[cfg(test)]

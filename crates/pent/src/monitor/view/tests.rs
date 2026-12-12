@@ -209,18 +209,12 @@ fn the_rules_tab_shows_the_rules_of_the_selected_key() {
         rules: Ok(vec![pent_rules::Rule {
             target: pent_rules::Target::Localhost(std::num::NonZeroU16::MIN),
             decision: pent_rules::Decision::Deny,
-            source: pent_rules::Source::Human,
-            created: std::time::SystemTime::UNIX_EPOCH
-                + std::time::Duration::from_secs(1_795_348_800),
             workspace: None,
         }]),
     }]);
     let text = screen(&model, 120, 12);
     assert!(text.contains("cargo            1 rule"), "{text}");
-    assert!(
-        text.contains("  1  deny   localhost 1  human  2026-11-22T12:00:00Z"),
-        "{text}"
-    );
+    assert!(text.contains("  1  deny   localhost 1"), "{text}");
 }
 
 #[test]

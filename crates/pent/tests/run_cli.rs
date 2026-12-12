@@ -78,11 +78,7 @@ fn write_rules(xdg: &Xdg, key: &str, text: &str) -> std::io::Result<std::path::P
 #[test]
 fn test_run_with_a_bad_rule_file_names_the_file() -> TestResult {
     let xdg = Xdg::new()?;
-    let path = write_rules(
-        &xdg,
-        "claude",
-        "version = 1\n[[rule]]\nkind = \"nothing\"\n",
-    )?;
+    let path = write_rules(&xdg, "claude", "version = 2\n[nothing]\n")?;
     let out = pent(&xdg, &["run", "-w", "--", "claude"])?;
     expect_failure(&out);
     let err = stderr(&out);
@@ -156,7 +152,7 @@ fn test_run_invalid_key_fails() -> TestResult {
 // ============================================================================
 
 #[test]
-fn test_config_init_show_and_old_keys() -> TestResult {
+fn test_config_init_show_and_an_unknown_key() -> TestResult {
     let xdg = Xdg::new()?;
     // Without a file, `config show` prints the defaults.
     let out = pent(&xdg, &["config", "show", "--format", "json"])?;
@@ -177,33 +173,25 @@ fn test_config_init_show_and_old_keys() -> TestResult {
     expect_success(&out);
     toml::from_str::<toml::Value>(&stdout(&out))?;
 
-    for (old, key) in [
-        (
-            "[proxy]\ndomain_allowlist = [\"a.example\"]\n",
-            "`domain_allowlist` was removed",
-        ),
-        (
-            "[sandbox.paths]\nread = [\"/x\"]\n",
-            "`sandbox.paths` was removed",
-        ),
-        ("profiles = [\"@npm\"]\n", "`profiles` was removed"),
+    // An unknown key is an error that names the key and the file.
+    let file = global.display().to_string();
+    for (text, key) in [
+        ("[proxy]\nnothing = 1\n", "nothing"),
+        ("[sandbox.nothing]\nread = [\"/x\"]\n", "nothing"),
+        ("nothing = [\"x\"]\n", "nothing"),
     ] {
-        fs::write(&global, old)?;
+        fs::write(&global, text)?;
         let out = pent(&xdg, &["config", "show"])?;
         expect_failure(&out);
         let err = stderr(&out);
-        assert!(err.contains(key), "{old:?}: {err}");
-        assert!(err.contains("pent rules"), "{old:?}: {err}");
+        assert!(err.contains(key), "{text:?}: {err}");
+        assert!(err.contains(&file), "{text:?}: {err}");
     }
 
     // `pent run` reads the global settings too.
     let out = pent(&xdg, &["run", "-w", "--", "claude"])?;
     expect_failure(&out);
-    assert!(
-        stderr(&out).contains("`profiles` was removed"),
-        "{}",
-        stderr(&out)
-    );
+    assert!(stderr(&out).contains(&file), "{}", stderr(&out));
     Ok(())
 }
 

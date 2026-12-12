@@ -106,7 +106,6 @@ fn the_scope_decides_which_sessions_share_the_answer() {
         .all(|(_, v)| v.decision == Decision::Deny));
     let rule = res.rule.unwrap();
     assert_eq!(rule.decision, Decision::Deny);
-    assert_eq!(rule.source, Source::Human);
     assert_eq!(res.key, key("cargo"));
     // Another key never shares an answer.
     assert_eq!(

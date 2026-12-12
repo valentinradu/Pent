@@ -75,7 +75,7 @@ The HTML report is in `target/llvm-cov/html/index.html`.
 | `domain_filter` | `pent_proxy::DomainFilter`, which matches with `DomainWidth::covers` of `pent-rules` | A wildcard matches only a name below its suffix, and each wildcard has a base. |
 | `hostname` | `pent_rules::DomainName` | The validator gives a name that follows the rules (no label starts or ends with `-`), and a second parse gives the same name. |
 | `protocol_line` | `Message::decode_line` of `pentd.sock` (`pent-rules`) | A line that the decoder accepts encodes to one line that decodes to the same message (PR-7). |
-| `rule_file` | `RuleSet::from_toml` (`pent-rules`) | A file that the parser accepts gives the same rules after `to_toml` and after `update_toml` with no change. With a rule removed or added, the file holds the same rules with the same count of each rule, in any order (RF-11). |
+| `rule_file` | `RuleSet::from_toml` (`pent-rules`) | A file that the parser accepts gives the same rules and the same defaults after `to_toml` and after `update_toml` with no change. With a rule removed or added, the file holds the same rules with the same count of each rule, in any order (RF-11). |
 
 Two surfaces have no fuzz target:
 
@@ -115,8 +115,8 @@ each message of `pentd.sock` (the cause `base`, the operation `list`,
 `hostname` and `domain_filter` with `DomainName` and `DomainWidth`;
 `rule_file` with the field `workspace` and the scope `remember_here`.
 
-The protocol is now version 4, with fewer messages. No long run has read
-this code yet.
+The protocol is now version 4, with fewer messages, and the rule file is
+now version 2, with lists in sections. No long run has read this code yet.
 
 ### The earlier runs
 

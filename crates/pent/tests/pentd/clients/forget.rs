@@ -38,7 +38,7 @@ fn pent_rules_forget_goes_through_pentd_and_keeps_the_other_rules() -> TestResul
     let text = std::fs::read_to_string(&file)?;
     assert!(!text.contains("/home/u/reg"), "{text}");
     assert!(text.contains("# The database."), "{text}");
-    assert!(text.contains("port = 5432"), "{text}");
+    assert!(text.contains("deny = [5432]"), "{text}");
 
     let (_, err) = ok(&pent(&rt, state.path(), &["rules", "forget", "cargo"])?)?;
     assert!(err.contains("forgot 1 rule of cargo"), "{err}");
@@ -85,30 +85,16 @@ fn a_forget_by_target_removes_only_that_target() -> TestResult {
 
 /// One target in three places: in each workspace, in `/srv/app` and in
 /// `/srv/other`.
-const ONE_TARGET_THREE_WORKSPACES: &str = r#"version = 1
+const ONE_TARGET_THREE_WORKSPACES: &str = r#"version = 2
 
-[[rule]]
-kind = "localhost"
-port = 5432
-decision = "allow"
-source = "human"
-created = 2026-11-22T12:00:00Z
+[localhost]
+allow = [5432]
 
-[[rule]]
-kind = "localhost"
-port = 5432
-decision = "allow"
-source = "human"
-created = 2026-11-22T12:00:01Z
-workspace = "/srv/app"
+[workspace."/srv/app".localhost]
+allow = [5432]
 
-[[rule]]
-kind = "localhost"
-port = 5432
-decision = "deny"
-source = "human"
-created = 2026-11-22T12:00:02Z
-workspace = "/srv/other"
+[workspace."/srv/other".localhost]
+deny = [5432]
 "#;
 
 #[test]
@@ -132,7 +118,7 @@ fn a_forget_by_number_keeps_the_rules_of_the_other_workspaces() -> TestResult {
     let text = std::fs::read_to_string(&file)?;
     assert!(!text.contains("/srv/app"), "{text}");
     assert!(text.contains("/srv/other"), "{text}");
-    assert_eq!(text.matches("[[rule]]").count(), 2, "{text}");
+    assert_eq!(text.matches("5432").count(), 2, "{text}");
     // The rule with no workspace is now number 1.
     let (_, err) = ok(&pent(
         &rt,
@@ -142,6 +128,6 @@ fn a_forget_by_number_keeps_the_rules_of_the_other_workspaces() -> TestResult {
     assert!(err.contains("forgot 1 rule of cargo"), "{err}");
     let text = std::fs::read_to_string(&file)?;
     assert!(text.contains("/srv/other"), "{text}");
-    assert_eq!(text.matches("[[rule]]").count(), 1, "{text}");
+    assert_eq!(text.matches("5432").count(), 1, "{text}");
     Ok(())
 }

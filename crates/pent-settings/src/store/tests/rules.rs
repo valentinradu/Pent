@@ -2,9 +2,9 @@
 //! links, the removal of rules, the locks and the strict read of a file.
 
 use super::*;
-use pent_rules::{Decision, PathWidth, Rule, RulePath, Source, Target};
+use pent_rules::{Decision, PathWidth, Rule, RulePath, Target};
 use std::os::unix::fs::PermissionsExt as _;
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
 fn rules_fixture() -> (tempfile::TempDir, RuleStore) {
     let root = tempfile::tempdir().unwrap();
@@ -179,15 +179,11 @@ fn sample(k: &str) -> RuleSet {
             width: PathWidth::Subtree(RulePath::new("/home/u/.cargo").unwrap()),
         },
         decision: Decision::Allow,
-        source: Source::Human,
-        created: SystemTime::UNIX_EPOCH + Duration::from_secs(1_795_348_800),
         workspace: None,
     });
     set.rules.push(Rule {
         target: Target::Domain("*.npmjs.org".parse().unwrap()),
         decision: Decision::Deny,
-        source: Source::Human,
-        created: SystemTime::UNIX_EPOCH + Duration::from_secs(1_795_348_801),
         workspace: None,
     });
     set
@@ -241,9 +237,8 @@ fn a_hand_edit_is_read_at_the_next_load() {
     let (_root, store) = rules_fixture();
     let path = store.save(&sample("claude")).unwrap();
     let text = std::fs::read_to_string(&path).unwrap();
-    let edited = text.replace("decision = \"deny\"", "decision = \"allow\"")
-        + "\n# a note of the user\n[[rule]]\nkind = \"localhost\"\nport = 5432\n\
-                   decision = \"allow\"\nsource = \"human\"\ncreated = 2026-11-22T13:00:00+01:00\n";
+    let edited = text.replace("[network]\ndeny", "[network]\nallow")
+        + "\n# a note of the user\n[localhost]\nallow = [5432]\n";
     std::fs::write(&path, edited).unwrap();
     let set = store.load(&key("claude")).unwrap();
     assert_eq!(set.rules.len(), 3);
@@ -257,7 +252,7 @@ fn a_bad_file_is_an_error_that_names_the_file_and_the_field() {
     let text = std::fs::read_to_string(&path).unwrap();
     std::fs::write(
         &path,
-        text.replace("source = \"human\"", "colour = \"red\""),
+        text.replace("[network]", "[network]\ncolour = \"red\""),
     )
     .unwrap();
     let err = store.load(&key("claude")).unwrap_err();
@@ -278,7 +273,13 @@ fn a_symbolic_link_at_the_path_is_not_followed() {
     let (root, store) = rules_fixture();
     let path = store.save(&sample("claude")).unwrap();
     let target = root.path().join("elsewhere.toml");
-    std::fs::write(&target, sample("claude").to_toml().unwrap()).unwrap();
+    std::fs::write(
+        &target,
+        sample("claude")
+            .to_toml(None, SystemTime::UNIX_EPOCH)
+            .unwrap(),
+    )
+    .unwrap();
     std::fs::remove_file(&path).unwrap();
     std::os::unix::fs::symlink(&target, &path).unwrap();
 
@@ -360,7 +361,7 @@ fn a_save_keeps_the_comments_of_the_user() {
     let (_root, store) = rules_fixture();
     let path = store.save(&sample("claude")).unwrap();
     let text = std::fs::read_to_string(&path).unwrap();
-    let edited = text.replacen("[[rule]]", "# why I allow cargo\n[[rule]]", 1) + "# the end\n";
+    let edited = text.replacen("[files]", "# why I allow cargo\n[files]", 1) + "# the end\n";
     std::fs::write(&path, &edited).unwrap();
 
     // Forget the domain rule.
@@ -385,10 +386,7 @@ fn an_update_sees_an_edit_that_came_after_a_load() {
 
     // The user adds a rule after the load.
     let mut text = std::fs::read_to_string(&path).unwrap();
-    text.push_str(
-        "\n[[rule]]\nkind = \"localhost\"\nport = 5432\ndecision = \"allow\"\n\
-                 source = \"human\"\ncreated = 2026-11-22T13:00:00Z\n",
-    );
+    text.push_str("\n[localhost]\nallow = [5432]\n");
     std::fs::write(&path, text).unwrap();
 
     let count = store
@@ -413,8 +411,6 @@ fn parallel_updates_lose_no_rule() {
                         set.rules.push(Rule {
                             target: Target::Localhost(std::num::NonZeroU16::new(port).unwrap()),
                             decision: Decision::Allow,
-                            source: Source::Human,
-                            created: SystemTime::UNIX_EPOCH,
                             workspace: None,
                         });
                     })
@@ -437,7 +433,13 @@ fn a_file_with_a_name_that_is_not_a_key_or_not_a_file_is_skipped() {
     std::fs::write(dir.join("notes.txt"), "").unwrap();
     std::fs::create_dir(dir.join("adir.toml")).unwrap();
     let target = root.path().join("t.toml");
-    std::fs::write(&target, sample("linked").to_toml().unwrap()).unwrap();
+    std::fs::write(
+        &target,
+        sample("linked")
+            .to_toml(None, SystemTime::UNIX_EPOCH)
+            .unwrap(),
+    )
+    .unwrap();
     std::os::unix::fs::symlink(&target, dir.join("linked.toml")).unwrap();
     assert_eq!(store.keys().unwrap(), vec![key("claude")]);
 }

@@ -14,7 +14,6 @@
 use std::fmt;
 use std::num::NonZeroU16;
 use std::path::PathBuf;
-use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
 
@@ -23,12 +22,14 @@ mod domain;
 mod key;
 mod path;
 mod set;
+mod verdict;
 
 pub use access::{Access, FileKind};
 pub use domain::{Depth, DomainName, DomainNameError, DomainWidth};
 pub use key::RuleKey;
 pub use path::{PathWidth, RulePath};
 pub use set::RuleSet;
+pub use verdict::{Area, DefaultVerdict, Defaults};
 
 /// An invalid rule key, path or domain.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -78,6 +79,19 @@ pub enum Target {
     Localhost(NonZeroU16),
 }
 
+impl Target {
+    /// The area of the target.
+    #[must_use]
+    pub const fn area(&self) -> Area {
+        match self {
+            Self::File { .. } => Area::Files,
+            Self::Domain(_) => Area::Network,
+            Self::UnixSocket(_) => Area::Sockets,
+            Self::Localhost(_) => Area::Localhost,
+        }
+    }
+}
+
 /// The text of a target, as `read /home/u/.cargo/**`: a subtree ends with
 /// `/**`. The text holds the path or the name as it is, so a caller that
 /// prints it escapes it.
@@ -120,26 +134,15 @@ impl Decision {
     }
 }
 
-/// Who made a rule.
+/// Who made an answer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Source {
     /// The human, in `pent monitor` or with `pent allow`.
     Human,
     /// The agent in the sandbox, through `agent.sock`. It can only deny,
-    /// for one run, so pentd never writes a rule with this source.
+    /// for one run, so pentd never writes a rule for its answer.
     Agent,
-}
-
-impl Source {
-    /// The name of the source, as the rule file writes it.
-    #[must_use]
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Human => "human",
-            Self::Agent => "agent",
-        }
-    }
 }
 
 /// One answer that pent keeps.
@@ -149,10 +152,6 @@ pub struct Rule {
     pub target: Target,
     /// Allow or deny.
     pub decision: Decision,
-    /// Who made the rule.
-    pub source: Source,
-    /// When the rule was made.
-    pub created: SystemTime,
     /// The workspace where the rule holds (`docs/design/pent.md`, section
     /// 12), or `None` for each workspace.
     pub workspace: Option<RulePath>,

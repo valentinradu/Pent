@@ -3,9 +3,8 @@
 
 use std::num::NonZeroU16;
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
 
-use pent_rules::{Class, Decision, FileKind, PathWidth, Request, Rule, RuleSet, Source, Target};
+use pent_rules::{Class, Decision, FileKind, PathWidth, Request, Rule, RuleSet, Target};
 use pent_settings::SandboxPaths;
 
 use crate::daemon::classes::Classes;
@@ -192,8 +191,6 @@ pub(super) fn file_held_back(
                 width: width.clone(),
             },
             decision: Decision::Allow,
-            source: Source::Human,
-            created: SystemTime::UNIX_EPOCH,
             workspace: None,
         };
         if !rules.is_whole(&same_width) {

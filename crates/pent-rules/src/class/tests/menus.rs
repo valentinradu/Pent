@@ -175,7 +175,7 @@ fn a_domain_menu_stops_at_the_registrable_domain() {
 
 #[test]
 fn each_menu_entry_covers_the_access() {
-    use crate::rule::{Decision, Rule, RuleKey, RuleSet, Source};
+    use crate::rule::{Decision, Rule, RuleKey, RuleSet};
     let p = path("/home/u/.cargo/registry/src/x.rs");
     let name = domain("a.b.example.com");
     let accesses = [
@@ -198,10 +198,9 @@ fn each_menu_entry_covers_the_access() {
                 rules: vec![Rule {
                     target: target.clone(),
                     decision: Decision::Allow,
-                    source: Source::Human,
-                    created: std::time::SystemTime::UNIX_EPOCH,
                     workspace: None,
                 }],
+                defaults: crate::rule::Defaults::default(),
             };
             assert_eq!(
                 set.decide(&access),

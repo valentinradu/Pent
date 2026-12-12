@@ -20,7 +20,7 @@ mod recent;
 mod sandbox;
 
 use std::sync::Mutex;
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use pent_rules::{
     Access, Ask, Class, Context, Deadline, DecidedBy, Decision, DomainWidth, PathWidth, QuestionId,
@@ -55,8 +55,6 @@ impl Answers {
         self.rules.rules.push(Rule {
             target: verdict.target.clone(),
             decision: verdict.decision,
-            source: verdict.source,
-            created: SystemTime::now(),
             workspace: None,
         });
         self.questions.push(verdict.id);

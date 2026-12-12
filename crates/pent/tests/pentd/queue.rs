@@ -64,9 +64,10 @@ fn an_answer_reaches_the_session_the_watcher_and_the_rule_file() -> TestResult {
         std::thread::sleep(Duration::from_millis(20));
     }
     let text = std::fs::read_to_string(&file)?;
-    assert!(text.contains("kind = \"localhost\""), "{text}");
-    assert!(text.contains("port = 5432"), "{text}");
-    assert!(text.contains("decision = \"allow\""), "{text}");
+    let set = pent_rules::RuleSet::from_toml("cargo".parse()?, &text, None)?;
+    assert_eq!(set.rules.len(), 1, "{text}");
+    assert!(text.contains("[localhost]\nallow = [\n"), "{text}");
+    assert!(text.contains("5432,"), "{text}");
     Ok(())
 }
 
@@ -102,8 +103,8 @@ fn remember_here_writes_the_workspace_of_the_run() -> TestResult {
         Message::Verdict(v) => assert_eq!(v.scope, Scope::RememberHere),
         other => return Err(format!("{other:?}").into()),
     }
-    let text = wait_for("workspace = \"/srv/app\"")?;
-    assert!(text.contains("port = 5432"), "{text}");
+    let text = wait_for("[workspace.\"/srv/app\".localhost]")?;
+    assert!(text.contains("5432,"), "{text}");
 
     // A run with no workspace: the answer holds for this run only.
     let mut nowhere = Client::session(&rt, "cargo")?;
@@ -132,13 +133,13 @@ fn remember_here_writes_the_workspace_of_the_run() -> TestResult {
     let deadline = Instant::now() + WAIT;
     let text = loop {
         let text = std::fs::read_to_string(&file)?;
-        if text.matches("port = 5432").count() == 2 || Instant::now() > deadline {
+        if text.matches("5432,").count() == 2 || Instant::now() > deadline {
             break text;
         }
         std::thread::sleep(Duration::from_millis(20));
     };
-    assert_eq!(text.matches("port = 5432").count(), 2, "{text}");
-    assert_eq!(text.matches("workspace = ").count(), 1, "{text}");
+    assert_eq!(text.matches("5432,").count(), 2, "{text}");
+    assert_eq!(text.matches("[workspace.").count(), 1, "{text}");
     assert!(!text.contains("6379"), "{text}");
     Ok(())
 }
@@ -265,7 +266,8 @@ fn a_late_answer_becomes_a_rule_and_the_open_question_keeps_pentd_alive() -> Tes
     drop(client);
     let file = state.path().join("pent/rules/psql.toml");
     let text = std::fs::read_to_string(&file)?;
-    assert!(text.contains("port = 5432"), "{text}");
+    assert!(text.contains("[localhost]\nallow = [\n"), "{text}");
+    assert!(text.contains("5432,"), "{text}");
 
     // With no hold and no open question, pentd stops.
     let status = wait_exit(&mut pentd.0, WAIT)?;

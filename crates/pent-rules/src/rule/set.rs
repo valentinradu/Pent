@@ -2,7 +2,7 @@
 //! decision of the most specific rule.
 
 use super::{
-    Access, Decision, DomainName, DomainWidth, FileKind, PathWidth, Rule, RuleKey, Target,
+    Access, Decision, Defaults, DomainName, DomainWidth, FileKind, PathWidth, Rule, RuleKey, Target,
 };
 
 /// How specific a match is. A larger value wins.
@@ -84,6 +84,8 @@ pub struct RuleSet {
     pub key: RuleKey,
     /// The rules, in no particular order.
     pub rules: Vec<Rule>,
+    /// The default verdict of each area, for an access that no rule names.
+    pub defaults: Defaults,
 }
 
 impl RuleSet {
@@ -93,6 +95,7 @@ impl RuleSet {
         Self {
             key,
             rules: Vec::new(),
+            defaults: Defaults::empty(),
         }
     }
 

@@ -2,8 +2,6 @@
 //! that one answer resolves ([`Resolving`]). `pent monitor` uses the same
 //! rule for its groups and its counts.
 
-use std::time::SystemTime;
-
 use pent_rules::{
     exact_target, Ask, Class, Decision, QuestionId, Rule, RuleKey, RuleSet, Scope, SessionId,
     Source, Target, Verdict,
@@ -35,8 +33,6 @@ impl Plan {
         Rule {
             target: self.target.clone(),
             decision: self.decision,
-            source: self.source,
-            created: SystemTime::now(),
             workspace,
         }
     }
@@ -120,9 +116,8 @@ pub(super) fn covering_set(key: &RuleKey, target: &Target, decision: Decision) -
         rules: vec![Rule {
             target: target.clone(),
             decision,
-            source: Source::Human,
-            created: SystemTime::UNIX_EPOCH,
             workspace: None,
         }],
+        defaults: pent_rules::Defaults::empty(),
     }
 }

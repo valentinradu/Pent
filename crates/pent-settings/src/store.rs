@@ -103,6 +103,8 @@ pub enum StoreError {
 #[derive(Debug, Clone)]
 pub struct RuleStore {
     dir: PathBuf,
+    /// The home directory, for a `~` in a rule file.
+    home: Option<PathBuf>,
 }
 
 /// The lock on the rule file of one key. See [`RuleStore::update`].
@@ -130,6 +132,7 @@ impl RuleStore {
     pub fn new(dirs: &PentDirs) -> Self {
         Self {
             dir: dirs.rules_dir(),
+            home: dirs::home_dir(),
         }
     }
 
@@ -142,6 +145,7 @@ impl RuleStore {
     pub fn profiles(dirs: &PentDirs) -> Self {
         Self {
             dir: dirs.profiles_dir(),
+            home: dirs::home_dir(),
         }
     }
 
@@ -153,6 +157,14 @@ impl RuleStore {
         PentDirs::from_env()
             .map(|dirs| Self::profiles(&dirs))
             .ok_or(StoreError::NoHome)
+    }
+
+    /// The same store, with `home` for a `~` in a rule file. A test sets
+    /// it, so the text of a file does not depend on the user.
+    #[must_use]
+    pub fn with_home(mut self, home: Option<PathBuf>) -> Self {
+        self.home = home;
+        self
     }
 
     /// The path of the file of the links. Its name starts with `.`, so it
@@ -232,10 +244,13 @@ impl RuleStore {
         let Some(text) = read_store_text(&path)? else {
             return Ok((RuleSet::new(key.clone()), None));
         };
-        let rules = RuleSet::from_toml(key.clone(), &text).map_err(|source| StoreError::Rules {
-            path,
-            source: Box::new(source),
-        })?;
+        let rules =
+            RuleSet::from_toml(key.clone(), &text, self.home.as_deref()).map_err(|source| {
+                StoreError::Rules {
+                    path,
+                    source: Box::new(source),
+                }
+            })?;
         Ok((rules, Some(text)))
     }
 
@@ -266,9 +281,11 @@ impl RuleStore {
         let result = change(&mut rules);
         // The change cannot move the rules to the file of another key.
         rules.key = key.clone();
+        let home = self.home.as_deref();
+        let now = std::time::SystemTime::now();
         let text = match &old {
-            Some(old) => rules.update_toml(old),
-            None => rules.to_toml(),
+            Some(old) => rules.update_toml(old, home, now),
+            None => rules.to_toml(home, now),
         }
         .map_err(|source| StoreError::Rules {
             path: path.clone(),
@@ -289,7 +306,10 @@ impl RuleStore {
     /// Returns the errors of [`RuleStore::update`].
     #[cfg(test)]
     pub(crate) fn save(&self, rules: &RuleSet) -> Result<PathBuf, StoreError> {
-        self.update(&rules.key, |set| set.rules.clone_from(&rules.rules))?;
+        self.update(&rules.key, |set| {
+            set.rules.clone_from(&rules.rules);
+            set.defaults = rules.defaults;
+        })?;
         Ok(self.path(&rules.key))
     }
 
@@ -340,7 +360,7 @@ impl RuleStore {
             return Ok(count);
         }
         let text = rules
-            .update_toml(&old)
+            .update_toml(&old, self.home.as_deref(), std::time::SystemTime::now())
             .map_err(|source| StoreError::Rules {
                 path: path.clone(),
                 source: Box::new(source),

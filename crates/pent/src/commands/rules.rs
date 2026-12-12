@@ -14,9 +14,7 @@
 //! remove another rule: the worst case is a rule that is gone already. A
 //! rule of the same target in another workspace stays.
 
-use pent_rules::{
-    format_date, safe, Forget, Forgotten, Message, Rejected, Rule, RuleKey, RulePath, RuleSet,
-};
+use pent_rules::{safe, Forget, Forgotten, Message, Rejected, Rule, RuleKey, RulePath, RuleSet};
 use pent_settings::{RuleStore, RuntimeDir};
 
 use crate::cli::{RuleProfileSubcommand, RulesArgs, RulesSubcommand};
@@ -247,19 +245,16 @@ fn print_rules(set: &RuleSet) {
     }
 }
 
-/// The text of one rule: `  1  allow  read /x/**  human  2026-11-22T12:00:00Z`.
-/// A rule of a workspace names it after the target:
-/// `  1  allow  read /x/**  in /srv/app  human  2026-11-22T12:00:00Z`.
+/// The text of one rule: `  1  allow  read /x/**`. A rule of a workspace
+/// names it after the target: `  1  allow  read /x/**  in /srv/app`.
 pub(crate) fn rule_text(number: usize, rule: &Rule) -> String {
     let workspace = rule.workspace.as_ref().map_or_else(String::new, |w| {
         format!("  in {}", safe(&w.as_path().display().to_string()))
     });
     format!(
-        "{number:>3}  {:<5}  {}{workspace}  {}  {}",
+        "{number:>3}  {:<5}  {}{workspace}",
         rule.decision.name(),
         safe(&rule.target.to_string()),
-        rule.source.name(),
-        format_date(rule.created).unwrap_or_else(|| "?".to_string()),
     )
 }
 

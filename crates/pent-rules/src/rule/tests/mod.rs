@@ -18,8 +18,6 @@ fn rule(target: Target, decision: Decision) -> Rule {
     Rule {
         target,
         decision,
-        source: Source::Human,
-        created: SystemTime::UNIX_EPOCH,
         workspace: None,
     }
 }
@@ -46,5 +44,6 @@ fn set(rules: Vec<Rule>) -> Result<RuleSet, RuleError> {
     Ok(RuleSet {
         key: "claude".parse()?,
         rules,
+        defaults: Defaults::default(),
     })
 }

@@ -1,261 +1,180 @@
-//! The rule file: the TOML form of a [`RuleSet`].
+//! The rule file: the TOML form of a [`RuleSet`], version 2.
 //!
 //! Pent keeps one file for each key, `~/.local/state/pent/rules/<key>.toml`.
 //! A user can read and edit it:
 //!
 //! ```toml
-//! version = 1
+//! version = 2
 //!
-//! [[rule]]
-//! kind = "read"
-//! width = "subtree"
-//! path = "/home/u/.cargo/registry"
-//! decision = "allow"
-//! source = "human"
-//! created = 2026-11-22T12:00:00Z
+//! [files]
+//! default     = "ask"
+//! allow.read  = ["~/.cargo/registry/**"]
+//! allow.write = ["~/projects/pent/**"]
+//! deny.write  = ["~/projects/pent/Cargo.lock"]
+//! deny.all    = ["~/.aws/**"]
 //!
-//! # Why I allow this.
-//! [[rule]]
-//! kind = "domain"
-//! domain = "*.npmjs.org"
-//! decision = "allow"
-//! source = "human"
-//! created = 2026-11-22T12:00:05Z
+//! [network]
+//! allow = ["*.crates.io", "github.com"]
+//! deny  = ["*.doubleclick.net"]
+//!
+//! [localhost]
+//! allow = [5432]
+//!
+//! [sockets]
+//! allow = ["/run/user/1000/bus"]
+//!
+//! [workspace."~/projects/pent".network]
+//! allow = ["static.rust-lang.org"]
 //! ```
 //!
-//! The kinds are `list`, `read`, `write` and `exec` (with `width` and
-//! `path`), `domain` (with `domain`), `unix-socket` (with `path`) and
-//! `localhost` (with `port`). Each rule can have a `workspace`, an absolute
-//! path: then the rule holds only for a run in that workspace
-//! ([`Rule::holds_in`](crate::rule::Rule::holds_in)). An unknown field, a
-//! missing field and a field of another kind are errors. The date has whole seconds: pent drops a
-//! fraction of a second when it reads the file.
+//! - **The areas** are `files`, `network`, `localhost` and `sockets`. Each
+//!   area can have a `default`: `allow`, `ask` or `deny`, for an access that
+//!   no line names. Only the top of the file has defaults.
+//! - **A file line** names a path, or a subtree with `/**` at the end. `~`
+//!   is the home directory. The kinds of `allow` are `list`, `read`,
+//!   `write`, `exec` and `all`; a write includes a read, and `all` is a
+//!   write and an exec. The kinds of `deny` are `read`, `write`, `exec` and
+//!   `all`; a deny of a read also refuses a write and an exec, because they
+//!   read the file.
+//! - **A workspace section** holds lines that apply only to a run in that
+//!   workspace (`remember here`).
 //!
-//! [`RuleSet::update_toml`] changes an existing file and keeps the comments
-//! and the form of each rule that stays. The file does not hold the key: the
-//! file name gives it.
+//! The parser is strict: an unknown key, a value of the wrong type and a
+//! path that is not absolute are errors that name the place. An update
+//! keeps the comments and the form of each line that stays, and pent writes
+//! a comment with the date above each line that it adds.
 
-use serde::{Deserialize, Serialize};
-use toml::value::Datetime;
-use toml_edit::{ArrayOfTables, DocumentMut, Item};
+use std::path::Path;
+use std::time::SystemTime;
+
+use toml_edit::DocumentMut;
 
 use crate::rule::{RuleError, RuleKey, RuleSet};
 
 mod date;
-mod entry;
+mod read;
+mod text;
+mod write;
 
 pub use date::format_date;
-use entry::Entry;
-pub use entry::Kind;
 
 /// The version of the format that this code reads and writes.
-const VERSION: u32 = 1;
-
-/// The name of the array of rules in the file.
-const RULE_TABLE: &str = "rule";
+const VERSION: i64 = 2;
 
 /// The text at the start of each new file that pent writes.
 const HEADER: &str = "\
-# The rules of pent for one program. Each rule is one answer.
+# The rules of pent for one program. Pent adds each answer that you keep.
 # You can edit this file, and pent keeps your comments.
-# Remove a rule and pent asks again.
+# Remove a line and pent asks again.
 
 ";
 
 /// An error in a rule file.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum RuleFileError {
-    /// The file is not valid TOML, or it has an unknown field. The message
-    /// names the field and its line.
+    /// The file is not valid TOML.
     #[error("{0}")]
-    Syntax(#[from] toml::de::Error),
-    /// The file has a version that this pent does not know. Pent checks the
-    /// version before the fields, so a file of a newer pent gives this
-    /// error and not an unknown field.
+    Syntax(#[from] toml_edit::TomlError),
+    /// The file has no version.
+    #[error("the file has no `version`; this pent reads version {VERSION}")]
+    NoVersion,
+    /// The file has a version that this pent does not read. Pent checks
+    /// the version before the other keys.
     #[error("the version {0} is not known; this pent reads version {VERSION}")]
-    Version(u32),
-    /// One rule is not valid.
-    #[error("rule {index}: {source}")]
+    Version(i64),
+    /// One value or key is not valid.
+    #[error("{place}: {problem}")]
     Entry {
-        /// The number of the rule in the file, from 1.
-        index: usize,
+        /// The place in the file, as `files.allow.read[2]`.
+        place: String,
         /// The problem.
-        source: EntryError,
+        problem: Problem,
     },
-    /// A date is before 1970 or after 9999, so TOML cannot hold it.
-    #[error("the date of a rule is before 1970 or after 9999")]
-    TimeOutOfRange,
-    /// Pent cannot encode the rules as TOML.
-    #[error("cannot encode the rules: {0}")]
-    Encode(#[from] toml::ser::Error),
-    /// Pent cannot encode one rule as a TOML table.
-    #[error("cannot encode a rule: {0}")]
-    EncodeTable(#[from] toml_edit::ser::Error),
-    /// The editor of the file cannot parse the text.
-    #[error("{0}")]
-    Edit(#[from] toml_edit::TomlError),
 }
 
-/// A problem in one rule of a file.
+/// A problem at one place of a rule file.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum EntryError {
-    /// A field that the kind needs is missing.
-    #[error("the field `{field}` is missing")]
-    Missing {
-        /// The name of the field.
-        field: &'static str,
-    },
-    /// A field does not belong to the kind.
-    #[error("the field `{field}` is not permitted in a rule of the kind \"{kind}\"")]
-    NotPermitted {
-        /// The name of the field.
-        field: &'static str,
-        /// The kind of the rule.
-        kind: Kind,
-    },
-    /// A path or a domain is not valid.
+pub enum Problem {
+    /// The key is not known at this place.
+    #[error("an unknown key")]
+    UnknownKey,
+    /// The value has the wrong type.
+    #[error("not {0}")]
+    NotA(&'static str),
+    /// A default is not `allow`, `ask` or `deny`.
+    #[error("a default is \"allow\", \"ask\" or \"deny\"")]
+    BadDefault,
+    /// A workspace section has a default.
+    #[error("a default is only at the top of the file, not in a workspace")]
+    NestedDefault,
+    /// A path, a domain or a key is not valid.
     #[error(transparent)]
     Value(#[from] RuleError),
-    /// The date has no date part, no time part or no offset, it does not
-    /// exist, or it is not from 1970 to 9999 in UTC.
-    #[error(
-        "the date {0} is not a full date and time with an offset from 1970 to 9999, \
-         for example 2026-11-22T12:00:00Z"
-    )]
-    Date(Datetime),
-}
-
-/// The version alone. Pent reads it before the strict parse.
-#[derive(Debug, Deserialize)]
-struct VersionOnly {
-    version: Option<u32>,
-}
-
-/// The whole file.
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct FileDoc {
-    version: u32,
-    #[serde(default, rename = "rule", skip_serializing_if = "Vec::is_empty")]
-    rules: Vec<Entry>,
+    /// A path starts with `~`, and pent does not know the home directory.
+    #[error("the path starts with ~, and pent does not know the home directory")]
+    NoHome,
+    /// A socket ends with `/**`, or an exact path would end with `/**`.
+    #[error("only a file line can end with /** (a subtree)")]
+    Pattern,
+    /// A port is not from 1 to 65535.
+    #[error("the port {0} is not from 1 to 65535")]
+    Port(i64),
+    /// A path is not UTF-8, so a TOML string cannot hold it.
+    #[error("the path is not UTF-8, so the file cannot hold it")]
+    NotUtf8,
+    /// A table holds a value where pent must add a table, or the reverse.
+    #[error("pent cannot add a line here: the key has another type")]
+    Conflict,
 }
 
 impl RuleSet {
-    /// Parse the text of the rule file of `key`.
+    /// Parse the text of the rule file of `key`. `home` expands a `~`.
     ///
     /// # Errors
-    /// Returns an error if the text is not valid TOML, if it has an unknown
-    /// version or an unknown field, or if a rule is not valid. The error
-    /// names the field or the rule.
-    pub fn from_toml(key: RuleKey, text: &str) -> Result<Self, RuleFileError> {
-        // The version comes first: a newer file can have fields that this
-        // pent does not know.
-        let VersionOnly { version } = toml::from_str(text)?;
-        if let Some(version) = version.filter(|v| *v != VERSION) {
-            return Err(RuleFileError::Version(version));
-        }
-        let doc: FileDoc = toml::from_str(text)?;
-        let rules = doc
-            .rules
-            .into_iter()
-            .enumerate()
-            .map(|(i, entry)| {
-                entry.into_rule().map_err(|source| RuleFileError::Entry {
-                    index: i.saturating_add(1),
-                    source,
-                })
-            })
-            .collect::<Result<_, _>>()?;
-        Ok(Self { key, rules })
+    /// Returns an error if the text is not valid TOML, if it has no
+    /// version or another version, or if a key or a value is not valid. The
+    /// error names the place.
+    pub fn from_toml(key: RuleKey, text: &str, home: Option<&Path>) -> Result<Self, RuleFileError> {
+        let doc: DocumentMut = text.parse()?;
+        let parsed = read::parse(&doc, home)?;
+        let mut set = Self::new(key);
+        set.defaults = parsed.defaults;
+        set.rules = parsed.lines.into_iter().flat_map(|l| l.rules).collect();
+        Ok(set)
     }
 
-    /// The text of a new rule file, with a header comment. Pent keeps the
-    /// order of the rules and drops the fractions of a second.
+    /// The text of a new rule file, with a header comment. A path below
+    /// `home` gets `~`, and each line gets a comment with the date of
+    /// `now`.
     ///
     /// # Errors
-    /// Returns an error if a date is before 1970 or after 9999, or if a path
-    /// is not valid UTF-8.
-    pub fn to_toml(&self) -> Result<String, RuleFileError> {
-        let doc = FileDoc {
-            version: VERSION,
-            rules: self
-                .rules
-                .iter()
-                .map(Entry::from_rule)
-                .collect::<Result<_, _>>()?,
-        };
-        Ok(format!("{HEADER}{}", toml::to_string(&doc)?))
+    /// Returns an error if a path is not UTF-8, or if an exact path ends
+    /// with `/**`.
+    pub fn to_toml(&self, home: Option<&Path>, now: SystemTime) -> Result<String, RuleFileError> {
+        self.update_toml(&format!("{HEADER}version = {VERSION}\n"), home, now)
     }
 
     /// The text of the rule file `old` after a change to these rules.
     ///
-    /// A rule of `old` that is also in this set keeps its table, with its
-    /// comments, its form and its place. A rule of `old` that is not in
-    /// this set loses its table and the comment above it. A rule of this set
-    /// that is not in `old` gets a new table at the end. The other comments
-    /// of the file stay. When the file has equal rules, the first copies in
-    /// the file keep their tables, so the order of the rules can change. The
-    /// order has no effect on a decision.
+    /// A line of `old` whose rules are all in this set stays, with its
+    /// comments and its form. Another line goes, with the comment above
+    /// it. A rule of this set that no line of `old` holds gets a new line,
+    /// with a comment that gives the date of `now`. The other comments of
+    /// the file stay. A default that changed gets its new value.
     ///
     /// # Errors
     /// Returns an error if `old` is not a valid rule file: pent does not
     /// write over a file that it cannot read. Also returns the errors of
     /// [`RuleSet::to_toml`].
-    pub fn update_toml(&self, old: &str) -> Result<String, RuleFileError> {
-        let old_rules = Self::from_toml(self.key.clone(), old)?.rules;
+    pub fn update_toml(
+        &self,
+        old: &str,
+        home: Option<&Path>,
+        now: SystemTime,
+    ) -> Result<String, RuleFileError> {
         let mut doc: DocumentMut = old.parse()?;
-
-        // Match each old rule with one equal new rule, in order.
-        let mut used = vec![false; self.rules.len()];
-        let keep: Vec<bool> = old_rules
-            .iter()
-            .map(|old_rule| {
-                let found = self
-                    .rules
-                    .iter()
-                    .zip(used.iter_mut())
-                    .find(|(rule, taken)| !**taken && *rule == old_rule);
-                found.map(|(_, taken)| *taken = true).is_some()
-            })
-            .collect();
-        let added = self
-            .rules
-            .iter()
-            .zip(&used)
-            .filter(|(_, taken)| !**taken)
-            .map(|(rule, _)| Entry::from_rule(rule)?.to_table())
-            .collect::<Result<Vec<_>, _>>()?;
-
-        let tables = match doc.remove(RULE_TABLE) {
-            None => ArrayOfTables::new(),
-            Some(Item::ArrayOfTables(mut tables)) => {
-                let mut index = 0_usize;
-                tables.retain(|_| {
-                    let kept = keep.get(index).copied().unwrap_or(false);
-                    index = index.saturating_add(1);
-                    kept
-                });
-                tables
-            }
-            // An inline array (`rule = [...]`) has no tables to keep, so
-            // pent writes each kept rule again as a table.
-            Some(_) => {
-                let mut tables = ArrayOfTables::new();
-                for (rule, kept) in old_rules.iter().zip(&keep) {
-                    if *kept {
-                        tables.push(Entry::from_rule(rule)?.to_table()?);
-                    }
-                }
-                tables
-            }
-        };
-        let mut tables = tables;
-        for table in added {
-            tables.push(table);
-        }
-        if !tables.is_empty() {
-            doc.insert(RULE_TABLE, Item::ArrayOfTables(tables));
-        }
+        let parsed = read::parse(&doc, home)?;
+        write::update(self, &mut doc, parsed, home, now)?;
         Ok(doc.to_string())
     }
 }

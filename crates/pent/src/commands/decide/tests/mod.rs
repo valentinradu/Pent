@@ -36,8 +36,6 @@ fn rule(target: Target, decision: Decision) -> Rule {
     Rule {
         target,
         decision,
-        source: Source::Human,
-        created: SystemTime::UNIX_EPOCH,
         workspace: None,
     }
 }
@@ -47,7 +45,11 @@ fn file(kind: FileKind, width: PathWidth, decision: Decision) -> Rule {
 }
 
 fn set(rules: Vec<Rule>) -> RuleSet {
-    RuleSet { key: key(), rules }
+    RuleSet {
+        key: key(),
+        rules,
+        defaults: pent_rules::Defaults::empty(),
+    }
 }
 
 fn domain(name: &str) -> Request {
@@ -97,7 +99,7 @@ fn fake_pentd(
                     decision,
                     target,
                     scope,
-                    source: Source::Human,
+                    source: pent_rules::Source::Human,
                 }));
             }
             for m in out {

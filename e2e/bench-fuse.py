@@ -111,9 +111,7 @@ def main():
         rules = os.path.join(pent_dirs["XDG_STATE_HOME"], "pent", "rules")
         os.makedirs(rules)
         with open(os.path.join(rules, "fuse-only.toml"), "w") as f:
-            f.write(f'version = 1\n\n[[rule]]\nkind = "read"\nwidth = "subtree"\n'
-                    f'path = "{opens}/hole"\ndecision = "deny"\nsource = "human"\n'
-                    'created = 2026-11-25T00:00:00Z\n')
+            f.write(f'version = 2\n\n[files]\ndeny.read = ["{opens}/hole/**"]\n')
         env = {
             "PATH": os.environ["PATH"],
             "HOME": real_home if REAL_HOME else home,

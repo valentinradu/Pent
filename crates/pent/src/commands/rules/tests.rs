@@ -1,33 +1,25 @@
-use std::time::{Duration, SystemTime};
-
-use pent_rules::{Decision, FileKind, PathWidth, RulePath, Source, Target};
+use pent_rules::{Decision, FileKind, PathWidth, RulePath, Target};
 
 use super::*;
 
 #[test]
-fn a_rule_shows_its_number_target_source_and_date() {
+fn a_rule_shows_its_number_decision_and_target() {
     let rule = Rule {
         target: Target::File {
             kind: FileKind::Read,
             width: PathWidth::Subtree(RulePath::new("/home/u/\u{1b}x").unwrap()),
         },
         decision: Decision::Allow,
-        source: Source::Human,
-        created: SystemTime::UNIX_EPOCH + Duration::from_secs(1_795_348_800),
         workspace: None,
     };
-    assert_eq!(
-        rule_text(12, &rule),
-        " 12  allow  read /home/u/\\u{1b}x/**  human  2026-11-22T12:00:00Z"
-    );
+    assert_eq!(rule_text(12, &rule), " 12  allow  read /home/u/\\u{1b}x/**");
     // A rule of a workspace names it, and a control character in it
     // shows as an escape.
     let mut here = rule;
     here.workspace = Some(RulePath::new("/srv/\u{1b}app").unwrap());
     assert_eq!(
         rule_text(3, &here),
-        "  3  allow  read /home/u/\\u{1b}x/**  in /srv/\\u{1b}app  human  \
-             2026-11-22T12:00:00Z"
+        "  3  allow  read /home/u/\\u{1b}x/**  in /srv/\\u{1b}app"
     );
 }
 
@@ -47,8 +39,6 @@ fn rule(path: &str, decision: Decision) -> Rule {
             width: PathWidth::Subtree(RulePath::new(path).unwrap()),
         },
         decision,
-        source: Source::Human,
-        created: SystemTime::UNIX_EPOCH + Duration::from_secs(1_795_348_800),
         workspace: None,
     }
 }

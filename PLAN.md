@@ -24,34 +24,31 @@ Delete this file when each step is done. After each step, the user runs
 
 Commits `fb5f418` to the removal of the old keys, on `next`.
 
-### 1. The policy format, version 2
+### 1. The policy format, version 2 (done)
 
-- **The sections:** `[default]` for each program, and `[program.KEY]` for
-  one program.
-- **The areas:** `files`, `network`, `localhost` and `sockets`. Each area
-  has these keys:
-  - `default`: `allow`, `ask` or `deny`;
-  - lists: `read`, `write`, `exec` and `deny` for files; `allow`, `deny`
-    and `only` for the other areas.
-- **A path** starts with `/`, `~/` or `./`. The prefix `./` means the root
-  of the project, and it is valid only in a project file.
-- **The global file:** `~/.config/pent/policy.toml`.
+- **The areas:** `files`, `network`, `localhost` and `sockets`, each with
+  `allow` and `deny` lists and a `default` (`allow`, `ask` or `deny`). A
+  file list has a key for each kind: `allow.list|read|write|exec|all` and
+  `deny.read|write|exec|all`.
+- **A path** starts with `/` or `~/`. A trailing `/**` names a subtree.
 - **The remembered answers** stay in `~/.local/state/pent/rules/KEY.toml`,
-  in the new format.
-  - `remember here` writes a section `[workspace."PATH"]` there.
-  - Pent adds each answer to the correct list with `toml_edit`, and it
-    keeps the comments. A comment after each line gives the date and the
-    source.
-- **No conversion.** Below 1.0, pent keeps no compatibility. A rule file
-  of version 1 gives the version error, and the user deletes it.
-- **The tests:** the parse, the round trip, and each refused form. The fuzz target `rule_file` reads the new format. Run the
-  fuzz target only when the user asks.
+  in this format. `remember here` writes a section
+  `[workspace."PATH".AREA]`. Pent adds each answer to the correct list
+  with `toml_edit`, keeps the comments, and writes `# added YYYY-MM-DD`
+  above the line.
+- **No conversion.** A file of version 1 gives the version error.
+- **The format holds the defaults**, but no decision uses them yet
+  (step 2).
 
 ### 2. The evaluator of the layers
 
 - One function computes the effective verdict: the strictest verdict of
   the layers, and the source of that verdict (file, section, key).
+- **The global file:** `~/.config/pent/policy.toml`, in the format of
+  step 1, with a section `[default]` for each program and
+  `[program.KEY]` for one program.
 - A list `only` is a filter: an access outside it is a deny.
+- The defaults of step 1 apply.
 - The grants of `pent run` (Landlock and the grafts) come from the
   effective verdict. A deny of the project in a granted width becomes a
   hole, as a sensitive place is now.

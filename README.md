@@ -114,6 +114,25 @@ pent rules profile save rust --from cargo   # copy the rules of cargo into the p
 pent rules profile use rust rustc           # rustc uses the rules of "rust" too
 ```
 
+You can also write the file yourself. This file lets `cargo` read and
+write the project and reach two domains. Each other access gets a
+question:
+
+```toml
+# ~/.local/state/pent/rules/cargo.toml
+version = 2
+
+[files]
+allow.all  = ["~/projects/app/**"]
+allow.read = ["~/.cargo/registry/**"]
+
+[network]
+allow = ["*.crates.io", "static.rust-lang.org"]
+```
+
+`allow.all` is a write and an exec. A `deny` list refuses with no
+question. Pent keeps your comments when it adds a line.
+
 To answer from a script, use `pent questions`, then
 `pent allow ID [--width N] [--remember [--here]]` or `pent deny ID`.
 

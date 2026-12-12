@@ -17,6 +17,16 @@ Pent is below 1.0, so a minor version can break what you have.
 
 ### Changed
 
+- **The rule files are version 2.** Each area (`files`, `network`,
+  `localhost`, `sockets`) has `allow` and `deny` lists, and a file list
+  has a key for each kind (`allow.read`, `deny.all`). `~` is the home
+  directory, and `[workspace."PATH".AREA]` holds the rules of one
+  workspace. A human or an agent can write the file by hand. Pent writes
+  `# added YYYY-MM-DD` above each line that it adds, and it keeps your
+  comments. Pent does not read a file of version 1: remove the old files
+  in `~/.local/state/pent/rules/` and `~/.local/state/pent/profiles/`.
+- **`pent rules show`** gives the number, the decision and the target of
+  each rule, with no source and no date.
 - **The protocol of `pentd.sock` is version 4.** Restart pentd after the
   update (`systemctl --user restart pentd`, or end each run).
 

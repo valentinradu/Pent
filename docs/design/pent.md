@@ -306,9 +306,33 @@ command = ["sh", "-c", "notify-send -A open=Open pent \"$PENT_PENDING programs n
 
 - **The key is the root program:** the file name of the program after
   `pent run --`, or `--key NAME`. A rule holds for the whole process tree.
-- **The file:** one TOML file for each key in `~/.local/state/pent/rules/`.
-  Each entry has its kind, width, decision, source and date. Refusals are
-  rules too, so pent does not ask again.
+- **The file:** one TOML file for each key in `~/.local/state/pent/rules/`,
+  in a form that a human or an agent can write by hand and a human can
+  read fast:
+
+  ```toml
+  version = 2
+
+  [files]
+  default    = "ask"
+  allow.read = ["~/.cargo/registry/**"]
+  allow.all  = ["~/projects/app/**"]
+  deny.all   = ["~/.aws/**"]
+
+  [network]
+  allow = ["*.crates.io"]
+
+  [localhost]
+  deny = [5432]
+
+  [workspace."~/projects/app".network]
+  allow = ["static.rust-lang.org"]
+  ```
+
+  Each area has `allow` and `deny` lists, and a file list has a key for
+  each kind. Refusals are rules too, so pent does not ask again. Pent
+  writes `# added YYYY-MM-DD` above each line that it adds, and an update
+  keeps the comments of the user.
 - **pentd is the only writer.** The sandbox cannot see the rules.
 - **Profiles** are named sets of rules in `~/.local/state/pent/profiles/`.
   `pent rules profile save NAME --from KEY [N...]` copies rules into a
@@ -320,7 +344,8 @@ command = ["sh", "-c", "notify-send -A open=Open pent \"$PENT_PENDING programs n
   of `-w`, else the root of the git repository above the working directory,
   else the working directory. `pent run` finds it before the sandbox starts,
   so the program cannot choose it. `remember` keeps a rule for each
-  workspace, and `remember here` for the workspace of the run.
+  workspace, and `remember here` for the workspace of the run. The file
+  keeps the rules of a workspace in its `[workspace."PATH".AREA]` sections.
 
 ## 13. The command line
 

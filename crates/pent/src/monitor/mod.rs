@@ -298,7 +298,7 @@ mod tests {
         let store = RuleStore::new(&dirs);
         std::fs::create_dir_all(dirs.rules_dir()).unwrap();
         std::fs::write(dirs.rules_dir().join("bad.toml"), "not toml [").unwrap();
-        std::fs::write(dirs.rules_dir().join("good.toml"), "version = 1\n").unwrap();
+        std::fs::write(dirs.rules_dir().join("good.toml"), "version = 2\n").unwrap();
         let rules = load_rules(Some(&store));
         assert_eq!(rules.len(), 2);
         assert_eq!(rules[0].key.as_str(), "bad");
