@@ -164,6 +164,7 @@ fn event(time: i64, request: Request, decided_by: DecidedBy) -> Message {
         program: "node".into(),
         request,
         decided_by,
+        cause: None,
     })
 }
 

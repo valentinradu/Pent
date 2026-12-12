@@ -121,7 +121,7 @@ Commits `fb5f418` to the removal of the old keys, on `next`.
 - **Without a monitor,** `pent run --policy=verified` runs with the
   verified copy and asks nothing.
 
-### 6. The monitor
+### 6. The monitor (done)
 
 - **The header of each session** names its layers, for example:
   `cargo · global · .pent.toml (signed 12-12, key rad) · files: ask ·

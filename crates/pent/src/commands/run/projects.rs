@@ -14,8 +14,8 @@
 use std::path::Path;
 
 use pent_rules::{
-    project_policy, safe, Layer, LayerSource, PolicyAsk, PolicyBody, PolicyChoice, RuleKey,
-    RulePath, PROJECT_FILE,
+    project_policy, safe, Layer, LayerName, LayerSource, PolicyAsk, PolicyBody, PolicyChoice,
+    RuleKey, RulePath, RuleSet, SignedBy, PROJECT_FILE,
 };
 use pent_settings::sign::{self, SignDirs, Trust, Verified};
 
@@ -27,6 +27,15 @@ use crate::ui;
 /// The text of the place of `dir`, for a message.
 fn place(dir: &Path) -> String {
     safe(&dir.join(PROJECT_FILE).display().to_string()).into_owned()
+}
+
+/// A project layer of a run, and its signature (`None` for the last
+/// signed copy).
+pub(super) struct ProjectLayer {
+    /// The layer.
+    pub(super) layer: Layer,
+    /// The signature that the run checked.
+    pub(super) signed: Option<SignedBy>,
 }
 
 /// How the run gets an answer for a file with no valid signature.
@@ -46,7 +55,7 @@ pub(super) async fn project_layers(
     key: &RuleKey,
     workspace: Option<&RulePath>,
     approval: &Approval<'_>,
-) -> Result<Vec<Layer>, CliError> {
+) -> Result<Vec<ProjectLayer>, CliError> {
     let (Some(workspace), Some(dirs)) = (workspace, pent_settings::PentDirs::from_env()) else {
         return Ok(Vec::new());
     };
@@ -58,9 +67,8 @@ pub(super) async fn project_layers(
             Ok(Some(policy)) => {
                 let (problem, verified) = match sign::check_project(&sign_dirs, &dir, &policy.text)?
                 {
-                    Trust::Signed { signer, .. } => {
-                        signed(&dir, &signer);
-                        layers.push(layer(key, &dir, policy.body));
+                    Trust::Signed { signer, time } => {
+                        layers.push(signed(key, &dir, policy.body, signer, time));
                         continue;
                     }
                     Trust::Copy { problem, verified } => (problem, Some(verified)),
@@ -85,11 +93,10 @@ pub(super) async fn project_layers(
                     problem: problem.clone(),
                 };
                 if ask_human(approval, &dir, ask).await == Some(PolicyChoice::Signed) {
-                    if let Trust::Signed { signer, .. } =
+                    if let Trust::Signed { signer, time } =
                         sign::check_project(&sign_dirs, &dir, &policy.text)?
                     {
-                        signed(&dir, &signer);
-                        layers.push(layer(key, &dir, policy.body));
+                        layers.push(signed(key, &dir, policy.body, signer, time));
                         continue;
                     }
                 }
@@ -114,12 +121,17 @@ pub(super) async fn project_layers(
     Ok(layers)
 }
 
-/// Tell the user that the policy of `dir` is signed.
-fn signed(dir: &Path, signer: &str) {
+/// The layer of the signed policy `body` of `dir`. Tell the user that it
+/// is signed.
+fn signed(key: &RuleKey, dir: &Path, body: PolicyBody, signer: String, time: u64) -> ProjectLayer {
     ui::status(
         "project",
-        format!("{} (signed by {})", place(dir), safe(signer)),
+        format!("{} (signed by {})", place(dir), safe(&signer)),
     );
+    ProjectLayer {
+        layer: layer(key, dir, body),
+        signed: Some(SignedBy { signer, time }),
+    }
 }
 
 /// Ask the human about the policy `ask` of `dir` through pentd, and wait
@@ -149,7 +161,7 @@ fn copy_layer(
     problem: &str,
     verified: Option<Verified>,
     home: Option<&Path>,
-) -> Option<Layer> {
+) -> Option<ProjectLayer> {
     let Some(verified) = verified else {
         ui::warn(format!(
             "pent ignores {}: {}; run `pent policy sign {}`",
@@ -171,7 +183,10 @@ fn copy_layer(
         place(dir),
         safe(problem)
     ));
-    Some(layer(key, dir, body))
+    Some(ProjectLayer {
+        layer: layer(key, dir, body),
+        signed: None,
+    })
 }
 
 /// The project layer of `dir` with the rules `body`.
@@ -179,5 +194,44 @@ fn layer(key: &RuleKey, dir: &Path, body: PolicyBody) -> Layer {
     Layer {
         source: LayerSource::Project(dir.to_path_buf()),
         set: body.into_set(key.clone()),
+    }
+}
+
+/// Send the layers of the run to pentd, for `pent monitor`: the global
+/// layer `global`, then each project layer.
+pub(super) fn send_layers(session: Option<&Session>, global: &RuleSet, projects: &[ProjectLayer]) {
+    let Some(session) = session else {
+        return;
+    };
+    let mut infos = vec![layer_info(LayerName::Global, None, global)];
+    for project in projects {
+        if let LayerSource::Project(dir) = &project.layer.source {
+            if let Ok(folder) = RulePath::new(dir.clone()) {
+                infos.push(layer_info(
+                    LayerName::Project(folder),
+                    project.signed.clone(),
+                    &project.layer.set,
+                ));
+            }
+        }
+    }
+    session.send_layers(infos);
+}
+
+/// The layer `set` as `pent monitor` names it: its defaults and its `only`
+/// lists.
+fn layer_info(name: LayerName, signed: Option<SignedBy>, set: &RuleSet) -> pent_rules::LayerInfo {
+    use pent_rules::{Area, OnlyLists};
+    pent_rules::LayerInfo {
+        layer: name,
+        signed,
+        defaults: Area::ALL
+            .into_iter()
+            .filter_map(|area| set.defaults.get(area).map(|v| (area, v)))
+            .collect(),
+        only: OnlyLists::AREAS
+            .into_iter()
+            .filter_map(|area| set.only.get(area).map(|list| (area, list.to_vec())))
+            .collect(),
     }
 }

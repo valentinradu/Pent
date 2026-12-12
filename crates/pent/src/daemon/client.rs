@@ -107,6 +107,8 @@ enum Command {
     AgentDeny(QuestionId, AgentReply),
     /// A skip of the agent for a question of this session.
     Skip(Skip, AgentReply),
+    /// The layers of the policy of the run.
+    Layers(Vec<pent_rules::LayerInfo>),
     /// A question about a project policy. The reply is the choice, or
     /// `None` when pentd is not reachable.
     Policy(Box<PolicyAsk>, PolicyReply),
@@ -270,6 +272,14 @@ impl Session {
             Ok(Ok(outcome)) => outcome,
             Ok(Err(_)) => Err(AgentFailure::NoPentd),
             Err(_) => Err(AgentFailure::NoReply),
+        }
+    }
+
+    /// Send the layers of the policy of the run to pentd, for
+    /// `pent monitor`. Without pentd they go nowhere.
+    pub(crate) fn send_layers(&self, layers: Vec<pent_rules::LayerInfo>) {
+        if self.commands.send(Command::Layers(layers)).is_err() {
+            tracing::debug!("the session ended; the layers go nowhere");
         }
     }
 

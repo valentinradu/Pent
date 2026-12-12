@@ -188,6 +188,7 @@ async fn the_queue_of_events_has_a_limit() {
         program: "x".repeat(1000),
         request: Request::Localhost(std::num::NonZeroU16::new(1).unwrap()),
         decided_by: pent_rules::DecidedBy::Base(Decision::Deny),
+        cause: None,
     };
     for _ in 0..3 * MAX_QUEUED_EVENTS {
         session.send_event(event.clone());

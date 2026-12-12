@@ -273,13 +273,42 @@ pub(crate) async fn denials(args: &DenialsArgs) -> Result<(), CliError> {
 /// The text of one refusal, on one line.
 fn denial_text(denial: &Denial) -> String {
     let event = &denial.event;
-    let why = why_text(event.decided_by);
+    let why = event_why(event);
     format!(
-        "  {}  {}  by {}  ({why})",
+        "  {}  {}  by {}  ({})",
         time_text(event.time),
         safe(&event.request.to_string()),
         safe(&event.program),
+        safe(&why),
     )
+}
+
+/// What decided the access of `event`, with the layer and the line of a
+/// policy when the event names them.
+pub(crate) fn event_why(event: &pent_rules::Event) -> String {
+    match &event.cause {
+        Some(cause) => cause_text(cause),
+        None => why_text(event.decided_by),
+    }
+}
+
+/// The layer and the line of a policy, as text: `.pent.toml of /p/app:
+/// deny read /p/app/.env`, `the global policy: outside the only list of
+/// network`.
+pub(crate) fn cause_text(cause: &pent_rules::PolicyCause) -> String {
+    use pent_rules::{CauseLine, LayerName};
+    let layer = match &cause.layer {
+        LayerName::Global => "the global policy".to_string(),
+        LayerName::Project(dir) => {
+            format!("{}", dir.as_path().join(pent_rules::PROJECT_FILE).display())
+        }
+    };
+    let line = match &cause.line {
+        CauseLine::Rule(target) => format!("deny {target}"),
+        CauseLine::Only(area) => format!("outside the only list of {}", area.name()),
+        CauseLine::Default(area) => format!("the default of {}", area.name()),
+    };
+    format!("{layer}: {line}")
 }
 
 /// What decided an access, as text: `a rule`, `the deadline of question

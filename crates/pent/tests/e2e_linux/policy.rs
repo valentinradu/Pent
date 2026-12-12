@@ -141,9 +141,29 @@ fn a_signed_project_file_narrows_the_workspace() -> TestResult {
 /// The longest wait of a step of the test below.
 const WAIT: Duration = Duration::from_secs(20);
 
+/// A watcher of pentd: its write half and its reader.
+type Watcher = (UnixStream, BufReader<UnixStream>);
+
+/// The layers of the first session that pentd names with its layers.
+fn session_layers(
+    read: &mut BufReader<UnixStream>,
+) -> Result<Vec<pent_rules::LayerInfo>, BoxError> {
+    loop {
+        let mut line = String::new();
+        if read.read_line(&mut line)? == 0 {
+            return Err("pentd closed the connection".into());
+        }
+        if let Message::Session(info) = Message::decode_line(&line)? {
+            if !info.layers.is_empty() {
+                return Ok(info.layers);
+            }
+        }
+    }
+}
+
 /// Watch pentd in the runtime directory of `env`, and return the number of
 /// the first question about a project policy.
-fn policy_question(env: &TestEnv) -> Result<(UnixStream, QuestionId), BoxError> {
+fn policy_question(env: &TestEnv) -> Result<(Watcher, QuestionId), BoxError> {
     let socket = env.runtime.join("pent/pentd.sock");
     let start = Instant::now();
     let stream = loop {
@@ -163,7 +183,7 @@ fn policy_question(env: &TestEnv) -> Result<(UnixStream, QuestionId), BoxError> 
             return Err("pentd closed the connection".into());
         }
         if let Message::PolicyQuestion(q) = Message::decode_line(&line)? {
-            return Ok((write, q.id));
+            return Ok(((write, read), q.id));
         }
     }
 }
@@ -196,7 +216,7 @@ fn a_run_waits_for_the_answer_about_a_project_file() -> TestResult {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()?;
-        let (mut write, id) = policy_question(&env)?;
+        let ((mut write, mut read), id) = policy_question(&env)?;
         if sign {
             assert!(env.pent(&["policy", "sign", "--yes", ws])?.status.success());
         }
@@ -205,6 +225,10 @@ fn a_run_waits_for_the_answer_about_a_project_file() -> TestResult {
                 .encode_line()?
                 .as_bytes(),
         )?;
+        // The run names its layers for `pent monitor`.
+        let layers = session_layers(&mut read)?;
+        let signed = layers.iter().any(|l| l.signed.is_some());
+        assert_eq!(signed, choice == PolicyChoice::Signed && sign, "{layers:?}");
         let status = wait_timeout(&mut child, WAIT)?;
         let mut out = String::new();
         child

@@ -41,7 +41,8 @@ impl PolicyVerdict {
 }
 
 /// An area of a policy: one kind of target.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Area {
     /// Files and directories.
     Files,

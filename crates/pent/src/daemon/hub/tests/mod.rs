@@ -39,6 +39,7 @@ fn event(time: i64) -> Message {
         program: "node".into(),
         request: Request::Localhost(NonZeroU16::MIN),
         decided_by: DecidedBy::Rule(Decision::Allow),
+        cause: None,
     })
 }
 

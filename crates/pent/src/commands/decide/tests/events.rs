@@ -154,3 +154,61 @@ async fn a_static_event_names_its_cause() {
         ]
     );
 }
+
+/// The event of a policy refusal names its layer and its line: a deny
+/// rule of a project, the default of the global layer, or the `only`
+/// list. A flag, an allow and a question name none.
+#[test]
+fn a_policy_refusal_names_its_layer_and_its_line() {
+    use pent_rules::{Area, CauseLine, LayerName, PolicyCause};
+    let mut global = set(vec![rule(
+        Target::Domain("ok.example".parse().unwrap()),
+        Decision::Allow,
+    )]);
+    global
+        .defaults
+        .set(Area::Network, Some(PolicyVerdict::Deny));
+    let secret = file(
+        FileKind::Read,
+        PathWidth::Exact(path("/p/app/.env")),
+        Decision::Deny,
+    );
+    let mut project = set(vec![secret.clone()]);
+    project.only.set(
+        Area::Localhost,
+        Some(vec![Target::Localhost(NonZeroU16::MIN)]),
+    );
+    let flags = set(vec![rule(
+        Target::Domain("flag.example".parse().unwrap()),
+        Decision::Allow,
+    )]);
+    let chain = Decider::new(flags, global, classes(), None).with_projects(vec![Layer {
+        source: LayerSource::Project(PathBuf::from("/p/app")),
+        set: project,
+    }]);
+    let app = || LayerName::Project(path("/p/app"));
+    assert_eq!(
+        chain.cause(&read("/p/app/.env")),
+        Some(PolicyCause {
+            layer: app(),
+            line: CauseLine::Rule(secret.target),
+        })
+    );
+    assert_eq!(
+        chain.cause(&domain("x.example")),
+        Some(PolicyCause {
+            layer: LayerName::Global,
+            line: CauseLine::Default(Area::Network),
+        })
+    );
+    assert_eq!(
+        chain.cause(&Request::Localhost(NonZeroU16::new(5432).unwrap())),
+        Some(PolicyCause {
+            layer: app(),
+            line: CauseLine::Only(Area::Localhost),
+        })
+    );
+    assert_eq!(chain.cause(&domain("ok.example")), None);
+    assert_eq!(chain.cause(&domain("flag.example")), None);
+    assert_eq!(chain.cause(&read("/p/app/main.rs")), None);
+}

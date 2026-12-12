@@ -142,3 +142,44 @@ async fn a_policy_question_above_the_limit_gets_the_signed_copy() {
         })]
     ));
 }
+
+#[tokio::test]
+async fn the_layers_of_a_run_reach_each_watcher_in_its_session() {
+    use pent_rules::{Area, LayerInfo, LayerName, PolicyVerdict, SignedBy};
+    let hub = hub_with(None);
+    let (_w_role, _w, mut w_rx) = watcher(&hub).await;
+    let (mut role, session, _rx, _id) = hold_and_ask(&hub).await;
+    let layers = vec![
+        LayerInfo {
+            layer: LayerName::Global,
+            signed: None,
+            defaults: vec![(Area::Files, PolicyVerdict::Ask)],
+            only: vec![],
+        },
+        LayerInfo {
+            layer: LayerName::Project(
+                pent_rules::RulePath::new(std::path::PathBuf::from("/home/u/app")).unwrap(),
+            ),
+            signed: Some(SignedBy {
+                signer: "me".into(),
+                time: 1000,
+            }),
+            defaults: vec![],
+            only: vec![],
+        },
+    ];
+    hub.handle(&mut role, &session, Message::Layers(layers.clone()))
+        .await;
+    assert!(messages(&mut w_rx)
+        .iter()
+        .any(|m| matches!(m, Message::Session(info) if info.layers == layers)),);
+    // A client with no hold cannot send layers.
+    let (client, mut c_rx, _c) = Outbox::new();
+    let mut client_role = Role::Client;
+    hub.handle(&mut client_role, &client, Message::Layers(layers))
+        .await;
+    assert!(matches!(
+        messages(&mut c_rx).as_slice(),
+        [Message::Rejected(_)]
+    ));
+}

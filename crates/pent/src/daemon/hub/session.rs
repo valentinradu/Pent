@@ -47,6 +47,18 @@ impl Hub {
         };
     }
 
+    /// Keep the layers of the session `session`, and send its new
+    /// [`SessionInfo`](pent_rules::SessionInfo) to each watcher.
+    pub(super) fn layers(&self, session: SessionId, layers: Vec<pent_rules::LayerInfo>) {
+        let mut state = self.lock();
+        if !state.denials.set_layers(session, layers) {
+            return;
+        }
+        if let Some(info) = state.denials.info(session) {
+            broadcast(&mut state.watchers, &Batch::of(&Message::Session(info)));
+        }
+    }
+
     /// Queue the question `ask` of the session `session`. pentd replaces
     /// the class and the menu of the ask with its own, from the classes of
     /// the session (`session_classes`) or else its own classes. An access

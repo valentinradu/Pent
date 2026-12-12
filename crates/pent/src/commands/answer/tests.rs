@@ -237,6 +237,7 @@ fn a_denial_names_what_refused_it() {
             program: "psql\n".into(),
             request: Request::Localhost(port),
             decided_by,
+            cause: None,
         },
     };
     assert_eq!(

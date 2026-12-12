@@ -48,6 +48,8 @@
 //! - [`PolicyAsk`]: a project policy with no valid signature, from
 //!   `pent run` to pentd. pentd gives it a number and sends a
 //!   [`PolicyQuestion`] to the session and to each watcher.
+//! - [`Message::Layers`]: the layers of the policy of a session, from
+//!   `pent run` to pentd, for the [`SessionInfo`] of a watcher.
 //! - [`PolicyAnswer`]: the choice of the human for a [`PolicyQuestion`],
 //!   from `pent monitor` to pentd. pentd sends it to the session and to
 //!   each watcher.
@@ -71,13 +73,13 @@ mod session;
 mod time;
 
 pub use code::{BadCode, QuestionId, SessionId, CODE_SPACE};
-pub use event::{DecidedBy, Denial, Event, EventsDropped};
+pub use event::{CauseLine, DecidedBy, Denial, Event, EventsDropped, LayerName, PolicyCause};
 pub use forget::{Forget, Forgotten};
 pub use notes::{AgentReason, BadReason, Skip, MAX_REASON_LEN};
 pub use project::{PolicyAnswer, PolicyAsk, PolicyChoice, PolicyQuestion};
 pub use question::{Answer, Ask, MenuIndex, Question, Request, Scope, Verdict};
 pub use reject::{RejectReason, Rejected};
-pub use session::{Hold, SessionInfo};
+pub use session::{Hold, LayerInfo, SessionInfo, SignedBy};
 pub use time::{Deadline, DeadlineTooLong, Timestamp, MAX_DEADLINE};
 
 /// The version of the protocol that this code speaks.
@@ -152,6 +154,9 @@ pub enum Message {
     PolicyQuestion(PolicyQuestion),
     /// See [`PolicyAnswer`].
     PolicyAnswer(PolicyAnswer),
+    /// The layers of the policy of the session, from `pent run` to pentd.
+    /// pentd keeps them in the [`SessionInfo`] and sends it again.
+    Layers(Vec<LayerInfo>),
     /// The end of the reply to [`Message::Questions`] or
     /// [`Message::Denials`].
     End,

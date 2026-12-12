@@ -12,6 +12,7 @@
 mod editor;
 pub(crate) mod group;
 pub(crate) mod model;
+mod policies;
 pub(crate) mod view;
 
 use std::io::IsTerminal as _;
@@ -98,7 +99,10 @@ pub(crate) async fn monitor() -> Result<(), CliError> {
                     let line = message.encode_line().map_err(DaemonError::from)?;
                     write.write_all(line.as_bytes()).await.map_err(io)?;
                 }
-                Action::LoadRules => model.set_rules(load_rules(store.as_ref())),
+                Action::LoadRules => {
+                    let policies = policies::load(&model.workspaces(), model.home());
+                    model.set_rules(load_rules(store.as_ref()), policies);
+                }
                 Action::Open(path) => {
                     // The editor takes the terminal: the key thread stops
                     // to read, and the screen goes back to normal. A key

@@ -9,6 +9,7 @@ fn event(session: u64, time: i64, decided_by: DecidedBy) -> Message {
         program: "node".into(),
         request: Request::Localhost(NonZeroU16::MIN),
         decided_by,
+        cause: None,
     })
 }
 
@@ -19,6 +20,7 @@ fn info(id: u64, key: &str) -> Message {
         key: key.parse().unwrap(),
         command: vec![key.to_string()],
         live: true,
+        layers: Vec::new(),
     })
 }
 
@@ -70,21 +72,29 @@ fn the_rules_tab_loads_the_rules_when_it_opens_and_after_a_kept_answer() {
         m.apply(verdict(3, Scope::RememberHere)),
         [Action::LoadRules]
     );
-    m.set_rules(vec![
-        KeyRules {
-            key: "a".parse().unwrap(),
-            rules: Ok(vec![]),
-        },
-        KeyRules {
-            key: "b".parse().unwrap(),
-            rules: Err("bad".into()),
-        },
-    ]);
+    m.set_rules(
+        vec![
+            KeyRules {
+                key: "a".parse().unwrap(),
+                rules: Ok(vec![]),
+            },
+            KeyRules {
+                key: "b".parse().unwrap(),
+                rules: Err("bad".into()),
+            },
+        ],
+        vec![PolicyFile {
+            name: "global policy".into(),
+            lines: Ok(vec![]),
+        }],
+    );
     m.key(Key::Down);
     m.key(Key::Down);
-    assert_eq!(m.rules().1, 1);
+    m.key(Key::Down);
+    // The selection goes on into the policy files.
+    assert_eq!(m.rules().1, 2);
     // Fewer keys after a load keep the selection in the list.
-    m.set_rules(vec![]);
+    m.set_rules(vec![], vec![]);
     assert_eq!(m.rules().1, 0);
     assert_eq!(m.key(Key::BackTab), []);
     assert_eq!(m.tab(), Tab::Events);

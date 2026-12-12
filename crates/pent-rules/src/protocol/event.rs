@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::{QuestionId, Request, SessionId, Timestamp};
-use crate::rule::{Decision, RuleKey};
+use crate::rule::{Area, Decision, RuleKey, RulePath, Target};
 
 /// What decided an access.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -75,6 +75,43 @@ pub struct Event {
     pub request: Request,
     /// What decided it.
     pub decided_by: DecidedBy,
+    /// The layer and the line of a policy that refused the access, for a
+    /// refusal of [`DecidedBy::Rule`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cause: Option<PolicyCause>,
+}
+
+/// A layer of the policy of a run, other than the flags.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum LayerName {
+    /// The global layer: the remembered answers, the profiles and
+    /// `~/.config/pent/policy.toml`.
+    Global,
+    /// The project policy of this folder.
+    Project(RulePath),
+}
+
+/// What in a layer decided an access.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum CauseLine {
+    /// A deny rule with this target.
+    Rule(Target),
+    /// The access is outside the `only` list of this area.
+    Only(Area),
+    /// The default of this area.
+    Default(Area),
+}
+
+/// The layer and the line of a policy that decided an access.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PolicyCause {
+    /// The layer.
+    pub layer: LayerName,
+    /// The line.
+    pub line: CauseLine,
 }
 
 /// A refusal of a session, as pentd keeps it for `pent denials`.

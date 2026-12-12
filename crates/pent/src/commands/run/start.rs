@@ -98,6 +98,8 @@ pub(super) async fn start(args: &RunArgs, cwd: &Path) -> Result<Start, CliError>
     };
     let projects =
         super::projects::project_layers(&key, rule_workspace.as_ref(), &approval).await?;
+    super::projects::send_layers(session.as_ref(), &rules, &projects);
+    let projects = projects.into_iter().map(|p| p.layer).collect();
     let decider = std::sync::Arc::new(
         make_decider(
             args,

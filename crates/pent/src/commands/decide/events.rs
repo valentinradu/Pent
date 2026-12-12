@@ -4,8 +4,8 @@
 use std::num::NonZeroU16;
 
 use pent_rules::{
-    DecidedBy, Decision, Event, FileKind, Outcome, Request, RuleKey, RulePath, SessionId,
-    Timestamp, WatchEvent,
+    CauseLine, Class, DecidedBy, Decision, Event, FileKind, LayerName, LayerSource, Outcome,
+    PolicyCause, PolicyVerdict, Request, RuleKey, RulePath, SessionId, Timestamp, WatchEvent, Why,
 };
 
 use super::Decider;
@@ -27,12 +27,18 @@ impl Decider {
         let Some(session) = &self.session else {
             return;
         };
+        let cause = if decided_by == DecidedBy::Rule(Decision::Deny) {
+            self.cause(&request)
+        } else {
+            None
+        };
         session.send_event(Event {
             session: SessionId(0),
             time: Timestamp::now(),
             program: program.to_string(),
             request,
             decided_by,
+            cause,
         });
     }
 
@@ -49,6 +55,28 @@ impl Decider {
             .take_hooked(&request, decision)
             .unwrap_or_else(|| self.static_cause(&request, decision));
         self.report(&program, request, decided_by);
+    }
+
+    /// The layer and the line of the policy that refuses `request`, or
+    /// `None` when no layer of the policy refuses it, or when the flags
+    /// refuse it.
+    pub(super) fn cause(&self, request: &Request) -> Option<PolicyCause> {
+        let sensitive = matches!(self.class(request), Some(Class::Sensitive(_)));
+        let found = self.policy.verdict(&request.as_access(), sensitive)?;
+        if found.verdict != PolicyVerdict::Deny {
+            return None;
+        }
+        let layer = match &found.layer.source {
+            LayerSource::Flags => return None,
+            LayerSource::Global => LayerName::Global,
+            LayerSource::Project(dir) => LayerName::Project(RulePath::new(dir.clone()).ok()?),
+        };
+        let line = match found.why {
+            Why::Rule(_) => CauseLine::Rule(found.rule()?.target.clone()),
+            Why::Only(area) => CauseLine::Only(area),
+            Why::Default(area) => CauseLine::Default(area),
+        };
+        Some(PolicyCause { layer, line })
     }
 
     /// What made a static layer give `decision` to `request`: the layer of

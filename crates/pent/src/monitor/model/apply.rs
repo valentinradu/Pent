@@ -2,7 +2,7 @@
 
 use pent_rules::{Message, QuestionId, RejectReason};
 
-use super::{confirm, Action, KeyRules, Model, Tab, MAX_EVENTS};
+use super::{confirm, Action, KeyRules, Model, PolicyFile, Tab, MAX_EVENTS};
 
 impl Model {
     /// Take a message of pentd. A change of the selection or of its group
@@ -91,9 +91,11 @@ impl Model {
     }
 
     /// Take the rule files that the loop read.
-    pub(crate) fn set_rules(&mut self, rules: Vec<KeyRules>) {
+    pub(crate) fn set_rules(&mut self, rules: Vec<KeyRules>, policies: Vec<PolicyFile>) {
         self.rules = rules;
-        self.rules_selected = self.rules_selected.min(self.rules.len().saturating_sub(1));
+        self.policy_files = policies;
+        let len = self.rules.len().saturating_add(self.policy_files.len());
+        self.rules_selected = self.rules_selected.min(len.saturating_sub(1));
     }
 
     /// Remove the question `id`. When it was the selected one, the next

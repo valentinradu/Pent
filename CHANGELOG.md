@@ -28,6 +28,10 @@ Pent is below 1.0, so a minor version can break what you have.
   signature, `pent run` waits, and `pent monitor` shows the policy and its
   changes. `S` signs it, and `d` runs with the last signed copy.
   `pent run --policy=verified` asks nothing.
+- **The layers in `pent monitor`:** the details of a request name the
+  layers of its run, the event of a refusal by a policy names the file
+  and the line, and the rules tab shows the global policy and the
+  project policy of each live session.
 
 ### Removed
 

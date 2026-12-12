@@ -236,7 +236,8 @@ fn a_known_decision_of_a_socket_asks_no_question() -> TestResult {
     let text = stdout(&denials);
     assert!(
         text.lines()
-            .any(|l| l.contains(&format!("unix-socket {link}")) && l.ends_with("(a rule)")),
+            .any(|l| l.contains(&format!("unix-socket {link}"))
+                && l.contains("(the global policy: deny ")),
         "{text}"
     );
 

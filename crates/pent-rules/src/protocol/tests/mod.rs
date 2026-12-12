@@ -55,6 +55,7 @@ fn event(time: i64, request: Request, decided_by: DecidedBy) -> Message {
         program: "node".into(),
         request,
         decided_by,
+        cause: None,
     })
 }
 
@@ -102,6 +103,65 @@ fn policy_messages() -> Vec<Message> {
             id: QuestionId(9),
             choice: PolicyChoice::Verified,
         }),
+        Message::Layers(layers()),
+        Message::Session(SessionInfo {
+            id: SessionId(3),
+            key: "cargo".parse().unwrap_or_else(|e| panic!("{e}")),
+            command: vec!["cargo".to_string()],
+            live: true,
+            workspace: Some(path("/home/u/app")),
+            layers: layers(),
+        }),
+        Message::Event(Event {
+            session: SessionId(3),
+            time: Timestamp(5),
+            program: "cat".to_string(),
+            request: Request::Localhost(NonZeroU16::MIN),
+            decided_by: DecidedBy::Rule(Decision::Deny),
+            cause: Some(PolicyCause {
+                layer: LayerName::Project(path("/home/u/app")),
+                line: CauseLine::Only(crate::rule::Area::Localhost),
+            }),
+        }),
+        Message::Event(Event {
+            session: SessionId(3),
+            time: Timestamp(5),
+            program: "cat".to_string(),
+            request: Request::Localhost(NonZeroU16::MIN),
+            decided_by: DecidedBy::Rule(Decision::Deny),
+            cause: Some(PolicyCause {
+                layer: LayerName::Global,
+                line: CauseLine::Rule(Target::Localhost(NonZeroU16::MIN)),
+            }),
+        }),
+    ]
+}
+
+/// The layers of a run: the global layer with a default, and a signed
+/// project with an `only` list.
+fn layers() -> Vec<LayerInfo> {
+    use crate::rule::{Area, PolicyVerdict};
+    vec![
+        LayerInfo {
+            layer: LayerName::Global,
+            signed: None,
+            defaults: vec![(Area::Files, PolicyVerdict::Ask)],
+            only: vec![],
+        },
+        LayerInfo {
+            layer: LayerName::Project(path("/home/u/app")),
+            signed: Some(SignedBy {
+                signer: "me".to_string(),
+                time: 1000,
+            }),
+            defaults: vec![],
+            only: vec![(
+                Area::Network,
+                vec![Target::Domain(DomainWidth::Exact(
+                    "crates.io".parse().unwrap_or_else(|e| panic!("{e}")),
+                ))],
+            )],
+        },
     ]
 }
 
@@ -233,6 +293,7 @@ fn reply_messages(port: NonZeroU16) -> Vec<Message> {
                 program: "rustc".into(),
                 request: domain("z.org"),
                 decided_by: DecidedBy::Rule(Decision::Deny),
+                cause: None,
             },
         }),
     ]
@@ -267,6 +328,7 @@ fn rule_and_session_messages(port: NonZeroU16) -> Vec<Message> {
             key: "cargo".parse().unwrap_or_else(|e| panic!("{e}")),
             command: vec!["cargo".into(), "\u{1b}[2J".into()],
             live: true,
+            layers: Vec::new(),
         }),
         Message::EventsDropped(EventsDropped { count: 12 }),
         Message::Gone(QuestionId(3)),

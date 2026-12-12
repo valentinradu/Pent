@@ -366,6 +366,12 @@ command = ["sh", "-c", "notify-send -A open=Open pent \"$PENT_PENDING programs n
   signed copy, or with no project policy. pentd only relays: the run
   checks the signature again after the answer. `--policy=verified`, a run
   with no pentd, and a file that is not valid ask nothing.
+- **The monitor names the layers.** `pent run` sends the layers of its
+  policy to pentd, with the signature, the defaults and the `only` lists
+  of each one. `pent monitor` shows them with each request of the run. The
+  event of a refusal by a policy names the layer and the line. The rules
+  tab shows the remembered answers, the global policy and the project
+  policy of each live session.
 - **Profiles** are named sets of rules in `~/.local/state/pent/profiles/`.
   `pent rules profile save NAME --from KEY [N...]` copies rules into a
   profile, and `pent rules profile use NAME KEY` links a key to it. At the

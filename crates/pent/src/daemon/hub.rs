@@ -5,7 +5,7 @@
 //!
 //! | Role | May send | Gets |
 //! |---|---|---|
-//! | session (`Hold::Run`) | `Ask`, `Event`, `PolicyAsk` | `Question` (with its number), `Verdict`, `PolicyQuestion`, `PolicyAnswer` |
+//! | session (`Hold::Run`) | `Ask`, `Event`, `PolicyAsk`, `Layers` | `Question` (with its number), `Verdict`, `PolicyQuestion`, `PolicyAnswer` |
 //! | client (no hold) | `Answer`, `PolicyAnswer`, `Watch`, `Questions`, `Denials`, `Forget` | `Verdict` for its answer, the replies, `Rejected` |
 //!
 //! A session cannot answer, watch, read the questions or the refusals, or
@@ -288,6 +288,13 @@ impl Hub {
                     return;
                 };
                 self.policy_ask(*id, key, outbox, ask);
+            }
+            Message::Layers(layers) => {
+                let Role::Session { id, .. } = role else {
+                    reject(outbox, None, RejectReason::NotPermitted);
+                    return;
+                };
+                self.layers(*id, layers);
             }
             Message::PolicyAnswer(answer) => {
                 if is_session {

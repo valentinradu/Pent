@@ -179,10 +179,11 @@ impl Model {
         match key {
             Key::Up | Key::Char('k') => self.rules_selected = self.rules_selected.saturating_sub(1),
             Key::Down | Key::Char('j') => {
+                let len = self.rules.len().saturating_add(self.policy_files.len());
                 self.rules_selected = self
                     .rules_selected
                     .saturating_add(1)
-                    .min(self.rules.len().saturating_sub(1));
+                    .min(len.saturating_sub(1));
             }
             _ => {}
         }

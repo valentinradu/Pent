@@ -195,7 +195,11 @@ fn pent_denials_shows_the_refusals_of_a_real_run() -> TestResult {
     };
     let bad =
         line("domain bad.example").ok_or_else(|| format!("no refusal of bad.example: {text}"))?;
-    assert!(bad.contains("by sh") && bad.ends_with("(a rule)"), "{bad}");
+    // The refusal names the layer and the line of the rule (MN-1).
+    assert!(
+        bad.contains("by sh") && bad.ends_with("(the global policy: deny domain bad.example)"),
+        "{bad}"
+    );
     assert!(line("domain good.example").is_none(), "{text}");
     Ok(())
 }

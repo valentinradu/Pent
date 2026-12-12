@@ -54,11 +54,11 @@ pub use path::{lexical_normal, PathForms};
 pub use place::{describe_place, tool_root};
 pub use policy::{Effective, Grantor, Layer, LayerSource, Policy};
 pub use protocol::{
-    AgentReason, Answer, Ask, BadCode, BadReason, Deadline, DeadlineTooLong, DecidedBy, Denial,
-    Event, EventsDropped, Forget, Forgotten, Hold, MenuIndex, Message, PolicyAnswer, PolicyAsk,
-    PolicyChoice, PolicyQuestion, ProtocolError, Question, QuestionId, RejectReason, Rejected,
-    Request, Scope, SessionId, SessionInfo, Skip, Timestamp, Verdict, CODE_SPACE, MAX_DEADLINE,
-    MAX_LINE_LEN, MAX_REASON_LEN,
+    AgentReason, Answer, Ask, BadCode, BadReason, CauseLine, Deadline, DeadlineTooLong, DecidedBy,
+    Denial, Event, EventsDropped, Forget, Forgotten, Hold, LayerInfo, LayerName, MenuIndex,
+    Message, PolicyAnswer, PolicyAsk, PolicyCause, PolicyChoice, PolicyQuestion, ProtocolError,
+    Question, QuestionId, RejectReason, Rejected, Request, Scope, SessionId, SessionInfo, SignedBy,
+    Skip, Timestamp, Verdict, CODE_SPACE, MAX_DEADLINE, MAX_LINE_LEN, MAX_REASON_LEN,
 };
 pub use rule::{
     is_exact, Access, Decision, Depth, DomainName, DomainNameError, DomainWidth, FileKind,

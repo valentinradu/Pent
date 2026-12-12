@@ -12,7 +12,7 @@ protocol of `agent.sock`.
   `Question`, `Answer`, `Verdict`, `Watch`, `Rejected`, `Event`,
   `Questions`, `Denials`, `Denial`, `Forget`, `Forgotten`, `End`,
   `Session`, `EventsDropped`, `Gone`, `AgentDeny`, `Skip`, `PolicyAsk`,
-  `PolicyQuestion` and `PolicyAnswer`, and the JSON lines codec. `Rejected` names
+  `PolicyQuestion`, `PolicyAnswer` and `Layers`, and the JSON lines codec. `Rejected` names
   one of ten reasons: `unknown_question`, `bad_width`, `not_human`,
   `not_permitted`, `too_long`, `too_many`, `rule_not_kept`,
   `unknown_session`, `rules_not_written` and `no_answer`. An `Event` has

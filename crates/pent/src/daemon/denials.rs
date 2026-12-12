@@ -48,6 +48,8 @@ struct Log {
     command: Vec<String>,
     /// The workspace of the run, for a rule of the scope `remember here`.
     workspace: Option<RulePath>,
+    /// The layers of the policy of the run, when it sent them.
+    layers: Vec<pent_rules::LayerInfo>,
     /// The refusals.
     events: VecDeque<Event>,
     /// The last events of each kind.
@@ -81,6 +83,7 @@ impl Denials {
                 key,
                 command,
                 workspace,
+                layers: Vec::new(),
                 events: VecDeque::new(),
                 recent: VecDeque::new(),
                 ended: None,
@@ -91,6 +94,22 @@ impl Denials {
     /// The workspace of the session `session`, while pentd knows it.
     pub(crate) fn workspace(&self, session: SessionId) -> Option<RulePath> {
         self.log(session).and_then(|log| log.workspace.clone())
+    }
+
+    /// Keep the layers of the policy of the live session `session`.
+    /// Returns false when pentd knows no such session.
+    pub(crate) fn set_layers(
+        &mut self,
+        session: SessionId,
+        layers: Vec<pent_rules::LayerInfo>,
+    ) -> bool {
+        match self.logs.iter_mut().find(|(id, _)| *id == session) {
+            Some((_, log)) => {
+                log.layers = layers;
+                true
+            }
+            None => false,
+        }
     }
 
     /// The session `session`, as pentd tells it to a watcher.
@@ -228,6 +247,7 @@ fn info(id: SessionId, log: &Log) -> SessionInfo {
         command: log.command.clone(),
         live: log.ended.is_none(),
         workspace: log.workspace.clone(),
+        layers: log.layers.clone(),
     }
 }
 
@@ -250,6 +270,7 @@ mod tests {
             program: "node".into(),
             request: Request::Domain("x.org".parse().unwrap()),
             decided_by,
+            cause: None,
         }
     }
 

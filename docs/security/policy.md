@@ -90,6 +90,14 @@ cargo test -p pent --test e2e_linux policy
 | SG-7 | A project file with no valid signature makes `pent run` wait at its start for an answer through pentd. After `signed`, the run checks the signature again, so a client that says `signed` with no signature gets the last signed copy. After `verified`, the run uses the last signed copy. pentd takes a policy question only from a session and its answer only from a client that is not a session, and it drops the question when the run ends. | `a_run_waits_for_the_answer_about_a_project_file`, `hub::tests::policy::a_session_cannot_answer_a_policy_question`, `the_end_of_a_run_drops_its_policy_question` |
 | SG-8 | `pent monitor` shows the policy question in place of the requests, with the policy in plain words and each change since the last signed copy; a change that removes a restriction is red. `S` signs the text of the question with the key of the user, and `d` answers `verified`. A policy that came less than 1.5 s ago needs the key twice (SEC-1), and pent signs only a valid policy. Each text of the file is escaped. | `monitor::model::tests::policy::s_signs_and_d_declines_after_a_confirmation`, `a_policy_that_is_not_valid_cannot_be_signed`, `monitor::view::tests::a_project_policy_shows_in_place_of_the_requests_with_its_removals_in_red`, `pent_monitor_signs_a_project_policy` |
 
+## The monitor
+
+| ID | Property | Test |
+|---|---|---|
+| MN-1 | The event of a refusal by a policy layer names the layer (the global policy, or the `.pent.toml` of a folder) and the line: the deny rule, the `only` list or the default of an area. A refusal by a flag, an allow and a question name none. `pent monitor` and `pent denials` show it. | `decide::tests::events::a_policy_refusal_names_its_layer_and_its_line`, `monitor::view::tests::the_events_tab_names_each_loss_and_escapes_the_program` |
+| MN-2 | `pent run` sends the layers of its policy to pentd: the global layer and each project layer, with its signature (or "the last signed copy"), its defaults and its `only` lists. pentd takes them only from the session itself and sends the session to each watcher again. `pent monitor` shows them in the details of a request and in the events tab of the session. | `hub::tests::policy::the_layers_of_a_run_reach_each_watcher_in_its_session`, `a_run_waits_for_the_answer_about_a_project_file`, `monitor::view::tests::the_details_of_a_request_name_the_layers_of_its_run` |
+| MN-3 | The rules tab of `pent monitor` shows the remembered answers of each key, the global policy, and the project policy of the workspace of each live session with its trust, in plain words. Each text of a file is escaped. | `monitor::view::tests::the_rules_tab_shows_the_rules_of_the_selected_key`, `pent_monitor_signs_a_project_policy` |
+
 ## The limits
 
 - **The flags win over the global layer.** A flag of `pent run` allows

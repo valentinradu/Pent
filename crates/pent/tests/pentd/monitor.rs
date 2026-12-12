@@ -99,9 +99,13 @@ fn pent_monitor_signs_a_project_policy() -> TestResult {
     let mut init = rt.pent(&["key", "init"]);
     user(&mut init);
     assert!(init.status()?.success());
+    std::fs::write(
+        state.path().join("config/pent/policy.toml"),
+        "version = 2\n[default.network]\ndefault = \"deny\"\n",
+    )?;
     let _pentd = pentd(&rt, state.path(), &["daemon"])?;
     assert!(rt.wait_for_socket());
-    let mut session = Client::session(&rt, "cargo")?;
+    let mut session = Client::session_in(&rt, "cargo", folder.to_str())?;
     session.send(Message::PolicyAsk(PolicyAsk {
         folder: RulePath::new(folder.clone())?,
         text: text.to_string(),
@@ -131,6 +135,14 @@ fn pent_monitor_signs_a_project_policy() -> TestResult {
         other => return Err(format!("{other:?}").into()),
     }
     screen.expect_screen(SIZE, "signed; the run goes on", WAIT)?;
+    // The rules tab shows the global policy and the project policy of the
+    // workspace of the run, with its trust.
+    screen.send("\t\t")?;
+    screen.expect_screen(SIZE, "global policy", WAIT)?;
+    screen.expect_screen(SIZE, "refuse each network access that no line names", WAIT)?;
+    screen.send("j")?;
+    screen.expect_screen(SIZE, "(signed by me)", WAIT)?;
+    screen.expect_screen(SIZE, "refuse reads of", WAIT)?;
     screen.send("q")?;
     let (status, text) = screen.wait(WAIT)?;
     assert!(status.success(), "{status:?}\n{text}");

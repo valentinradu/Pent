@@ -3,7 +3,7 @@ use ratatui::backend::TestBackend;
 use ratatui::Terminal;
 
 use super::super::model::tests::read;
-use super::super::model::{Key, KeyRules};
+use super::super::model::{Key, KeyRules, PolicyFile};
 use super::*;
 
 /// The text of the screen after a draw of `model`, one row on each line.
@@ -30,6 +30,7 @@ fn the_questions_show_by_key_with_the_menu_of_the_selected_one() {
         key: "claude".parse().unwrap(),
         command: vec!["claude".into(), "\u{1b}[2J".into()],
         live: true,
+        layers: Vec::new(),
     }));
     model.apply(Message::Question(read(1, "claude", "/h/r/a", "/h/r")));
     let mut sensitive = read(2, "psql", "/h/.ssh/id", "/h/.ssh");
@@ -81,6 +82,7 @@ fn remember_here_names_the_workspace_of_the_run() {
         command: vec!["cargo".into()],
         live: true,
         workspace: Some(pent_rules::RulePath::new("/srv/app").unwrap()),
+        layers: Vec::new(),
     }));
     model.apply(Message::Question(read(1, "cargo", "/h/r/a", "/h/r")));
     model.key(Key::Char('s'));
@@ -185,6 +187,7 @@ fn the_events_tab_names_each_loss_and_escapes_the_program() {
         program: "evil\u{7}".into(),
         request: pent_rules::Request::Localhost(std::num::NonZeroU16::MIN),
         decided_by: pent_rules::DecidedBy::Hidden,
+        cause: None,
     }));
     model.apply(Message::EventsDropped(pent_rules::EventsDropped {
         count: 9,
@@ -197,6 +200,23 @@ fn the_events_tab_names_each_loss_and_escapes_the_program() {
     );
     assert!(text.contains("deny   localhost 1  by evil\\u{7}"), "{text}");
     assert!(!text.contains('\u{7}'), "{text}");
+    // A policy refusal names its layer and its line.
+    model.apply(Message::Event(pent_rules::Event {
+        session: SessionId(1),
+        time: pent_rules::Timestamp(1_795_348_800_000),
+        program: "cat".into(),
+        request: pent_rules::Request::Localhost(std::num::NonZeroU16::MIN),
+        decided_by: pent_rules::DecidedBy::Rule(pent_rules::Decision::Deny),
+        cause: Some(pent_rules::PolicyCause {
+            layer: pent_rules::LayerName::Project(pent_rules::RulePath::new("/p/app").unwrap()),
+            line: pent_rules::CauseLine::Only(pent_rules::Area::Localhost),
+        }),
+    }));
+    let text = screen(&model, 140, 12);
+    assert!(
+        text.contains("(/p/app/.pent.toml: outside the only list of localhost)"),
+        "{text}"
+    );
 }
 
 #[test]
@@ -204,17 +224,32 @@ fn the_rules_tab_shows_the_rules_of_the_selected_key() {
     let mut model = Model::default();
     model.key(Key::Tab);
     model.key(Key::Tab);
-    model.set_rules(vec![KeyRules {
-        key: "cargo".parse().unwrap(),
-        rules: Ok(vec![pent_rules::Rule {
-            target: pent_rules::Target::Localhost(std::num::NonZeroU16::MIN),
-            decision: pent_rules::Decision::Deny,
-            workspace: None,
-        }]),
-    }]);
+    model.set_rules(
+        vec![KeyRules {
+            key: "cargo".parse().unwrap(),
+            rules: Ok(vec![pent_rules::Rule {
+                target: pent_rules::Target::Localhost(std::num::NonZeroU16::MIN),
+                decision: pent_rules::Decision::Deny,
+                workspace: None,
+            }]),
+        }],
+        vec![PolicyFile {
+            name: "/p/app/.pent.toml (signed by me)".into(),
+            lines: Ok(vec!["refuse reads of /p/app/.env\u{1b}".into()]),
+        }],
+    );
     let text = screen(&model, 120, 12);
     assert!(text.contains("cargo            1 rule"), "{text}");
     assert!(text.contains("  1  deny   localhost 1"), "{text}");
+    assert!(text.contains("Policies"), "{text}");
+    assert!(text.contains("/p/app/.pent.toml"), "{text}");
+    // The policy file in plain words, escaped.
+    model.key(Key::Down);
+    let text = screen(&model, 120, 12);
+    assert!(
+        text.contains("refuse reads of /p/app/.env\\u{1b}"),
+        "{text}"
+    );
 }
 
 #[test]
@@ -273,4 +308,46 @@ fn a_project_policy_shows_in_place_of_the_requests_with_its_removals_in_red() {
     assert!(!text.contains('\u{1b}'), "{text}");
     assert!(text.contains("REMOVES a restriction"), "{text}");
     assert!(text.contains("S sign"), "{text}");
+}
+
+#[test]
+fn the_details_of_a_request_name_the_layers_of_its_run() {
+    use pent_rules::{Area, LayerInfo, LayerName, PolicyVerdict, SignedBy, Target};
+    let mut model = Model::default();
+    model.apply(Message::Session(SessionInfo {
+        workspace: None,
+        id: SessionId(1),
+        key: "cargo".parse().unwrap(),
+        command: vec!["cargo".into()],
+        live: true,
+        layers: vec![
+            LayerInfo {
+                layer: LayerName::Global,
+                signed: None,
+                defaults: vec![(Area::Files, PolicyVerdict::Ask)],
+                only: vec![],
+            },
+            LayerInfo {
+                layer: LayerName::Project(pent_rules::RulePath::new("/p/app").unwrap()),
+                signed: Some(SignedBy {
+                    signer: "me\u{1b}".into(),
+                    time: 1_795_348_800,
+                }),
+                defaults: vec![],
+                only: vec![(
+                    Area::Network,
+                    vec![Target::Domain("crates.io".parse().unwrap())],
+                )],
+            },
+        ],
+    }));
+    model.apply(Message::Question(read(1, "cargo", "/h/r/a", "/h/r")));
+    let text = screen(&model, 200, 30);
+    assert!(
+        text.contains("policy  global (files: ask) · /p/app/.pent.toml (signed by me"),
+        "{text}"
+    );
+    assert!(text.contains("network: only"), "{text}");
+    assert!(text.contains("crates.io)"), "{text}");
+    assert!(!text.contains('\u{1b}'), "{text}");
 }

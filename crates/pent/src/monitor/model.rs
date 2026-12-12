@@ -120,6 +120,16 @@ pub(crate) struct KeyRules {
     pub(crate) rules: Result<Vec<Rule>, String>,
 }
 
+/// A policy file for the rules tab: the global policy, or the project
+/// policy of a session, in plain words.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PolicyFile {
+    /// The name of the file, with its trust for a project policy.
+    pub(crate) name: String,
+    /// The lines in plain words, or the text of the error.
+    pub(crate) lines: Result<Vec<String>, String>,
+}
+
 /// The state of the screen.
 #[derive(Debug)]
 pub(crate) struct Model {
@@ -139,6 +149,8 @@ pub(crate) struct Model {
     session_filter: Option<SessionId>,
     kind_filter: KindFilter,
     rules: Vec<KeyRules>,
+    /// The policy files after the keys in the rules tab.
+    policy_files: Vec<PolicyFile>,
     rules_selected: usize,
     status: Option<String>,
     /// The home directory of the user, for the description of a known
@@ -184,6 +196,7 @@ impl Default for Model {
             session_filter: None,
             kind_filter: KindFilter::All,
             rules: Vec::new(),
+            policy_files: Vec::new(),
             rules_selected: 0,
             home: None,
             groups: Vec::new(),
@@ -385,6 +398,27 @@ impl Model {
     /// The rules of each key, and the selected key.
     pub(crate) fn rules(&self) -> (&[KeyRules], usize) {
         (&self.rules, self.rules_selected)
+    }
+
+    /// The policy files of the rules tab. The selection of
+    /// [`Model::rules`] goes on in this list after the keys.
+    pub(crate) fn policy_files(&self) -> &[PolicyFile] {
+        &self.policy_files
+    }
+
+    /// The workspace of each live session, one time each, for the project
+    /// policies of the rules tab.
+    pub(crate) fn workspaces(&self) -> Vec<std::path::PathBuf> {
+        let mut list: Vec<std::path::PathBuf> = Vec::new();
+        for session in self.sessions.iter().filter(|s| s.live) {
+            if let Some(ws) = &session.workspace {
+                let ws = ws.as_path().to_path_buf();
+                if !list.contains(&ws) {
+                    list.push(ws);
+                }
+            }
+        }
+        list
     }
 }
 

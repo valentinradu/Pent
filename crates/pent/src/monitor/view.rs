@@ -4,6 +4,7 @@
 //! Each text that a program chose (a path, a name, a command line) goes
 //! through [`safe`], so it cannot hold a control sequence for the terminal.
 
+mod layers;
 mod policy;
 mod requests;
 
@@ -15,7 +16,7 @@ use ratatui::widgets::{Block, BorderType, Padding, Paragraph, Wrap};
 use ratatui::Frame;
 
 use super::model::{KindFilter, Model, Tab};
-use crate::commands::answer::{time_text, why_text};
+use crate::commands::answer::{event_why, time_text};
 use crate::commands::rules::{count_text, rule_text};
 
 /// The style of a warning.
@@ -156,6 +157,13 @@ fn draw_events(frame: &mut Frame<'_>, area: Rect, model: &Model) {
         KindFilter::Refusals => "refusals",
     };
     let mut title = format!("Events: {session}, {kind}");
+    if let Some(layers) = model
+        .session_filter()
+        .and_then(|id| model.session(id))
+        .and_then(layers::layers_text)
+    {
+        title.push_str(&format!("; {layers}"));
+    }
     if model.dropped() > 0 {
         title.push_str(&format!(
             "; pentd dropped {} events for this screen",
@@ -180,7 +188,7 @@ fn draw_events(frame: &mut Frame<'_>, area: Rect, model: &Model) {
                 if refusal { "deny " } else { "allow" },
                 safe(&event.request.to_string()),
                 safe(&event.program),
-                why_text(event.decided_by),
+                safe(&event_why(event)),
             );
             if refusal {
                 Line::styled(text, Style::new().fg(Color::Red))
@@ -197,11 +205,20 @@ fn draw_events(frame: &mut Frame<'_>, area: Rect, model: &Model) {
     frame.render_widget(Paragraph::new(lines).block(panel(&title)), area);
 }
 
-/// The rules tab: the keys, then the rules of the selected key.
+/// The rules tab: the keys with the remembered answers and the policy
+/// files, then the rules or the lines of the selected one.
 fn draw_rules(frame: &mut Frame<'_>, area: Rect, model: &Model) {
     let (keys, selected) = model.rules();
+    let files = model.policy_files();
     let [left, right] =
         Layout::horizontal([Constraint::Length(30), Constraint::Min(10)]).areas(area);
+    let mark = |i: usize, line: Line<'static>| {
+        if i == selected {
+            line.style(SELECTED)
+        } else {
+            line
+        }
+    };
     let mut lines: Vec<Line<'_>> = keys
         .iter()
         .enumerate()
@@ -210,21 +227,26 @@ fn draw_rules(frame: &mut Frame<'_>, area: Rect, model: &Model) {
                 Ok(rules) => count_text(rules.len()),
                 Err(_) => "not valid".to_string(),
             };
-            let line = Line::raw(format!("{:<16} {count}", entry.key.as_str()));
-            if i == selected {
-                line.style(SELECTED)
-            } else {
-                line
-            }
+            mark(i, Line::raw(format!("{:<16} {count}", entry.key.as_str())))
         })
         .collect();
     if lines.is_empty() {
         lines.push(Line::styled("No rules.", DIM));
     }
-    frame.render_widget(Paragraph::new(lines).block(panel("Keys")), left);
-    let (title, body) = match keys.get(selected) {
-        None => ("Rules".to_string(), vec![Line::raw("")]),
-        Some(entry) => (
+    if !files.is_empty() {
+        lines.push(Line::raw(""));
+        lines.push(Line::styled("Policies", SECTION));
+        for (i, file) in files.iter().enumerate() {
+            let line = Line::raw(safe(&file.name).into_owned());
+            lines.push(mark(keys.len().saturating_add(i), line));
+        }
+    }
+    frame.render_widget(
+        Paragraph::new(lines).block(panel("Remembered and policies")),
+        left,
+    );
+    let (title, body) = if let Some(entry) = keys.get(selected) {
+        (
             entry.key.to_string(),
             match &entry.rules {
                 Ok(rules) if rules.is_empty() => vec![Line::raw("No rules.")],
@@ -235,7 +257,21 @@ fn draw_rules(frame: &mut Frame<'_>, area: Rect, model: &Model) {
                     .collect(),
                 Err(e) => vec![Line::styled(safe(e).into_owned(), WARN)],
             },
-        ),
+        )
+    } else if let Some(file) = selected.checked_sub(keys.len()).and_then(|i| files.get(i)) {
+        (
+            safe(&file.name).into_owned(),
+            match &file.lines {
+                Ok(lines) if lines.is_empty() => vec![Line::raw("No line.")],
+                Ok(lines) => lines
+                    .iter()
+                    .map(|l| Line::raw(safe(l).into_owned()))
+                    .collect(),
+                Err(e) => vec![Line::styled(safe(e).into_owned(), WARN)],
+            },
+        )
+    } else {
+        ("Rules".to_string(), vec![Line::raw("")])
     };
     frame.render_widget(
         Paragraph::new(body)

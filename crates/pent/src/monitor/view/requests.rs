@@ -236,6 +236,12 @@ fn detail_lines(model: &Model) -> Vec<Line<'static>> {
             DIM,
         ),
     ];
+    if let Some(layers) = model
+        .session(ask.session)
+        .and_then(super::layers::layers_text)
+    {
+        lines.push(Line::styled(format!("policy  {layers}"), DIM));
+    }
     if let Class::Sensitive(sensitive) = ask.class {
         lines.push(Line::styled(
             format!(

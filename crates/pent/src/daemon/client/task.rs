@@ -66,7 +66,7 @@ pub(super) async fn run(
                 // The caller can be gone after its wait.
                 let _ = done.send(());
             }
-            Command::Event(..) => {}
+            Command::Event(..) | Command::Layers(_) => {}
             Command::AgentDeny(_, reply) | Command::Skip(_, reply) => {
                 // The agent can be gone after its wait.
                 let _ = reply.send(Err(AgentFailure::NoPentd));
@@ -188,6 +188,15 @@ async fn serve(
                     let id = skip.id;
                     let message = Message::Skip(skip);
                     if !send_agent(&mut write, &mut waiting, id, AgentKind::Skip, reply, &message).await {
+                        break Served::Lost;
+                    }
+                }
+                Some(Command::Layers(layers)) => {
+                    let Ok(line) = Message::Layers(layers).encode_line() else {
+                        tracing::debug!("the session cannot send its layers");
+                        continue;
+                    };
+                    if write.write_all(line.as_bytes()).await.is_err() {
                         break Served::Lost;
                     }
                 }
