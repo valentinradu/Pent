@@ -4,7 +4,7 @@
 
 use super::{
     Access, Area, Decision, Defaults, DomainName, DomainWidth, FileKind, OnlyLists, PathWidth,
-    PolicyVerdict, Rule, RuleKey, Target,
+    PolicyVerdict, Rule, RuleKey, Sensitivity, Target,
 };
 
 impl Rule {
@@ -137,11 +137,12 @@ impl RuleSet {
     /// opinion. The order: a deny rule, then the `only` list of the area,
     /// then an allow rule, then the default of the area.
     ///
-    /// For a sensitive access (`sensitive`), only an exact allow rule
+    /// For a sensitive access (`sensitivity`), only an exact allow rule
     /// allows, and a default of `allow` has no effect: the access then has
     /// no verdict here, and a question decides it.
     #[must_use]
-    pub fn verdict(&self, access: &Access<'_>, sensitive: bool) -> Option<Found> {
+    pub fn verdict(&self, access: &Access<'_>, sensitivity: Sensitivity) -> Option<Found> {
+        let sensitive = sensitivity.is_sensitive();
         let found = |verdict, why| Some(Found { verdict, why });
         if let Some(i) = self.rule_where(access, |r| r.decision == Decision::Deny) {
             return found(PolicyVerdict::Deny, Why::Rule(i));

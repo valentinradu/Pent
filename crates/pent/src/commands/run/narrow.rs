@@ -7,7 +7,7 @@
 use std::num::NonZeroU16;
 use std::path::{Path, PathBuf};
 
-use pent_rules::{DomainWidth, FileKind, PathWidth, Policy, RulePath, Target};
+use pent_rules::{DomainWidth, FileKind, Narrowing, PathWidth, Policy, RulePath, Target};
 
 use crate::cli::RunArgs;
 use crate::ui;
@@ -25,9 +25,24 @@ fn path_narrowed(policy: &Policy, path: &Path, kinds: &[FileKind]) -> bool {
                 kind: *kind,
                 width: PathWidth::Subtree(base.clone()),
             },
-            true,
+            Narrowing::DenyOrAsk,
         )
     })
+}
+
+/// The forms of the flag path `path` (relative to `cwd`): the written form
+/// with `~` expanded, and the canonical form when the path exists. A
+/// project rule holds the canonical folder of its file, and Landlock grants
+/// the real directory, so pent checks both forms.
+fn path_forms(path: &Path, cwd: &Path) -> Vec<PathBuf> {
+    let full = pent_settings::expand_and_join(path, cwd);
+    let mut forms = vec![full.clone()];
+    if let Ok(real) = std::fs::canonicalize(&full) {
+        if real != full {
+            forms.push(real);
+        }
+    }
+    forms
 }
 
 /// Warn that the flag `flag` on `value` stays out of the static grants.
@@ -46,8 +61,9 @@ pub(super) fn narrow_flags(args: &mut RunArgs, policy: &Policy, cwd: &Path) {
     }
     let keep_paths = |list: &mut Vec<PathBuf>, flag: &str, kinds: &[FileKind]| {
         list.retain(|p| {
-            let full = pent_settings::expand_and_join(p, cwd);
-            let narrowed = path_narrowed(policy, &full, kinds);
+            let narrowed = path_forms(p, cwd)
+                .iter()
+                .any(|form| path_narrowed(policy, form, kinds));
             if narrowed {
                 warn(flag, &p.display().to_string());
             }
@@ -63,9 +79,10 @@ pub(super) fn narrow_flags(args: &mut RunArgs, policy: &Policy, cwd: &Path) {
     );
     keep_paths(&mut args.execute, "--execute", &[FileKind::Exec]);
     args.unix_socket.retain(|p| {
-        let full = pent_settings::expand_and_join(p, cwd);
-        let narrowed = RulePath::new(full).map_or(true, |path| {
-            policy.narrowed(&Target::UnixSocket(path), true)
+        let narrowed = path_forms(p, cwd).into_iter().any(|form| {
+            RulePath::new(form).map_or(true, |path| {
+                policy.narrowed(&Target::UnixSocket(path), Narrowing::DenyOrAsk)
+            })
         });
         if narrowed {
             warn("--unix-socket", &p.display().to_string());
@@ -73,16 +90,16 @@ pub(super) fn narrow_flags(args: &mut RunArgs, policy: &Policy, cwd: &Path) {
         !narrowed
     });
     args.allow.retain(|domain| {
-        let narrowed = domain
-            .parse::<DomainWidth>()
-            .map_or(true, |w| policy.narrowed(&Target::Domain(w), true));
+        let narrowed = domain.parse::<DomainWidth>().map_or(true, |w| {
+            policy.narrowed(&Target::Domain(w), Narrowing::DenyOrAsk)
+        });
         if narrowed {
             warn("--allow", domain);
         }
         !narrowed
     });
     args.localhost.retain(|port: &NonZeroU16| {
-        let narrowed = policy.narrowed(&Target::Localhost(*port), true);
+        let narrowed = policy.narrowed(&Target::Localhost(*port), Narrowing::DenyOrAsk);
         if narrowed {
             warn("--localhost", &port.to_string());
         }

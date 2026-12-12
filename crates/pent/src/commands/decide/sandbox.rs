@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use pent_rules::{
-    Class, DecidedBy, Decision, FileKind, PathWidth, Request, Rule, RulePath, RuleSet, Target,
+    Class, DecidedBy, Decision, FileKind, Narrowing, PathWidth, Request, Rule, RulePath, RuleSet,
+    Target,
 };
 use pent_sandbox::{Caller, Waiter};
 
@@ -48,7 +49,7 @@ impl Decider {
         }
         drop(answers);
         // A project layer that narrows the width keeps it in FUSE.
-        if self.policy().narrowed(target, true) {
+        if self.policy().narrowed(target, Narrowing::DenyOrAsk) {
             return None;
         }
         let mut holes = Vec::new();

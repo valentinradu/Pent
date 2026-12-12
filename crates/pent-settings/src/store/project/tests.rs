@@ -47,3 +47,20 @@ fn a_project_policy_is_read_and_a_link_is_refused() {
     std::os::unix::fs::symlink(&other, &file).unwrap();
     assert!(load_project_policy(dir.path(), None).is_err());
 }
+
+/// A home directory that is a link: the canonical workspace is below its
+/// real folder, and pent still looks in each parent folder.
+#[test]
+fn a_home_that_is_a_link_still_gives_the_parent_folders() {
+    let root = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(root.path()).unwrap();
+    let real_home = root.join("var/home/u");
+    let ws = real_home.join("work/app");
+    std::fs::create_dir_all(&ws).unwrap();
+    let home = root.join("home");
+    std::os::unix::fs::symlink(&real_home, &home).unwrap();
+    assert_eq!(
+        project_dirs(&ws, Some(&home)),
+        [ws.clone(), real_home.join("work")]
+    );
+}

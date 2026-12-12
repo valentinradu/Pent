@@ -84,6 +84,15 @@ pub enum SignError {
     /// The signature file is missing.
     #[error("{SIG_FILE} is missing")]
     Missing,
+    /// The signature file cannot be read: a link, a directory, a file
+    /// that is too large or not UTF-8. A program can write it, so this is
+    /// a problem of the signature, not of pent.
+    #[error("{SIG_FILE} cannot be read: {0}")]
+    SigFileUnreadable(#[source] super::StoreError),
+    /// The path of the folder is not UTF-8. The signed text names the
+    /// folder exactly, so pent signs only a folder with a UTF-8 path.
+    #[error("the path of the folder is not UTF-8")]
+    FolderNotUtf8,
     /// The signature file has no line with the time.
     #[error("{SIG_FILE} has no line `{TIME_PREFIX}SECONDS`")]
     NoTime,
@@ -97,8 +106,8 @@ pub enum SignError {
     #[error("the signature does not match the file in this folder")]
     BadSignature,
     /// The signature is older than the newest valid signature of the
-    /// folder.
-    #[error("the signature of {signed} is older than the signature of {newest} that pent saw for this folder")]
+    /// folder, or it has the same time for another text.
+    #[error("the signature of {signed} is not newer than the signature of {newest} that pent saw for this folder")]
     Rollback {
         /// The time of this signature.
         signed: u64,
@@ -108,11 +117,13 @@ pub enum SignError {
 }
 
 /// The signed text of the policy `text` in the folder `dir` at `time` (in
-/// seconds since 1970).
+/// seconds since 1970). The header holds the raw bytes of the path, so two
+/// folders never give the same text.
 #[must_use]
 pub fn signed_message(dir: &Path, time: u64, text: &[u8]) -> Vec<u8> {
-    let mut message =
-        format!("{NAMESPACE} 1\nfolder {}\ntime {time}\n\n", dir.display()).into_bytes();
+    let mut message = format!("{NAMESPACE} 1\nfolder ").into_bytes();
+    message.extend_from_slice(dir.as_os_str().as_encoded_bytes());
+    message.extend_from_slice(format!("\ntime {time}\n\n").as_bytes());
     message.extend_from_slice(text);
     message
 }
@@ -264,6 +275,11 @@ impl SignDirs {
 /// problem of the signature is not an error: it gives `Trust::Copy` or
 /// `Trust::Unsigned`.
 pub fn check_project(dirs: &SignDirs, folder: &Path, text: &str) -> Result<Trust, SignError> {
+    if folder.to_str().is_none() {
+        return Ok(Trust::Unsigned {
+            problem: SignError::FolderNotUtf8.to_string(),
+        });
+    }
     let last = dirs.state.load(folder)?;
     let problem = match signature_of(dirs, folder, text, last.as_ref()) {
         Ok((signer, time)) => {
@@ -294,12 +310,16 @@ fn signature_of(
     last: Option<&Verified>,
 ) -> Result<(String, u64), SignError> {
     let sig_path = folder.join(SIG_FILE);
-    let sig_text = super::file::read_store_text(&sig_path)?.ok_or(SignError::Missing)?;
+    let sig_text = super::file::read_store_text(&sig_path)
+        .map_err(SignError::SigFileUnreadable)?
+        .ok_or(SignError::Missing)?;
     let sig = SigFile::parse(&sig_text)?;
     let signers = load_signers(&dirs.config)?;
     let signer = verify_policy(&signers, folder, text.as_bytes(), &sig)?;
     if let Some(last) = last {
-        if sig.time < last.time {
+        // Each signature of a new text has a newer time (`sign_project`),
+        // so the same time holds only the same text.
+        if sig.time < last.time || (sig.time == last.time && text != last.text) {
             return Err(SignError::Rollback {
                 signed: sig.time,
                 newest: last.time,
@@ -311,21 +331,28 @@ fn signature_of(
 
 /// Sign the policy `text` of `folder` with the key of the user at `now`,
 /// write `.pent.toml.sig` and keep the text as the verified copy. The time
-/// is never older than the last verified copy, so a clock that goes back
-/// does not make a rollback.
+/// is always newer than the last verified copy, also with a clock that
+/// goes back or two signatures in one second, so no older signature can
+/// come back.
 ///
 /// # Errors
-/// Returns an error when the key is missing or not valid, or when a file
-/// cannot be written.
+/// Returns an error when the path of the folder is not UTF-8, when the key
+/// is missing or not valid, or when a file cannot be written.
 pub fn sign_project(
     dirs: &SignDirs,
     folder: &Path,
     text: &str,
     now: u64,
 ) -> Result<SigFile, SignError> {
+    if folder.to_str().is_none() {
+        return Err(SignError::FolderNotUtf8);
+    }
     let key = load_key(&dirs.config)?;
     let last = dirs.state.load(folder)?;
-    let time = last.map_or(now, |l| l.time.max(now));
+    let time = match last {
+        Some(l) if now <= l.time => l.time.saturating_add(1),
+        _ => now,
+    };
     let sig = sign_policy(&key, folder, text.as_bytes(), time)?;
     let path = folder.join(SIG_FILE);
     crate::private_file::write_atomic_private(&path, sig.to_text()?.as_bytes())

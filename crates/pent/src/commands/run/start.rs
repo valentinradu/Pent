@@ -3,7 +3,6 @@
 //! on pentd and `run.sock`.
 
 use std::collections::HashMap;
-use std::num::NonZeroU16;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -28,8 +27,6 @@ pub(super) struct Start {
     pub(super) run_home: Option<PathBuf>,
     /// The grants of the rules for the static layers.
     pub(super) grants: Grants,
-    /// The ports of `--localhost` that the sandbox can open.
-    pub(super) flag_ports: Vec<NonZeroU16>,
     /// The chain of deciders of the run.
     pub(super) decider: Arc<Decider>,
     /// The server of `run.sock`, or `None`.
@@ -79,7 +76,6 @@ pub(super) async fn start(args: &RunArgs, cwd: &Path) -> Result<Start, CliError>
     if let Some(text) = no_classes_warning(classes.is_some(), args.no_sandbox) {
         ui::warn(text);
     }
-    let flag_ports = args.localhost.clone();
     // The flag layer takes the workspace as the user wrote it, and the
     // canonical form too (see `FlagLists::rules`).
     let written_workspace = args
@@ -137,7 +133,6 @@ pub(super) async fn start(args: &RunArgs, cwd: &Path) -> Result<Start, CliError>
         env_map,
         run_home,
         grants,
-        flag_ports,
         decider,
         agent,
     })

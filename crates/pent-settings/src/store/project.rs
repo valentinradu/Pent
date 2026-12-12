@@ -21,10 +21,14 @@ pub struct ProjectPolicy {
 
 /// The folders where pent looks for a project policy: `workspace`, then
 /// each parent folder that is below `home`. A workspace that is not below
-/// `home` gets only its own folder.
+/// `home` gets only its own folder. The workspace of a run is canonical, so
+/// pent compares it with `home` as it is and with its canonical form: a
+/// home directory can be a link (`/home` to `/var/home`).
 #[must_use]
 pub fn project_dirs(workspace: &Path, home: Option<&Path>) -> Vec<PathBuf> {
-    let below_home = |dir: &Path| home.is_some_and(|h| dir.starts_with(h) && dir != h);
+    let real = home.and_then(|h| std::fs::canonicalize(h).ok());
+    let homes: Vec<&Path> = home.into_iter().chain(real.as_deref()).collect();
+    let below_home = |dir: &Path| homes.iter().any(|h| dir.starts_with(h) && dir != *h);
     let mut dirs = vec![workspace.to_path_buf()];
     if below_home(workspace) {
         dirs.extend(

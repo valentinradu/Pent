@@ -25,7 +25,8 @@ use std::time::Duration;
 
 use pent_rules::{
     is_exact, Access, Ask, Class, Context, Deadline, DecidedBy, Decision, Layer, LayerSource,
-    Policy, PolicyVerdict, QuestionId, Request, Rule, RuleKey, RuleSet, SessionId, Timestamp,
+    Policy, PolicyVerdict, QuestionId, Request, Rule, RuleKey, RuleSet, Sensitivity, SessionId,
+    Timestamp,
 };
 use pent_sandbox::Caller;
 
@@ -262,7 +263,7 @@ impl Decider {
         }
         let sensitive = matches!(class, Some(Class::Sensitive(_)));
         let access = request.as_access();
-        if let Some(found) = self.policy.verdict(&access, sensitive) {
+        if let Some(found) = self.policy.verdict(&access, sensitivity_of(class)) {
             let decision = match found.verdict {
                 PolicyVerdict::Allow => Some(Decision::Allow),
                 PolicyVerdict::Deny => Some(Decision::Deny),
@@ -441,6 +442,15 @@ impl Decider {
     /// known.
     fn class(&self, request: &Request) -> Option<Class> {
         self.classes.as_ref().map(|c| c.decide(request).0)
+    }
+}
+
+/// The class of an access for the allow rules.
+pub(crate) const fn sensitivity_of(class: Option<Class>) -> Sensitivity {
+    if matches!(class, Some(Class::Sensitive(_))) {
+        Sensitivity::Sensitive
+    } else {
+        Sensitivity::Normal
     }
 }
 

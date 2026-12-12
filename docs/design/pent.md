@@ -391,10 +391,14 @@ command = ["sh", "-c", "notify-send -A open=Open pent \"$PENT_PENDING programs n
   signature is `.pent.toml.sig`, next to the file and in git, and
   `ssh-keygen -Y verify` can check it. `pent key init` makes the key in
   `~/.config/pent/keys/`; pent never signs with a key of `ssh-agent`,
-  because a run can reach its socket.
+  because a run can reach its socket. In the allowed signers, pent skips
+  a line that it cannot apply exactly: another namespace,
+  `cert-authority`, a time outside `valid-after` and `valid-before`, an
+  unknown option or a key that it cannot read.
 - **No rollback.** Pent keeps, for each folder, the time of the newest
   valid signature and a copy of the content that it signed. It refuses an
-  older signature. When the file changes, when its signature is missing or
+  older signature, and another text with the same time. A new signature
+  always gets a later time, also when the clock goes back. When the file changes, when its signature is missing or
   not valid, or when the file goes, a run uses the signed copy. An agent
   can thus edit `.pent.toml`, and the change does nothing until the human
   signs it.

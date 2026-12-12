@@ -109,10 +109,9 @@ pub(super) async fn project_layers(
                 .state
                 .load(&dir)?
                 .map(|v| ("the file is missing".to_string(), Some(v))),
-            Err(e) => sign_dirs
-                .state
-                .load(&dir)?
-                .map(|v| (e.to_string(), Some(v))),
+            // A file that is not valid: the signed copy, or a warning that
+            // pent ignores the file.
+            Err(e) => Some((e.to_string(), sign_dirs.state.load(&dir)?)),
         };
         if let Some((problem, verified)) = fallback {
             layers.extend(copy_layer(key, &dir, &problem, verified, home.as_deref()));

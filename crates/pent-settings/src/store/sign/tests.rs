@@ -112,7 +112,96 @@ fn an_older_signature_is_refused_and_the_copy_stays() {
     }
     // A clock that goes back still signs after the last signature.
     let sig = sign_project(&f.dirs, &f.folder, TEXT, 10).unwrap();
-    assert_eq!(sig.time, 2000);
+    assert_eq!(sig.time, 2001);
+}
+
+/// A clock that goes back gives a new text a newer time, so the old text
+/// with its signature of the same second never comes back.
+#[test]
+fn a_signature_of_the_same_time_for_another_text_is_refused() {
+    let f = fixture();
+    sign_project(&f.dirs, &f.folder, TEXT, 200).unwrap();
+    let old_sig = std::fs::read_to_string(f.folder.join(SIG_FILE)).unwrap();
+    let newer = format!("{TEXT}[network]\ndefault = \"ask\"\n");
+    let sig = sign_project(&f.dirs, &f.folder, &newer, 150).unwrap();
+    assert_eq!(sig.time, 201);
+    std::fs::write(f.folder.join(SIG_FILE), &old_sig).unwrap();
+    assert!(matches!(
+        check_project(&f.dirs, &f.folder, TEXT).unwrap(),
+        Trust::Copy { .. }
+    ));
+    // A state from an older pent can hold two texts at one time: the
+    // check refuses the other text of the same second.
+    f.dirs
+        .state
+        .save(
+            &f.folder,
+            &Verified {
+                time: 200,
+                text: newer.clone(),
+            },
+        )
+        .unwrap();
+    match check_project(&f.dirs, &f.folder, TEXT).unwrap() {
+        Trust::Copy { problem, verified } => {
+            assert!(problem.contains("not newer"), "{problem}");
+            assert_eq!(verified.text, newer);
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+/// A program can write `.pent.toml.sig`: a link, a directory or a file
+/// that is not UTF-8 is a problem of the signature, never an error that
+/// stops a run.
+#[test]
+fn a_signature_file_that_cannot_be_read_keeps_the_copy() {
+    let f = fixture();
+    sign_project(&f.dirs, &f.folder, TEXT, 1000).unwrap();
+    let sig = f.folder.join(SIG_FILE);
+    let bad: [&dyn Fn(); 3] = [
+        &|| {
+            std::fs::remove_file(&sig).unwrap();
+            std::os::unix::fs::symlink("/etc/passwd", &sig).unwrap();
+        },
+        &|| {
+            std::fs::remove_file(&sig).unwrap();
+            std::fs::create_dir(&sig).unwrap();
+        },
+        &|| {
+            std::fs::remove_dir(&sig).unwrap();
+            std::fs::write(&sig, [0xff_u8]).unwrap();
+        },
+    ];
+    for make in bad {
+        make();
+        match check_project(&f.dirs, &f.folder, TEXT).unwrap() {
+            Trust::Copy { problem, verified } => {
+                assert!(problem.contains("cannot be read"), "{problem}");
+                assert_eq!(verified.text, TEXT);
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+}
+
+/// The signed text holds the raw bytes of the folder, and pent signs only
+/// a folder with a UTF-8 path.
+#[test]
+fn the_signed_text_holds_the_exact_folder() {
+    use std::os::unix::ffi::OsStrExt as _;
+    let a = std::path::Path::new(std::ffi::OsStr::from_bytes(b"/home/u/p\xff"));
+    let b = std::path::Path::new(std::ffi::OsStr::from_bytes(b"/home/u/p\xfe"));
+    assert_ne!(signed_message(a, 1, b"x"), signed_message(b, 1, b"x"));
+    let f = fixture();
+    assert!(matches!(
+        sign_project(&f.dirs, a, TEXT, 1),
+        Err(SignError::FolderNotUtf8)
+    ));
+    assert!(matches!(
+        check_project(&f.dirs, a, TEXT).unwrap(),
+        Trust::Unsigned { .. }
+    ));
 }
 
 #[test]

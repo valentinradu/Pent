@@ -85,7 +85,9 @@ pub(crate) async fn run(mut args: RunArgs, cwd: PathBuf) -> Result<(), CliError>
     // the rules, so that the two sources stay separate.
     let decision = resolve_network(args.network, &args.allow, &start.grants.domains);
     let domains = merge_domains(&start.grants.domains, &args.allow);
-    let localhost_ports = run_ports(decision, &start.grants.ports, &start.flag_ports);
+    // `args.localhost` holds only the ports that no project narrows
+    // (`narrow_flags` ran above).
+    let localhost_ports = run_ports(decision, &start.grants.ports, &args.localhost);
     for warning in network_warnings(decision, &args.allow) {
         ui::warn(warning);
     }

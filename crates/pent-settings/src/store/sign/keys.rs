@@ -95,17 +95,125 @@ pub fn load_key(config: &Path) -> Result<PrivateKey, SignError> {
 }
 
 /// The allowed signers in `config`: each line `PRINCIPALS [OPTIONS] TYPE
-/// KEY [COMMENT]`. A line with a `namespaces=` option that does not name
-/// `pent-policy` is skipped, as `ssh-keygen -Y verify` does. A missing file
-/// gives no signer.
+/// KEY [COMMENT]`, as `ssh-keygen -Y verify` reads them, at the time now.
+/// A missing file gives no signer. See [`parse_signers`] for the lines that
+/// pent skips.
 ///
 /// # Errors
-/// Returns an error when the file cannot be read or a key is not valid.
+/// Returns an error when the file cannot be read.
 pub fn load_signers(config: &Path) -> Result<Vec<Signer>, SignError> {
     let path = config.join(SIGNERS_FILE);
     let Some(text) = read_store_text(&path)? else {
         return Ok(Vec::new());
     };
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    Ok(parse_signers(&text, now))
+}
+
+/// Why pent skips a line of the allowed signers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Skip {
+    /// A `namespaces=` option that does not name `pent-policy`.
+    OtherNamespace,
+    /// `cert-authority`: pent does not take certificates.
+    CertAuthority,
+    /// The time `now` is outside `valid-after` and `valid-before`.
+    NotValidNow,
+    /// An option that pent does not know, or a time that it cannot read.
+    Unknown(String),
+}
+
+/// Split the options of a line at each comma outside quotes.
+fn split_options(text: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut start = 0;
+    let mut quoted = false;
+    for (i, c) in text.char_indices() {
+        match c {
+            '"' => quoted = !quoted,
+            ',' if !quoted => {
+                parts.push(text.get(start..i).unwrap_or_default());
+                start = i.saturating_add(1);
+            }
+            _ => {}
+        }
+    }
+    parts.push(text.get(start..).unwrap_or_default());
+    parts
+}
+
+/// The days from 1970-01-01 to the date `y-m-d` of the Gregorian calendar.
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y.saturating_sub(1) } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y.rem_euclid(400);
+    let mp = (m.saturating_add(9)).rem_euclid(12);
+    let doy = (153_i64.saturating_mul(mp).saturating_add(2)) / 5 + d.saturating_sub(1);
+    let doe = yoe.saturating_mul(365) + yoe / 4 - yoe / 100 + doy;
+    era.saturating_mul(146_097)
+        .saturating_add(doe)
+        .saturating_sub(719_468)
+}
+
+/// The time of a `valid-after` or `valid-before` value: `YYYYMMDD`,
+/// `YYYYMMDDHHMM` or `YYYYMMDDHHMMSS`, with an optional `Z`. Pent reads
+/// each time as UTC.
+fn option_time(value: &str) -> Option<u64> {
+    let digits = value.trim_matches('"').trim_end_matches('Z');
+    if !digits.bytes().all(|b| b.is_ascii_digit()) || ![8, 12, 14].contains(&digits.len()) {
+        return None;
+    }
+    let num = |range: std::ops::Range<usize>| -> Option<i64> {
+        digits.get(range).and_then(|t| t.parse().ok()).or(Some(0))
+    };
+    let (y, m, d) = (num(0..4)?, num(4..6)?, num(6..8)?);
+    let (hh, mm, ss) = (num(8..10)?, num(10..12)?, num(12..14)?);
+    if !(1..=12).contains(&m) || !(1..=31).contains(&d) || hh > 23 || mm > 59 || ss > 60 {
+        return None;
+    }
+    let secs = days_from_civil(y, m, d)
+        .saturating_mul(86_400)
+        .saturating_add(hh * 3600 + mm * 60 + ss);
+    u64::try_from(secs).ok()
+}
+
+/// Why pent skips the options `options` at the time `now`, or `None` when
+/// it takes the line.
+fn skip_of(options: &str, now: u64) -> Option<Skip> {
+    for option in split_options(options).into_iter().filter(|o| !o.is_empty()) {
+        let (name, value) = option.split_once('=').unwrap_or((option, ""));
+        match name.to_ascii_lowercase().as_str() {
+            "namespaces" => {
+                if !value.trim_matches('"').split(',').any(|n| n == NAMESPACE) {
+                    return Some(Skip::OtherNamespace);
+                }
+            }
+            "cert-authority" => return Some(Skip::CertAuthority),
+            "valid-after" => match option_time(value) {
+                Some(t) if now >= t => {}
+                Some(_) => return Some(Skip::NotValidNow),
+                None => return Some(Skip::Unknown(option.to_string())),
+            },
+            "valid-before" => match option_time(value) {
+                Some(t) if now < t => {}
+                Some(_) => return Some(Skip::NotValidNow),
+                None => return Some(Skip::Unknown(option.to_string())),
+            },
+            _ => return Some(Skip::Unknown(option.to_string())),
+        }
+    }
+    None
+}
+
+/// The allowed signers of the text `text` at the time `now`. Pent skips a
+/// line with a `namespaces=` option that does not name `pent-policy`, as
+/// `ssh-keygen -Y verify` does; a line with `cert-authority`; a line
+/// outside its `valid-after` and `valid-before` times; and a line with an
+/// option that pent does not know; and a line with a key that pent cannot
+/// read (pent reads Ed25519 keys). The other lines stay valid.
+pub(crate) fn parse_signers(text: &str, now: u64) -> Vec<Signer> {
     let mut signers = Vec::new();
     for line in text.lines().map(str::trim) {
         if line.is_empty() || line.starts_with('#') {
@@ -114,24 +222,28 @@ pub fn load_signers(config: &Path) -> Result<Vec<Signer>, SignError> {
         let words: Vec<&str> = line.split_whitespace().collect();
         let Some(at) = words
             .iter()
-            .position(|w| w.starts_with("ssh-") || w.starts_with("sk-"))
+            .skip(1)
+            .position(|w| w.parse::<Algorithm>().is_ok())
+            .map(|i| i.saturating_add(1))
         else {
             continue;
         };
-        let options = words.get(1..at).unwrap_or_default();
-        let other_namespace = options.iter().any(|o| {
-            o.strip_prefix("namespaces=")
-                .is_some_and(|list| !list.trim_matches('"').split(',').any(|n| n == NAMESPACE))
-        });
-        if other_namespace {
+        let options = words.get(1..at).unwrap_or_default().join(" ");
+        if skip_of(&options, now).is_some() {
             continue;
         }
         let key_text = words.get(at..).unwrap_or_default().join(" ");
-        let key = PublicKey::from_openssh(&key_text).map_err(ssh_error(&path))?;
+        let Ok(key) = PublicKey::from_openssh(&key_text) else {
+            continue;
+        };
         signers.push(Signer {
             principals: words.first().copied().unwrap_or_default().to_string(),
             key,
         });
     }
-    Ok(signers)
+    signers
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)] // a test fails on a value that it must not get
+mod tests;

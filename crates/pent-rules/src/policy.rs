@@ -12,7 +12,9 @@ use std::path::PathBuf;
 
 pub mod explain;
 
-use crate::rule::{Access, Decision, Found, PolicyVerdict, Rule, RuleSet, Target, Why};
+use crate::rule::{
+    Access, Decision, Found, PolicyVerdict, Rule, RuleSet, Sensitivity, Target, Why,
+};
 
 /// Where the rules of a layer come from.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,6 +68,16 @@ pub enum Grantor {
     Answer,
 }
 
+/// The defaults of a project layer that narrow a grant: a default of `ask`
+/// narrows a rule, but not an answer of this run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Narrowing {
+    /// Only a deny rule or a default of `deny` narrows.
+    DenyOnly,
+    /// A default of `ask` narrows too.
+    DenyOrAsk,
+}
+
 /// The layers of a run.
 #[derive(Debug, Clone, Default)]
 pub struct Policy {
@@ -77,11 +89,11 @@ pub struct Policy {
 
 impl Policy {
     /// The effective verdict of `access`, or `None` when no layer has an
-    /// opinion. `sensitive` is true for a sensitive access: then only an
-    /// exact allow rule allows (see [`RuleSet::verdict`]).
+    /// opinion. For a sensitive access, only an exact allow rule allows
+    /// (see [`RuleSet::verdict`]).
     #[must_use]
-    pub fn verdict(&self, access: &Access<'_>, sensitive: bool) -> Option<Effective<'_>> {
-        let of = |layer| effective(layer, access, sensitive);
+    pub fn verdict(&self, access: &Access<'_>, sensitivity: Sensitivity) -> Option<Effective<'_>> {
+        let of = |layer| effective(layer, access, sensitivity);
         let user = self.user.iter().find_map(of);
         user.into_iter()
             .chain(self.narrow.iter().filter_map(of))
@@ -108,7 +120,10 @@ impl Policy {
         if rule.decision != Decision::Allow {
             return false;
         }
-        let ask_counts = matches!(grantor, Grantor::User(_));
+        let by = match grantor {
+            Grantor::User(_) => Narrowing::DenyOrAsk,
+            Grantor::Answer => Narrowing::DenyOnly,
+        };
         let users_ok = self
             .user
             .iter()
@@ -116,30 +131,35 @@ impl Policy {
             .all(|(i, layer)| match grantor {
                 Grantor::User(own) if i == own => layer.set.is_whole(rule),
                 Grantor::User(own) if i > own => true,
-                Grantor::User(_) | Grantor::Answer => quiet(layer, &rule.target, ask_counts),
+                Grantor::User(_) | Grantor::Answer => quiet(layer, &rule.target, by),
             });
-        users_ok && !self.narrowed(&rule.target, ask_counts)
+        users_ok && !self.narrowed(&rule.target, by)
     }
 
     /// Return true if a project layer refuses an access inside the width
     /// of `target`, or has a default of `deny` for its area, or of `ask`
-    /// when `ask_counts`.
+    /// when `by` is [`Narrowing::DenyOrAsk`].
     #[must_use]
-    pub fn narrowed(&self, target: &Target, ask_counts: bool) -> bool {
-        !self
-            .narrow
-            .iter()
-            .all(|layer| quiet(layer, target, ask_counts))
+    pub fn narrowed(&self, target: &Target, by: Narrowing) -> bool {
+        !self.narrow.iter().all(|layer| quiet(layer, target, by))
     }
 }
 
 /// The verdict of one layer for `access`. A flag allows a sensitive access
 /// too: the user named the path for this run.
-fn effective<'a>(layer: &'a Layer, access: &Access<'_>, sensitive: bool) -> Option<Effective<'a>> {
-    let sensitive = sensitive && layer.source != LayerSource::Flags;
+fn effective<'a>(
+    layer: &'a Layer,
+    access: &Access<'_>,
+    sensitivity: Sensitivity,
+) -> Option<Effective<'a>> {
+    let sensitivity = if layer.source == LayerSource::Flags {
+        Sensitivity::Normal
+    } else {
+        sensitivity
+    };
     layer
         .set
-        .verdict(access, sensitive)
+        .verdict(access, sensitivity)
         .map(|f: Found| Effective {
             verdict: f.verdict,
             layer,
@@ -148,11 +168,12 @@ fn effective<'a>(layer: &'a Layer, access: &Access<'_>, sensitive: bool) -> Opti
 }
 
 /// Return true if `layer` refuses nothing inside the width of `target` and
-/// has no default of `deny` for its area, nor of `ask` when `ask_counts`.
-fn quiet(layer: &Layer, target: &Target, ask_counts: bool) -> bool {
+/// has no default of `deny` for its area, nor of `ask` when `by` is
+/// [`Narrowing::DenyOrAsk`].
+fn quiet(layer: &Layer, target: &Target, by: Narrowing) -> bool {
     let default_ok = match layer.set.defaults.get(target.area()) {
         Some(PolicyVerdict::Deny) => false,
-        Some(PolicyVerdict::Ask) => !ask_counts,
+        Some(PolicyVerdict::Ask) => by == Narrowing::DenyOnly,
         Some(PolicyVerdict::Allow) | None => true,
     };
     default_ok && layer.set.narrows_nothing_of(target)

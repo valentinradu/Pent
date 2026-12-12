@@ -24,7 +24,7 @@ mod path;
 mod set;
 mod verdict;
 
-pub use access::{Access, FileKind};
+pub use access::{Access, FileKind, Sensitivity};
 pub use domain::{Depth, DomainName, DomainNameError, DomainWidth};
 pub use key::RuleKey;
 pub use path::{PathWidth, RulePath};

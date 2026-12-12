@@ -52,7 +52,7 @@ pub use event::{FsOp, NetProtocol, Outcome, ProcessInfo, WatchEvent};
 pub use localhost::{is_localhost_name, is_loopback, LocalhostPorts, CONTROL_PORTS};
 pub use path::{lexical_normal, PathForms};
 pub use place::{describe_place, tool_root};
-pub use policy::{Effective, Grantor, Layer, LayerSource, Policy};
+pub use policy::{Effective, Grantor, Layer, LayerSource, Narrowing, Policy};
 pub use protocol::{
     AgentReason, Answer, Ask, BadCode, BadReason, CauseLine, Deadline, DeadlineTooLong, DecidedBy,
     Denial, Event, EventsDropped, Forget, Forgotten, Hold, Justify, LayerInfo, LayerName,
@@ -63,7 +63,7 @@ pub use protocol::{
 };
 pub use rule::{
     is_exact, Access, Decision, Depth, DomainName, DomainNameError, DomainWidth, FileKind,
-    PathWidth, Rule, RuleError, RuleKey, RulePath, RuleSet, Source, Target,
+    PathWidth, Rule, RuleError, RuleKey, RulePath, RuleSet, Sensitivity, Source, Target,
 };
 pub use rule::{Area, Defaults, Found, OnlyLists, PolicyVerdict, Why};
 pub use rule_file::{

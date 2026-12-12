@@ -4,8 +4,8 @@
 use std::num::NonZeroU16;
 
 use pent_rules::{
-    CauseLine, Class, DecidedBy, Decision, Event, FileKind, LayerName, LayerSource, Outcome,
-    PolicyCause, PolicyVerdict, Request, RuleKey, RulePath, SessionId, Timestamp, WatchEvent, Why,
+    CauseLine, DecidedBy, Decision, Event, FileKind, LayerName, LayerSource, Outcome, PolicyCause,
+    PolicyVerdict, Request, RuleKey, RulePath, SessionId, Timestamp, WatchEvent, Why,
 };
 
 use super::Decider;
@@ -61,8 +61,8 @@ impl Decider {
     /// `None` when no layer of the policy refuses it, or when the flags
     /// refuse it.
     pub(super) fn cause(&self, request: &Request) -> Option<PolicyCause> {
-        let sensitive = matches!(self.class(request), Some(Class::Sensitive(_)));
-        let found = self.policy.verdict(&request.as_access(), sensitive)?;
+        let sensitivity = super::sensitivity_of(self.class(request));
+        let found = self.policy.verdict(&request.as_access(), sensitivity)?;
         if found.verdict != PolicyVerdict::Deny {
             return None;
         }

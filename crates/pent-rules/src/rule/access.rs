@@ -64,6 +64,24 @@ impl FileKind {
     }
 }
 
+/// The class of an access for the allow rules: only an exact allow rule
+/// allows a sensitive access.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sensitivity {
+    /// Each allow rule that covers the access allows it.
+    Normal,
+    /// Only an exact allow rule allows the access.
+    Sensitive,
+}
+
+impl Sensitivity {
+    /// Return true for a sensitive access.
+    #[must_use]
+    pub const fn is_sensitive(self) -> bool {
+        matches!(self, Self::Sensitive)
+    }
+}
+
 /// One access of the program that pent must decide.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Access<'a> {

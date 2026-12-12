@@ -101,6 +101,14 @@ fn a_signed_project_file_narrows_the_workspace() -> TestResult {
     assert!(out.status.success(), "{}", stderr(&out));
     assert_eq!(stdout(&out), "secret\nopen\nnew\nfoo\n", "{}", stderr(&out));
     assert!(stderr(&out).contains("pent ignores"), "{}", stderr(&out));
+    // A file that is not valid and has no signed copy: the run ignores it
+    // and says so (SG-3).
+    let good = fs::read_to_string(&project)?;
+    fs::write(&project, "version = 2\n[files]\nallow.read = [\"~/**\"]\n")?;
+    let out = run()?;
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(stderr(&out).contains("pent ignores"), "{}", stderr(&out));
+    fs::write(&project, good)?;
 
     assert!(env.pent(&["key", "init"])?.status.success());
     let signed = env.pent(&["policy", "sign", "--yes", ws])?;
@@ -260,5 +268,65 @@ fn a_run_waits_for_the_answer_about_a_project_file() -> TestResult {
     // A client says `signed` with no signature: the run checks it and
     // uses the signed copy.
     assert_eq!(answer_with(PolicyChoice::Signed, false)?, "DENIED\nopen\n");
+    Ok(())
+}
+
+/// A `--localhost` port outside the `only` list of a signed project stays
+/// out of the static list of the supervisor: the run cannot reach it. The
+/// same flag reaches the port when no project narrows it.
+#[test]
+fn a_project_only_list_closes_a_localhost_flag() -> TestResult {
+    if !ready("a_project_only_list_closes_a_localhost_flag", &["python3"]) {
+        return Ok(());
+    }
+    let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let port = listener.local_addr()?.port();
+    std::thread::spawn(move || {
+        for mut s in listener.incoming().flatten() {
+            // A fake peer: the test checks what the client reads.
+            let _ = s.write_all(b"HOST");
+        }
+    });
+    let env = TestEnv::new()?;
+    // A question gets the refusal at once (RN-8).
+    env.block_pentd()?;
+    let script = format!(
+        "import socket\nh = socket.socket(); h.settimeout(3)\n\
+         try:\n    h.connect(('127.0.0.1', {port})); print('REACHED', h.recv(16))\n\
+         except OSError as e:\n    print('BLOCKED')\n"
+    );
+    let flag = port.to_string();
+    let run = || {
+        env.pent(&[
+            "run",
+            "-w",
+            "--policy=verified",
+            "--localhost",
+            &flag,
+            "--key",
+            "m",
+            "--",
+            "python3",
+            "-c",
+            &script,
+        ])
+    };
+    let out = run()?;
+    assert!(stdout(&out).contains("REACHED"), "{}", stderr(&out));
+
+    fs::write(
+        env.ws.join(".pent.toml"),
+        "version = 2\n[localhost]\nonly = [1]\n",
+    )?;
+    assert!(env.pent(&["key", "init"])?.status.success());
+    let ws = env.ws.to_str().ok_or("the path is not UTF-8")?;
+    assert!(env.pent(&["policy", "sign", "--yes", ws])?.status.success());
+    let out = run()?;
+    assert!(stdout(&out).contains("BLOCKED"), "{}", stderr(&out));
+    assert!(
+        stderr(&out).contains("narrows --localhost"),
+        "{}",
+        stderr(&out)
+    );
     Ok(())
 }

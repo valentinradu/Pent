@@ -35,7 +35,7 @@ fn name(text: &str) -> DomainName {
 fn domain_verdict(policy: &Policy, domain: &str) -> Option<(PolicyVerdict, LayerSource)> {
     let name = name(domain);
     policy
-        .verdict(&Access::Domain(&name), false)
+        .verdict(&Access::Domain(&name), Sensitivity::Normal)
         .map(|e| (e.verdict, e.layer.source.clone()))
 }
 
@@ -150,7 +150,9 @@ fn a_default_applies_only_where_no_rule_names_the_access() {
         Some((PolicyVerdict::Deny, LayerSource::Global))
     );
     let name = name("b.com");
-    let found = policy.verdict(&Access::Domain(&name), false).unwrap();
+    let found = policy
+        .verdict(&Access::Domain(&name), Sensitivity::Normal)
+        .unwrap();
     assert_eq!(found.why, Why::Default(Area::Network));
 }
 
@@ -169,13 +171,19 @@ fn a_sensitive_access_needs_an_exact_allow_and_ignores_an_allow_default() {
         kind: crate::FileKind::Read,
         path,
     };
-    assert!(policy.verdict(&read(&key), true).is_none());
+    assert!(policy
+        .verdict(&read(&key), Sensitivity::Sensitive)
+        .is_none());
     assert_eq!(
-        policy.verdict(&read(&config), true).map(|e| e.verdict),
+        policy
+            .verdict(&read(&config), Sensitivity::Sensitive)
+            .map(|e| e.verdict),
         Some(PolicyVerdict::Allow)
     );
     assert_eq!(
-        policy.verdict(&read(&key), false).map(|e| e.verdict),
+        policy
+            .verdict(&read(&key), Sensitivity::Normal)
+            .map(|e| e.verdict),
         Some(PolicyVerdict::Allow)
     );
 }

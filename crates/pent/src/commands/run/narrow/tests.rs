@@ -87,3 +87,40 @@ fn no_project_changes_nothing() {
     add_area(&mut areas, Path::new("/tmp/ws"));
     assert_eq!(areas, [PathBuf::from("/srv"), PathBuf::from("/tmp/ws")]);
 }
+
+/// A flag path through a symbolic link is narrowed by the rule on the real
+/// folder: Landlock grants the real directory.
+#[test]
+fn a_flag_path_through_a_link_is_narrowed_by_the_real_folder() {
+    let root = tempfile::tempdir().unwrap();
+    let real = std::fs::canonicalize(root.path()).unwrap().join("real");
+    std::fs::create_dir_all(real.join("app")).unwrap();
+    let link = real.with_file_name("link");
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    let key: pent_rules::RuleKey = "k".parse().unwrap();
+    let app = real.join("app");
+    let body = pent_rules::project_policy(
+        "version = 2\n[files]\ndeny.read = [\"./.env\"]\n",
+        &app,
+        None,
+    )
+    .unwrap();
+    let policy = Policy {
+        user: vec![],
+        narrow: vec![Layer {
+            source: LayerSource::Project(app.clone()),
+            set: body.into_set(key),
+        }],
+    };
+    let through = link.join("app");
+    let mut args = run_args(&[
+        "pent",
+        "run",
+        "--read",
+        through.to_str().unwrap(),
+        "--",
+        "true",
+    ]);
+    narrow_flags(&mut args, &policy, Path::new("/"));
+    assert!(args.read.is_empty(), "{:?}", args.read);
+}
