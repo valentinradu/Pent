@@ -162,6 +162,15 @@ deny.read = ["./.env", "./secrets/**"]
 default = "ask"
 ```
 
+A project policy applies only after you sign it. An agent can edit the
+file, and the change does nothing until you sign it again:
+
+```bash
+pent key init                    # one time: your key in ~/.config/pent/keys
+pent policy sign ~/projects/app  # shows the changes, asks, writes .pent.toml.sig
+pent policy explain              # the policies of this folder, in plain words
+```
+
 To answer from a script, use `pent questions`, then
 `pent allow ID [--width N] [--remember [--here]]` or `pent deny ID`.
 

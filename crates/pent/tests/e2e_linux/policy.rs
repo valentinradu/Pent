@@ -47,13 +47,17 @@ fn the_global_policy_applies_and_a_deny_wins() -> TestResult {
     Ok(())
 }
 
-/// A project file in the workspace refuses a file of the workspace, also
-/// with `-w`, and also a file that a global rule allows. The rest of the
-/// workspace stays readable and writable. A project file that allows stops
-/// the run.
+/// A signed project file in the workspace refuses a file of the
+/// workspace, also with `-w`, and also a file that a global rule allows.
+/// The rest of the workspace stays readable and writable. Without a
+/// signature the run ignores the file. A change with no signature, also a
+/// file that allows, keeps the signed copy, and the run does not stop.
 #[test]
-fn a_project_file_narrows_the_workspace() -> TestResult {
-    if !ready("a_project_file_narrows_the_workspace", &["sh", "cat"]) {
+fn a_signed_project_file_narrows_the_workspace() -> TestResult {
+    if !ready(
+        "a_signed_project_file_narrows_the_workspace",
+        &["sh", "cat"],
+    ) {
         return Ok(());
     }
     let env = TestEnv::new()?;
@@ -69,21 +73,46 @@ fn a_project_file_narrows_the_workspace() -> TestResult {
     let script = "cat secret.txt 2>/dev/null || echo DENIED; cat open.txt; \
                   echo new > new.txt && cat new.txt; cat ~/.foorc 2>/dev/null || echo HIDDEN";
     let run = || env.pent(&["run", "-w", "--key", "m", "--", "sh", "-c", script]);
+    let ws = env.ws.to_str().ok_or("the path is not UTF-8")?;
+
+    // No signature: the run ignores the file.
     let out = run()?;
     assert!(out.status.success(), "{}", stderr(&out));
-    assert_eq!(
-        stdout(&out),
-        "DENIED\nopen\nnew\nHIDDEN\n",
-        "{}",
-        stderr(&out)
-    );
+    assert_eq!(stdout(&out), "secret\nopen\nnew\nfoo\n", "{}", stderr(&out));
+    assert!(stderr(&out).contains("pent ignores"), "{}", stderr(&out));
+
+    assert!(env.pent(&["key", "init"])?.status.success());
+    let signed = env.pent(&["policy", "sign", "--yes", ws])?;
+    assert!(signed.status.success(), "{}", stderr(&signed));
+    let narrowed = "DENIED\nopen\nnew\nHIDDEN\n";
+    let out = run()?;
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(stdout(&out), narrowed, "{}", stderr(&out));
     assert!(stderr(&out).contains("a project policy narrows the workspace"));
 
-    fs::write(&project, "version = 2\n[files]\nallow.read = [\"~/**\"]\n")?;
+    // A program removes the deny, or writes a file that allows: the run
+    // keeps the signed copy.
+    for text in [
+        "version = 2\n",
+        "version = 2\n[files]\nallow.read = [\"~/**\"]\n",
+    ] {
+        fs::write(&project, text)?;
+        let out = run()?;
+        assert!(out.status.success(), "{}", stderr(&out));
+        assert_eq!(stdout(&out), narrowed, "{}", stderr(&out));
+        assert!(
+            stderr(&out).contains("last signed copy"),
+            "{}",
+            stderr(&out)
+        );
+        assert!(!env.pent(&["policy", "verify", ws])?.status.success());
+    }
+    fs::remove_file(&project)?;
     let out = run()?;
-    assert!(!out.status.success());
-    let err = stderr(&out);
-    assert!(err.contains("cannot allow"), "{err}");
-    assert!(err.contains(&project.display().to_string()), "{err}");
+    assert_eq!(stdout(&out), narrowed, "{}", stderr(&out));
+    // The user forgets the copy on purpose.
+    assert!(env.pent(&["policy", "forget", ws])?.status.success());
+    let out = run()?;
+    assert_eq!(stdout(&out), "secret\nopen\nnew\nfoo\n", "{}", stderr(&out));
     Ok(())
 }

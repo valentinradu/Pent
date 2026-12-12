@@ -66,7 +66,7 @@ Commits `fb5f418` to the removal of the old keys, on `next`.
   line: "a project file cannot allow".
 - **`./` paths** are relative to the folder of the file.
 
-### 4. The signatures
+### 4. The signatures (done)
 
 - **The format:** an SSH signature (`sshsig`), with Ed25519 and the
   namespace `pent-policy`. This is the format of `ssh-keygen -Y sign`, so

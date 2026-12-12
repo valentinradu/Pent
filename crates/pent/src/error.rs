@@ -34,5 +34,14 @@ pub(crate) enum CliError {
     },
 
     #[error("{0}")]
+    Sign(#[from] pent_settings::sign::SignError),
+
+    #[error("{} has no valid signature: {problem}", path.display())]
+    NotSigned {
+        path: std::path::PathBuf,
+        problem: String,
+    },
+
+    #[error("{0}")]
     Other(String),
 }

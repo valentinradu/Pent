@@ -47,6 +47,8 @@ async fn dispatch(cli: Cli) -> Result<(), CliError> {
         Command::Monitor => monitor::monitor().await,
         Command::Denials(args) => commands::answer::denials(&args).await,
         Command::Rules(args) => commands::rules::rules(&args).await,
+        Command::Key(args) => commands::policy::key(&args),
+        Command::Policy(args) => commands::policy::policy(&args, &cwd),
     }
 }
 

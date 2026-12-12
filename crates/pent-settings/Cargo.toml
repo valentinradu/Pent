@@ -13,6 +13,7 @@ thiserror = { workspace = true }
 toml = "0.8"
 dirs = "5"
 pent-rules = { path = "../pent-rules" }
+ssh-key = { version = "0.7", default-features = false, features = ["std", "ed25519", "getrandom"] }
 
 [dev-dependencies]
 tempfile = { workspace = true }

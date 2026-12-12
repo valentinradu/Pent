@@ -34,6 +34,7 @@ pub use network::NetworkMode;
 pub use notify::{EmptyNotifyCommand, NotifyCommand, NotifySettings};
 pub use paths::{child_home, expand_and_join, RwGlobError, SandboxPaths};
 pub use runtime::{current_uid, RuntimeDir, RuntimeDirError, HIDDEN_ROOTS};
+pub use store::sign;
 pub use store::{
     load_global_policy, load_project_policy, project_dirs, ForgetRules, LinksError, PentDirs,
     ProfileLinks, ProjectPolicy, RuleStore, StoreError,

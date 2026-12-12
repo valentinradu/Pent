@@ -18,6 +18,7 @@ mod links;
 mod pent_dirs;
 mod policy;
 mod project;
+pub mod sign;
 
 pub use links::{LinksError, ProfileLinks};
 pub use pent_dirs::PentDirs;

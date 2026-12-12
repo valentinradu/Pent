@@ -351,6 +351,13 @@ command = ["sh", "-c", "notify-send -A open=Open pent \"$PENT_PENDING programs n
   the file. When a project narrows the workspace or a flag, that width
   leaves the static grants, and FUSE and the chain decide each access
   there.
+- **A signature is the sign-off of a human.** A project policy applies
+  only with an SSH signature (namespace `pent-policy`) of a key in
+  `~/.config/pent/allowed_signers`, over the folder, the time and the
+  exact file. `pent key init` makes the key, and `pent policy sign` signs
+  after it shows the changes. An agent can edit `.pent.toml`; the change
+  does nothing until the human signs it. Until then, a run uses the last
+  signed copy, and pent refuses an older signature for the folder.
 - **Profiles** are named sets of rules in `~/.local/state/pent/profiles/`.
   `pent rules profile save NAME --from KEY [N...]` copies rules into a
   profile, and `pent rules profile use NAME KEY` links a key to it. At the

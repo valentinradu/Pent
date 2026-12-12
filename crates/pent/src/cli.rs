@@ -45,6 +45,57 @@ pub(crate) enum Command {
     Denials(DenialsArgs),
     /// List, show or forget the rules, and save and use profiles
     Rules(RulesArgs),
+    /// Make the key that signs the project policies
+    Key(KeyArgs),
+    /// Sign, verify or explain the project policy of a folder (.pent.toml)
+    Policy(PolicyArgs),
+}
+
+#[derive(Args)]
+pub(crate) struct KeyArgs {
+    #[command(subcommand)]
+    pub subcommand: KeySubcommand,
+}
+
+#[derive(Subcommand)]
+pub(crate) enum KeySubcommand {
+    /// Make ~/.config/pent/keys/id_ed25519 and trust it in
+    /// ~/.config/pent/allowed_signers
+    Init,
+}
+
+#[derive(Args)]
+pub(crate) struct PolicyArgs {
+    #[command(subcommand)]
+    pub subcommand: PolicySubcommand,
+}
+
+#[derive(Subcommand)]
+pub(crate) enum PolicySubcommand {
+    /// Show the policy and its changes, and sign it after a confirmation
+    Sign {
+        /// The folder of .pent.toml (default: the working directory)
+        dir: Option<PathBuf>,
+        /// Sign with no confirmation
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Check the signature of the policy and its time
+    Verify {
+        /// The folder of .pent.toml (default: the working directory)
+        dir: Option<PathBuf>,
+    },
+    /// Forget the last signed copy of the policy of a folder, so a run no
+    /// longer applies it when the file is missing or changed
+    Forget {
+        /// The folder of .pent.toml (default: the working directory)
+        dir: Option<PathBuf>,
+    },
+    /// Show the project policies of a folder in plain words
+    Explain {
+        /// The folder (default: the working directory)
+        dir: Option<PathBuf>,
+    },
 }
 
 #[derive(Args)]

@@ -15,6 +15,13 @@ has the rule model and the rule files.
 - `crates/pent-rules/src/rule_file/project.rs`: the project policy file.
 - `crates/pent-settings/src/store/project.rs`: the read of the project
   policies of a workspace.
+- `crates/pent-settings/src/store/sign.rs` and its modules: the key, the
+  allowed signers, the signatures and the state of the projects.
+- `crates/pent-rules/src/policy/explain.rs`: a policy in plain words and
+  its changes.
+- `crates/pent/src/commands/policy.rs`: `pent key init` and `pent policy`.
+- `crates/pent/src/commands/run/projects.rs`: the trust of each project
+  layer of a run.
 - `crates/pent/src/commands/rules.rs` (`global_layer`),
   `crates/pent/src/commands/decide.rs`, `crates/pent/src/commands/run/start.rs`
   (`project_layers`) and `crates/pent/src/commands/run/narrow.rs`: the
@@ -38,7 +45,8 @@ cargo test -p pent-rules policy
 cargo test -p pent-rules rule_file
 cargo test -p pent-settings policy
 cargo test -p pent --bin pent rules::tests decide::tests
-cargo test -p pent-settings project
+cargo test -p pent-settings project sign
+cargo test -p pent-rules explain
 cargo test -p pent --bin pent narrow
 cargo test -p pent --test e2e_linux policy
 ```
@@ -69,6 +77,17 @@ cargo test -p pent --test e2e_linux policy
 | PJ-3 | A path of a project file can start with `./`: the folder of the file. The result has the checks of a rule path, so `./../x` is an error. | `a_project_file_narrows_with_paths_in_its_folder`, `a_project_file_cannot_allow` |
 | PJ-4 | A project layer that narrows a flag (`--read`, `--write`, `--execute`, `--allow`, `--unix-socket`, `--localhost`) or the workspace of `-w` keeps that width out of the static grants, and pent warns. The flag still applies in the chain, so the chain decides each access there, and the project deny wins. FUSE serves a narrowed workspace: pent adds it to the FUSE areas when no area holds it. | `run::narrow::tests::a_flag_that_a_project_narrows_leaves_the_static_lists`, `no_project_changes_nothing`, `a_project_file_narrows_the_workspace` (it fails when the workspace stays in the base) |
 
+## The signatures
+
+| ID | Property | Test |
+|---|---|---|
+| SG-1 | A project layer applies only with a valid signature of a key in `~/.config/pent/allowed_signers`. The signature is an SSH signature (`sshsig`, Ed25519) with the namespace `pent-policy`, over a header with the absolute folder and the time, and the exact bytes of `.pent.toml`. A changed byte, another folder, another time, another key and another namespace are refused. | `store::sign::tests::a_changed_byte_another_folder_or_another_key_is_refused`, `a_signer_of_another_namespace_is_skipped` |
+| SG-2 | Pent refuses a signature that is older than the newest valid signature that it saw for the folder, so a program cannot put back an old signed version. A signature at a time before the last one (a clock that goes back) gets the time of the last one. | `an_older_signature_is_refused_and_the_copy_stays` |
+| SG-3 | Pent keeps a copy of the last verified content of each folder in its state directory. When the file changes, when its signature is missing or not valid, when the file is missing, and when it is not a valid policy, a run uses that copy and says so. With no copy, the run ignores the file and says so. Thus a change of the file never removes a signed restriction and never stops a run. Only `pent policy forget` removes a copy. | `a_missing_signature_keeps_the_verified_copy`, `a_signed_project_file_narrows_the_workspace` |
+| SG-4 | `ssh-keygen -Y verify` accepts the signature of pent for the same signed text, so a human can check a signature without pent. The test skips when `ssh-keygen` is absent. | `ssh_keygen_accepts_the_signature_of_pent` |
+| SG-5 | `pent key init` makes an Ed25519 key in `~/.config/pent/keys/id_ed25519` with the mode `0600` and adds its public key to the allowed signers. It never writes over a key. The config and the state directory of pent are in the pent class (CL-1 in [rules.md](rules.md)), so a program in the sandbox cannot read the key, change the signers or change the copies. Pent never signs with a key of `ssh-agent`. | `a_signature_survives_its_file_and_names_its_signer`, `class::tests::classes::the_files_of_pent_are_in_the_pent_class_for_each_kind` |
+| SG-6 | `pent policy sign` shows the policy in plain words and each change since the last signed copy. A change that gives more than before is marked "REMOVES a restriction". It signs only after a confirmation on a terminal, or with `--yes`. | `policy::explain::tests::a_policy_reads_as_plain_words`, `a_change_that_gives_more_is_marked` |
+
 ## The limits
 
 - **The flags win over the global layer.** A flag of `pent run` allows
@@ -77,5 +96,7 @@ cargo test -p pent --test e2e_linux policy
 - **A narrowed workspace is slower.** FUSE serves each access of the
   workspace and the chain decides it, so a build in such a workspace is
   slower than in the base.
-- **No signature yet.** Each project file applies when it is valid. It can
-  only narrow, so a program that writes one can only refuse more.
+- **A move of a project** needs a new signature: the folder is in the
+  signed text.
+- **A new machine** has no state: it accepts each valid signature of a
+  trusted key once, also an old one.

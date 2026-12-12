@@ -10,6 +10,8 @@
 
 use std::path::PathBuf;
 
+pub mod explain;
+
 use crate::rule::{Access, Decision, Found, PolicyVerdict, Rule, RuleSet, Target, Why};
 
 /// Where the rules of a layer come from.

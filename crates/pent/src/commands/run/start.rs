@@ -86,7 +86,7 @@ pub(super) fn start(args: &RunArgs, cwd: &Path) -> Result<Start, CliError> {
         .workspace
         .as_deref()
         .map(|dir| pent_settings::expand_and_join(dir, cwd));
-    let projects = project_layers(&key, rule_workspace.as_ref())?;
+    let projects = super::projects::project_layers(&key, rule_workspace.as_ref())?;
     let decider = std::sync::Arc::new(
         make_decider(
             args,
@@ -232,42 +232,6 @@ pub(super) fn resolve_workspace(dir: &Path, cwd: &Path) -> Result<PathBuf, CliEr
         )));
     }
     Ok(real)
-}
-
-/// The project layers of a run in `workspace`: the `.pent.toml` of the
-/// workspace and of each parent folder below the home directory
-/// (`docs/design/pent.md`, section 12). Each can only narrow.
-///
-/// # Errors
-/// Returns an error when a file is not valid: a run does not start with a
-/// policy that pent cannot read.
-fn project_layers(
-    key: &pent_rules::RuleKey,
-    workspace: Option<&pent_rules::RulePath>,
-) -> Result<Vec<pent_rules::Layer>, CliError> {
-    let Some(workspace) = workspace else {
-        return Ok(Vec::new());
-    };
-    let home = dirs::home_dir();
-    let mut layers = Vec::new();
-    for dir in pent_settings::project_dirs(workspace.as_path(), home.as_deref()) {
-        let Some(project) = pent_settings::load_project_policy(&dir, home.as_deref())? else {
-            continue;
-        };
-        ui::status(
-            "project",
-            format!(
-                "{}: {}",
-                pent_rules::safe(&dir.join(pent_rules::PROJECT_FILE).display().to_string()),
-                crate::commands::rules::count_text(project.body.rules.len())
-            ),
-        );
-        layers.push(pent_rules::Layer {
-            source: pent_rules::LayerSource::Project(dir),
-            set: project.body.into_set(key.clone()),
-        });
-    }
-    Ok(layers)
 }
 
 /// The global policy of the user, or an empty policy when the file is

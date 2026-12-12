@@ -9,6 +9,7 @@ mod denied;
 mod narrow;
 mod network;
 mod paths;
+mod projects;
 mod start;
 
 use std::path::PathBuf;
