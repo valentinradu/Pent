@@ -57,12 +57,14 @@ use crate::rule::{RuleError, RuleKey, RuleSet};
 
 mod date;
 mod global;
+mod project;
 mod read;
 mod text;
 mod write;
 
 pub use date::format_date;
 pub use global::{GlobalPolicy, PolicyBody};
+pub use project::{project_policy, PROJECT_FILE};
 
 /// The version of the format that this code reads and writes.
 const VERSION: i64 = 2;
@@ -128,6 +130,10 @@ pub enum Problem {
     /// A path is not UTF-8, so a TOML string cannot hold it.
     #[error("the path is not UTF-8, so the file cannot hold it")]
     NotUtf8,
+    /// A project file has a key that allows: an `allow` list or a default
+    /// of `allow`.
+    #[error("a project file cannot allow; it can only deny, ask or filter with only")]
+    ProjectAllows,
     /// A table holds a value where pent must add a table, or the reverse.
     #[error("pent cannot add a line here: the key has another type")]
     Conflict,

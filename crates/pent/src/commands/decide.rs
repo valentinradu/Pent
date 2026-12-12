@@ -215,6 +215,12 @@ impl Decider {
         &self.key
     }
 
+    /// The chain with the project layers `layers`: each can only narrow.
+    pub(crate) fn with_projects(mut self, layers: Vec<Layer>) -> Self {
+        self.policy.narrow = layers;
+        self
+    }
+
     /// The layers of the run.
     pub(crate) const fn policy(&self) -> &Policy {
         &self.policy

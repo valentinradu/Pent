@@ -6,6 +6,7 @@
 //! each decision that it sees, so `pent denials` shows the refusals of the
 //! run.
 mod denied;
+mod narrow;
 mod network;
 mod paths;
 mod start;
@@ -53,16 +54,29 @@ struct RunEvents {
     stop: ForwardStop,
 }
 
-pub(crate) async fn run(args: RunArgs, cwd: PathBuf) -> Result<(), CliError> {
+pub(crate) async fn run(mut args: RunArgs, cwd: PathBuf) -> Result<(), CliError> {
     // ── Rules ────────────────────────────────────────────────────────────────
-    let start = start(&args, &cwd)?;
+    let mut start = start(&args, &cwd)?;
     // The sandbox gets the same list of FUSE areas as the warnings, with the
     // home directory of its environment, so the warnings and the areas agree.
-    let areas = if args.no_sandbox {
+    let mut areas = if args.no_sandbox {
         Vec::new()
     } else {
         pent_sandbox::default_fuse_areas(start.run_home.as_deref())
     };
+    // A flag or a workspace that a project narrows stays out of the static
+    // grants: the chain decides each access there (`narrow`).
+    narrow::narrow_flags(&mut args, start.decider.policy(), &cwd);
+    if let Some(dir) = start
+        .workspace
+        .take_if(|dir| !args.no_sandbox && narrow::workspace_narrowed(start.decider.policy(), dir))
+    {
+        ui::warn(format!(
+            "a project policy narrows the workspace {}; pent decides each access there",
+            pent_rules::safe(&dir.display().to_string())
+        ));
+        narrow::add_area(&mut areas, &dir);
+    }
     warn_held_back(&start.grants.held_back, &areas);
     let paths = static_paths(&start.grants, &args, start.agent.is_some(), &cwd)?;
 

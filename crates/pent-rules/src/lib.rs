@@ -65,7 +65,8 @@ pub use rule::{
 };
 pub use rule::{Area, Defaults, Found, OnlyLists, PolicyVerdict, Why};
 pub use rule_file::{
-    format_date, GlobalPolicy, PolicyBody, Problem as RuleFileProblem, RuleFileError,
+    format_date, project_policy, GlobalPolicy, PolicyBody, Problem as RuleFileProblem,
+    RuleFileError, PROJECT_FILE,
 };
 pub use text::{is_format_char, is_unsafe_char, safe};
 

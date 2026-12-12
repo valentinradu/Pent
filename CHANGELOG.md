@@ -16,6 +16,9 @@ Pent is below 1.0, so a minor version can break what you have.
   names. A default of `allow` never allows a sensitive access.
 - **`only` lists** for `network`, `localhost` and `sockets`: an access
   outside the list is a deny.
+- **Project policies:** `.pent.toml` in the workspace or in a parent
+  folder. It can only narrow: `deny`, `only` and a `default` of `ask` or
+  `deny`. `./` is the folder of the file.
 
 ### Removed
 

@@ -148,6 +148,20 @@ deny.all = ["~/.aws/**", "~/.ssh/**"]
 only = ["*.crates.io", "static.rust-lang.org", "github.com"]
 ```
 
+A project can add its own limits in `.pent.toml` at its root. This file
+can only narrow: it denies, asks or filters, and it never allows.
+
+```toml
+# ~/projects/app/.pent.toml
+version = 2
+
+[files]
+deny.read = ["./.env", "./secrets/**"]
+
+[network]
+default = "ask"
+```
+
 To answer from a script, use `pent questions`, then
 `pent allow ID [--width N] [--remember [--here]]` or `pent deny ID`.
 

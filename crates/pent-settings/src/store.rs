@@ -17,10 +17,12 @@ mod file;
 mod links;
 mod pent_dirs;
 mod policy;
+mod project;
 
 pub use links::{LinksError, ProfileLinks};
 pub use pent_dirs::PentDirs;
 pub use policy::load_global_policy;
+pub use project::{load_project_policy, project_dirs, ProjectPolicy};
 
 use std::path::PathBuf;
 

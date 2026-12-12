@@ -146,5 +146,6 @@ fn each_kind() -> RuleSet {
 }
 
 mod global;
+mod project;
 mod read;
 mod update;

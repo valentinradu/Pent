@@ -345,6 +345,12 @@ command = ["sh", "-c", "notify-send -A open=Open pent \"$PENT_PENDING programs n
   format, with a section `[default]` for each program and `[program.KEY]`
   for one program. Only the user writes it. It joins the remembered
   answers in the global layer of a run (section 7).
+- **A project policy** is `.pent.toml` in the workspace or in a parent
+  folder below the home directory. It can only narrow: `deny`, `only`, and
+  a `default` of `ask` or `deny`. A path can start with `./`, the folder of
+  the file. When a project narrows the workspace or a flag, that width
+  leaves the static grants, and FUSE and the chain decide each access
+  there.
 - **Profiles** are named sets of rules in `~/.local/state/pent/profiles/`.
   `pent rules profile save NAME --from KEY [N...]` copies rules into a
   profile, and `pent rules profile use NAME KEY` links a key to it. At the

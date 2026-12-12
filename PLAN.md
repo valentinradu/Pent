@@ -56,7 +56,7 @@ Commits `fb5f418` to the removal of the old keys, on `next`.
 - The tests: a table of layers with the expected verdicts. A project can
   never change ask or deny to allow.
 
-### 3. The project file
+### 3. The project file (done)
 
 - **Where pent looks:** `.pent.toml` at the root of the workspace, and in
   each parent folder up to the home directory. Each file only narrows, so

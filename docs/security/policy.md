@@ -12,8 +12,13 @@ has the rule model and the rule files.
 - `crates/pent-rules/src/rule_file/global.rs`: the global policy file.
 - `crates/pent-settings/src/store/policy.rs`: the read of the global
   policy.
-- `crates/pent/src/commands/rules.rs` (`global_layer`) and
-  `crates/pent/src/commands/decide.rs`: the layers of a run.
+- `crates/pent-rules/src/rule_file/project.rs`: the project policy file.
+- `crates/pent-settings/src/store/project.rs`: the read of the project
+  policies of a workspace.
+- `crates/pent/src/commands/rules.rs` (`global_layer`),
+  `crates/pent/src/commands/decide.rs`, `crates/pent/src/commands/run/start.rs`
+  (`project_layers`) and `crates/pent/src/commands/run/narrow.rs`: the
+  layers of a run.
 
 ## Threat model
 
@@ -33,6 +38,8 @@ cargo test -p pent-rules policy
 cargo test -p pent-rules rule_file
 cargo test -p pent-settings policy
 cargo test -p pent --bin pent rules::tests decide::tests
+cargo test -p pent-settings project
+cargo test -p pent --bin pent narrow
 cargo test -p pent --test e2e_linux policy
 ```
 
@@ -53,10 +60,22 @@ cargo test -p pent --test e2e_linux policy
 | GP-2 | The global layer of a run of a key holds the rules of the key and of its profiles, then the rules of `[program.KEY]`, then the rules of `[default]`, each when it holds in the workspace of the run. A default and an `only` list come from the first of these sources that has one for the area. | `rules::tests::the_global_layer_adds_the_policy_after_the_rules_of_the_key`, `the_global_policy_applies_and_a_deny_wins` |
 | GP-3 | An `only` list is valid only for `network`, `localhost` and `sockets`, and only at the top of a section, not in a workspace section. An update of a rule file by pentd keeps each `only` list and its comments. | `rule_file::tests::read::an_only_list_is_read_at_the_top_of_its_area`, `rule_file::tests::update::an_update_keeps_an_only_list_and_writes_a_new_one` |
 
+## The project policies
+
+| ID | Property | Test |
+|---|---|---|
+| PJ-1 | Pent looks for `.pent.toml` in the workspace of the run and in each parent folder below the home directory. A workspace outside the home directory gets only its own folder. Pent reads each file as a rule file: no link, only a regular file, at most 4 MiB. | `store::project::tests::pent_looks_in_the_workspace_and_its_parents_below_home`, `a_project_policy_is_read_and_a_link_is_refused` |
+| PJ-2 | A project file can only narrow. An area has only `deny`, `only` and a `default` of `ask` or `deny`. An `allow` list, a default of `allow`, a workspace section and an unknown key are errors that name the place, and the run stops: "a project file cannot allow". | `rule_file::tests::project::a_project_file_cannot_allow`, `a_project_file_narrows_the_workspace` |
+| PJ-3 | A path of a project file can start with `./`: the folder of the file. The result has the checks of a rule path, so `./../x` is an error. | `a_project_file_narrows_with_paths_in_its_folder`, `a_project_file_cannot_allow` |
+| PJ-4 | A project layer that narrows a flag (`--read`, `--write`, `--execute`, `--allow`, `--unix-socket`, `--localhost`) or the workspace of `-w` keeps that width out of the static grants, and pent warns. The flag still applies in the chain, so the chain decides each access there, and the project deny wins. FUSE serves a narrowed workspace: pent adds it to the FUSE areas when no area holds it. | `run::narrow::tests::a_flag_that_a_project_narrows_leaves_the_static_lists`, `no_project_changes_nothing`, `a_project_file_narrows_the_workspace` (it fails when the workspace stays in the base) |
+
 ## The limits
 
 - **The flags win over the global layer.** A flag of `pent run` allows
   also an access that the global policy refuses: the user gave the flag
   for this run.
-- **No project layer yet.** The code has the type of a project layer,
-  but no run reads a project file yet.
+- **A narrowed workspace is slower.** FUSE serves each access of the
+  workspace and the chain decides it, so a build in such a workspace is
+  slower than in the base.
+- **No signature yet.** Each project file applies when it is valid. It can
+  only narrow, so a program that writes one can only refuse more.
