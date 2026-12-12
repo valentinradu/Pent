@@ -11,8 +11,8 @@ protocol of `agent.sock`.
   messages `Hold`, `Ask`,
   `Question`, `Answer`, `Verdict`, `Watch`, `Rejected`, `Event`,
   `Questions`, `Denials`, `Denial`, `Forget`, `Forgotten`, `End`,
-  `Session`, `EventsDropped`, `Gone`, `AgentDeny` and `Skip`, and the JSON
-  lines codec. `Rejected` names
+  `Session`, `EventsDropped`, `Gone`, `AgentDeny`, `Skip`, `PolicyAsk`,
+  `PolicyQuestion` and `PolicyAnswer`, and the JSON lines codec. `Rejected` names
   one of ten reasons: `unknown_question`, `bad_width`, `not_human`,
   `not_permitted`, `too_long`, `too_many`, `rule_not_kept`,
   `unknown_session`, `rules_not_written` and `no_answer`. An `Event` has
@@ -52,7 +52,7 @@ devkit fuzz protocol_line 150
 
 | ID | Property | Test |
 |---|---|---|
-| PR-1 | Each message is one frame on one line, `{"v":4,"msg":...}`. The encoder escapes a newline in a string, so a field cannot start a second message. A line with a newline before its end is an error. | `protocol::tests::codec::each_message_survives_a_round_trip_on_one_line`, `a_long_line_or_an_inner_newline_is_refused` |
+| PR-1 | Each message is one frame on one line, `{"v":5,"msg":...}`. The encoder escapes a newline in a string, so a field cannot start a second message. A line with a newline before its end is an error. | `protocol::tests::codec::each_message_survives_a_round_trip_on_one_line`, `a_long_line_or_an_inner_newline_is_refused` |
 | PR-2 | The decoder reads only the version first. A frame of another version gives the version error, also when its message is unknown, when the frame has a new field, and when it has no `msg`. `PROTOCOL_VERSION` is 4. Each change of a message increases it. Pent keeps no compatibility with another version: each message refuses an unknown field, so two pents of different versions get the clear version error, not a JSON error. `agent.sock` has its own `AGENT_PROTOCOL_VERSION` 1, with the same rule. On a line that it cannot decode, `pent run` closes the connection, and the client names a version difference as one possible cause. | `the_version_comes_before_the_frame_and_the_message`, `agent::tests::no_message_of_pentd_decodes_as_a_request_of_the_agent` |
 | PR-3 | A line has at most 64 KiB (`MAX_LINE_LEN`), in the decoder and in the encoder. | `a_long_line_or_an_inner_newline_is_refused` |
 | PR-4 | The decoder checks each value with the type of the rules: a path is absolute, has no `..` component and no NUL byte, a key is a safe file name, a port is not 0, and a wildcard does not cover a public suffix. | `a_line_with_a_bad_value_is_refused` |

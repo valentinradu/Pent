@@ -106,7 +106,7 @@ Commits `fb5f418` to the removal of the old keys, on `next`.
   - pent and `ssh-keygen -Y verify` accept the same signature (the test
     skips when `ssh-keygen` is absent).
 
-### 5. The approval at the start of a run
+### 5. The approval at the start of a run (done)
 
 - **When the project file has no valid signature,** `pent run` waits at
   its start, and pentd queues a question of a new kind: "project policy".

@@ -298,6 +298,12 @@ pub(crate) struct RunArgs {
     #[arg(long = "env", value_name = "KEY[=VALUE]")]
     pub env: Vec<String>,
 
+    /// What the run does with a project policy (.pent.toml) with no valid
+    /// signature: `ask` waits for an answer in `pent monitor`, and
+    /// `verified` uses the last signed copy and asks nothing
+    #[arg(long, value_enum, default_value = "ask")]
+    pub policy: PolicyModeArg,
+
     /// Disable filesystem sandbox (no Landlock, no FUSE).
     /// Network isolation is preserved unless --network unrestricted is also set.
     #[arg(long)]
@@ -306,6 +312,14 @@ pub(crate) struct RunArgs {
     /// Command and arguments to run inside the sandbox
     #[arg(trailing_var_arg = true, required = true, value_name = "COMMAND")]
     pub command: Vec<String>,
+}
+
+#[derive(ValueEnum, Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum PolicyModeArg {
+    /// Ask the human in `pent monitor`.
+    Ask,
+    /// Use the last signed copy.
+    Verified,
 }
 
 #[derive(ValueEnum, Clone, Copy, PartialEq, Eq)]

@@ -49,7 +49,7 @@ impl Model {
     }
 
     /// Return true if the last change came less than [`SETTLE_TIME`] ago.
-    fn changed_recently(&self) -> bool {
+    pub(super) fn changed_recently(&self) -> bool {
         self.changed_at
             .is_some_and(|at| self.now().saturating_duration_since(at) < SETTLE_TIME)
     }

@@ -115,7 +115,7 @@ each message of `pentd.sock` (the cause `base`, the operation `list`,
 `hostname` and `domain_filter` with `DomainName` and `DomainWidth`;
 `rule_file` with the field `workspace` and the scope `remember_here`.
 
-The protocol is now version 4, with fewer messages, and the rule file is
+The protocol is now version 5, with the question about a project policy, and the rule file is
 now version 2, with lists in sections. No long run has read this code yet.
 
 ### The earlier runs

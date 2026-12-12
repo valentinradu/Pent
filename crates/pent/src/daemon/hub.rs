@@ -5,8 +5,8 @@
 //!
 //! | Role | May send | Gets |
 //! |---|---|---|
-//! | session (`Hold::Run`) | `Ask`, `Event` | `Question` (with its number), `Verdict` |
-//! | client (no hold) | `Answer`, `Watch`, `Questions`, `Denials`, `Forget` | `Verdict` for its answer, the replies, `Rejected` |
+//! | session (`Hold::Run`) | `Ask`, `Event`, `PolicyAsk` | `Question` (with its number), `Verdict`, `PolicyQuestion`, `PolicyAnswer` |
+//! | client (no hold) | `Answer`, `PolicyAnswer`, `Watch`, `Questions`, `Denials`, `Forget` | `Verdict` for its answer, the replies, `Rejected` |
 //!
 //! A session cannot answer, watch, read the questions or the refusals, or
 //! forget a rule, so a bug in `pent run` cannot allow its own access or mix
@@ -29,6 +29,7 @@
 
 mod answer;
 mod outbox;
+mod policy;
 mod session;
 mod watchers;
 
@@ -85,6 +86,8 @@ struct State {
     pending: Vec<String>,
     /// The events above [`MAX_PENDING`](watchers::MAX_PENDING) since the last flush.
     pending_lost: u64,
+    /// The open questions about project policies.
+    policies: HashMap<pent_rules::QuestionId, pent_rules::PolicyQuestion>,
 }
 
 impl State {
@@ -164,6 +167,7 @@ impl Hub {
                 watchers: Vec::new(),
                 pending: Vec::new(),
                 pending_lost: 0,
+                policies: HashMap::new(),
             }),
             activity: watch::Sender::new(Activity::default()),
             rules,
@@ -194,9 +198,11 @@ impl Hub {
         self.new_questions.subscribe()
     }
 
-    /// The number of open questions.
+    /// The number of open questions, also the questions about project
+    /// policies.
     pub(crate) fn open_questions(&self) -> usize {
-        self.lock().queue.len()
+        let state = self.lock();
+        state.queue.len().saturating_add(state.policies.len())
     }
 
     /// The lock of the state. A panic in another task cannot leave the
@@ -276,6 +282,20 @@ impl Hub {
                 };
                 self.skip(*session, outbox, skip);
             }
+            Message::PolicyAsk(ask) => {
+                let Role::Session { id, key, .. } = role else {
+                    reject(outbox, None, RejectReason::NotPermitted);
+                    return;
+                };
+                self.policy_ask(*id, key, outbox, ask);
+            }
+            Message::PolicyAnswer(answer) => {
+                if is_session {
+                    reject(outbox, Some(answer.id), RejectReason::NotPermitted);
+                    return;
+                }
+                self.policy_answer(outbox, answer);
+            }
             other => tracing::debug!("pentd does not take {other:?} from a client"),
         }
     }
@@ -289,6 +309,7 @@ impl Hub {
             let now = std::time::Instant::now();
             state.sessions.remove(&id);
             state.queue.end_session(id, now);
+            policy::end_policies(&mut state, id);
             // The watchers get the last events of the run before its end.
             flush(&mut state);
             let info = state.denials.info(id);

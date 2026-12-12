@@ -171,6 +171,12 @@ pent policy sign ~/projects/app  # shows the changes, asks, writes .pent.toml.si
 pent policy explain              # the policies of this folder, in plain words
 ```
 
+When a `.pent.toml` has no valid signature, `pent run` waits at its start,
+and `pent monitor` shows the policy and its changes. Press `S` to sign it,
+or `d` to run with the last signed copy. A change that removes a
+restriction is red. `pent run --policy=verified` asks nothing and uses the
+last signed copy.
+
 To answer from a script, use `pent questions`, then
 `pent allow ID [--width N] [--remember [--here]]` or `pent deny ID`.
 

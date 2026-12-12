@@ -15,6 +15,7 @@ use super::*;
 mod agent;
 mod answers;
 mod classes;
+mod policy;
 mod watchers;
 
 /// The messages of each batch that waits in `rx`.

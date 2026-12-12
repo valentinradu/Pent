@@ -86,9 +86,29 @@ pub(crate) struct Queue {
     index: HashMap<(SessionId, Request), QuestionId>,
     /// The number of open questions of each session.
     per_session: HashMap<SessionId, usize>,
+    /// The numbers of the open questions about project policies, which the
+    /// hub keeps. A new question never takes one of them.
+    reserved: std::collections::HashSet<QuestionId>,
 }
 
 impl Queue {
+    /// Take a new number for a question that the queue does not keep (a
+    /// question about a project policy). Give it back with
+    /// [`Queue::release`].
+    pub(crate) fn reserve(&mut self) -> QuestionId {
+        let id = QuestionId(random::fresh(|v| {
+            let id = QuestionId(v);
+            self.seq_of.contains_key(&id) || self.reserved.contains(&id)
+        }));
+        self.reserved.insert(id);
+        id
+    }
+
+    /// Give back a number of [`Queue::reserve`].
+    pub(crate) fn release(&mut self, id: QuestionId) {
+        self.reserved.remove(&id);
+    }
+
     /// Add the question `ask` of `session`, with the key of that session.
     /// pentd gives the session and the key, so the values in `ask` do not
     /// count. Returns the question and what changed. The same access of the
@@ -123,7 +143,10 @@ impl Queue {
             return Err(RejectReason::TooMany);
         }
         *count = count.saturating_add(1);
-        let id = QuestionId(random::fresh(|v| self.seq_of.contains_key(&QuestionId(v))));
+        let id = QuestionId(random::fresh(|v| {
+            let id = QuestionId(v);
+            self.seq_of.contains_key(&id) || self.reserved.contains(&id)
+        }));
         let seq = self.next_seq;
         self.next_seq = self.next_seq.saturating_add(1);
         self.seq_of.insert(id, seq);

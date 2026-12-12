@@ -5,7 +5,9 @@ use std::collections::{HashMap, VecDeque};
 
 use pent_rules::{AgentFailure, Message, QuestionId, Source};
 
-use super::{AgentKind, AgentOutcome, AgentReply, KeptVerdicts, Reply, Step, MAX_KEPT_VERDICTS};
+use super::{
+    AgentKind, AgentOutcome, AgentReply, KeptVerdicts, PolicyReply, Reply, Step, MAX_KEPT_VERDICTS,
+};
 
 /// The questions that wait on one connection.
 #[derive(Default)]
@@ -21,6 +23,11 @@ pub(super) struct Waiting {
     /// of the requests. pentd handles the messages of one connection in
     /// order, so the next reply for a question is for the first request.
     pub(super) agent: HashMap<QuestionId, VecDeque<(AgentKind, AgentReply)>>,
+    /// The questions about project policies with no number yet, in the
+    /// order of the asks.
+    pub(super) policy: VecDeque<PolicyReply>,
+    /// The numbered questions about project policies.
+    pub(super) policy_numbered: HashMap<QuestionId, PolicyReply>,
 }
 
 impl Waiting {
@@ -37,6 +44,11 @@ impl Waiting {
         for (_, reply) in self.agent.drain().flat_map(|(_, r)| r) {
             // The agent can be gone after its wait.
             let _ = reply.send(Err(AgentFailure::NoPentd));
+        }
+        let policies = self.policy.drain(..);
+        for reply in policies.chain(self.policy_numbered.drain().map(|(_, r)| r)) {
+            // The run can be gone.
+            let _ = reply.send(None);
         }
     }
 
@@ -117,6 +129,23 @@ impl Waiting {
                 }
             },
             Message::Skip(skip) => self.end_agent(skip.id, Some(AgentKind::Skip), Ok(())),
+            Message::PolicyQuestion(question) => {
+                if let Some(reply) = self.policy.pop_front() {
+                    self.policy_numbered.insert(question.id, reply);
+                }
+            }
+            // pentd answers at once, with no number before it, when it
+            // cannot keep the question.
+            Message::PolicyAnswer(answer) => {
+                let reply = match self.policy_numbered.remove(&answer.id) {
+                    Some(reply) => Some(reply),
+                    None => self.policy.pop_front(),
+                };
+                if let Some(reply) = reply {
+                    // The run can be gone.
+                    let _ = reply.send(Some(answer.choice));
+                }
+            }
             other => tracing::debug!("the session does not take {other:?}"),
         }
     }

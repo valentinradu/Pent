@@ -14,6 +14,7 @@ use super::*;
 mod answers;
 mod confirm;
 mod open;
+mod policy;
 mod questions;
 mod tabs;
 

@@ -1,6 +1,6 @@
 //! The protocol of `pentd.sock`: JSON lines.
 //!
-//! Each line is one frame, `{"v":4,"msg":{...}}`, and ends with `\n`. The
+//! Each line is one frame, `{"v":5,"msg":{...}}`, and ends with `\n`. The
 //! decoder reads only the version first, so a frame of a newer pent gives
 //! [`ProtocolError::Version`], also when the frame has new fields. A line
 //! has at most [`MAX_LINE_LEN`] bytes.
@@ -45,6 +45,12 @@
 //!   `agent.sock` and `pent run`.
 //! - [`Skip`]: the agent of a session sends one question of that session
 //!   up to the human, with a reason. pentd sends it to each watcher too.
+//! - [`PolicyAsk`]: a project policy with no valid signature, from
+//!   `pent run` to pentd. pentd gives it a number and sends a
+//!   [`PolicyQuestion`] to the session and to each watcher.
+//! - [`PolicyAnswer`]: the choice of the human for a [`PolicyQuestion`],
+//!   from `pent monitor` to pentd. pentd sends it to the session and to
+//!   each watcher.
 //!
 //! The agent in the sandbox has its own protocol on `agent.sock` (see
 //! [`crate::agent`]); `pent run` relays two of its requests with the
@@ -58,6 +64,7 @@ mod code;
 mod event;
 mod forget;
 mod notes;
+mod project;
 mod question;
 mod reject;
 mod session;
@@ -67,13 +74,14 @@ pub use code::{BadCode, QuestionId, SessionId, CODE_SPACE};
 pub use event::{DecidedBy, Denial, Event, EventsDropped};
 pub use forget::{Forget, Forgotten};
 pub use notes::{AgentReason, BadReason, Skip, MAX_REASON_LEN};
+pub use project::{PolicyAnswer, PolicyAsk, PolicyChoice, PolicyQuestion};
 pub use question::{Answer, Ask, MenuIndex, Question, Request, Scope, Verdict};
 pub use reject::{RejectReason, Rejected};
 pub use session::{Hold, SessionInfo};
 pub use time::{Deadline, DeadlineTooLong, Timestamp, MAX_DEADLINE};
 
 /// The version of the protocol that this code speaks.
-pub(crate) const PROTOCOL_VERSION: u32 = 4;
+pub(crate) const PROTOCOL_VERSION: u32 = 5;
 
 /// The longest line, in bytes, without the `\n`. A question with a long
 /// path and its menu fits many times.
@@ -138,6 +146,12 @@ pub enum Message {
     AgentDeny(QuestionId),
     /// See [`Skip`].
     Skip(Skip),
+    /// See [`PolicyAsk`].
+    PolicyAsk(PolicyAsk),
+    /// See [`PolicyQuestion`].
+    PolicyQuestion(PolicyQuestion),
+    /// See [`PolicyAnswer`].
+    PolicyAnswer(PolicyAnswer),
     /// The end of the reply to [`Message::Questions`] or
     /// [`Message::Denials`].
     End,

@@ -19,6 +19,15 @@ Pent is below 1.0, so a minor version can break what you have.
 - **Project policies:** `.pent.toml` in the workspace or in a parent
   folder. It can only narrow: `deny`, `only` and a `default` of `ask` or
   `deny`. `./` is the folder of the file.
+- **Signatures of project policies:** a project policy applies only with
+  an SSH signature of your key. `pent key init` makes the key, and
+  `pent policy sign`, `verify`, `explain` and `forget` manage the
+  signatures. A change of the file does nothing until you sign it again;
+  until then a run uses the last signed copy.
+- **The approval at the start of a run:** when a `.pent.toml` has no valid
+  signature, `pent run` waits, and `pent monitor` shows the policy and its
+  changes. `S` signs it, and `d` runs with the last signed copy.
+  `pent run --policy=verified` asks nothing.
 
 ### Removed
 
@@ -43,7 +52,7 @@ Pent is below 1.0, so a minor version can break what you have.
   its width. Before, the most specific rule won.
 - **`pent rules show`** gives the number, the decision and the target of
   each rule, with no source and no date.
-- **The protocol of `pentd.sock` is version 4.** Restart pentd after the
+- **The protocol of `pentd.sock` is version 5.** Restart pentd after the
   update (`systemctl --user restart pentd`, or end each run).
 
 ## 0.3.0 — 2026-12-11

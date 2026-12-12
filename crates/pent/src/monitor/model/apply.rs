@@ -60,6 +60,9 @@ impl Model {
                 let id = rejected.id.map(|id| format!("{id}: ")).unwrap_or_default();
                 self.status = Some(format!("{id}{}", rejected.reason));
             }
+            Message::Gone(id) if self.remove_policy(id) => {
+                self.status = Some(format!("{id}: the run of the project policy ended"));
+            }
             Message::Gone(id) => {
                 self.remove(id);
                 self.status = Some(format!("{id}: pentd dropped the request of an ended run"));
@@ -77,6 +80,8 @@ impl Model {
             Message::EventsDropped(dropped) => {
                 self.dropped = self.dropped.saturating_add(dropped.count);
             }
+            Message::PolicyQuestion(question) => self.add_policy(question),
+            Message::PolicyAnswer(answer) => self.policy_answered(answer),
             Message::Skip(skip) if self.questions.iter().any(|q| q.id == skip.id) => {
                 self.reasons.insert(skip.id, skip.reason);
             }

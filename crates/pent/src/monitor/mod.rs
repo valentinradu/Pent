@@ -5,8 +5,9 @@
 //! - [`view`]: it draws the model.
 //! - [`editor`]: the editor of the user for the file of a request.
 //! - This module: the loop. It connects to pentd and sends `Watch`, it
-//!   reads the keys in a thread, and it reads the rule files for the rules
-//!   tab. It never starts pentd: without pentd, no question waits.
+//!   reads the keys in a thread, it reads the rule files for the rules
+//!   tab, and it signs a project policy with the key of the user. It
+//!   never starts pentd: without pentd, no question waits.
 
 mod editor;
 pub(crate) mod group;
@@ -116,9 +117,39 @@ pub(crate) async fn monitor() -> Result<(), CliError> {
                         model.set_status(text);
                     }
                 }
+                Action::SignPolicy(question) => match sign_policy(&question) {
+                    Ok(()) => {
+                        let answer = Message::PolicyAnswer(pent_rules::PolicyAnswer {
+                            id: question.id,
+                            choice: pent_rules::PolicyChoice::Signed,
+                        });
+                        let line = answer.encode_line().map_err(DaemonError::from)?;
+                        write.write_all(line.as_bytes()).await.map_err(io)?;
+                    }
+                    Err(text) => model.set_status(text),
+                },
                 Action::Quit => return Ok(()),
             }
         }
+    }
+}
+
+/// Sign the text of the policy question `question` with the key of the
+/// user (`pent policy sign`). The error is a text for the status line.
+fn sign_policy(question: &pent_rules::PolicyQuestion) -> Result<(), String> {
+    use pent_settings::sign::{sign_project, SignDirs, SignError};
+    let dirs = pent_settings::PentDirs::from_env()
+        .ok_or_else(|| "pent knows no home directory".to_string())?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let folder = question.ask.folder.as_path();
+    match sign_project(&SignDirs::new(&dirs), folder, &question.ask.text, now) {
+        Ok(_) => Ok(()),
+        Err(SignError::NoKey { .. }) => {
+            Err("you have no key: run `pent key init`, then press S again".to_string())
+        }
+        Err(e) => Err(pent_rules::safe(&format!("pent cannot sign: {e}")).into_owned()),
     }
 }
 

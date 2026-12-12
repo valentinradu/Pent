@@ -22,7 +22,9 @@ use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use pent_rules::{AgentFailure, Ask, Event, Hold, Message, QuestionId, Skip, Verdict};
+use pent_rules::{
+    AgentFailure, Ask, Event, Hold, Message, PolicyAsk, PolicyChoice, QuestionId, Skip, Verdict,
+};
 use pent_settings::RuntimeDir;
 use tokio::net::UnixStream;
 use tokio::sync::mpsc;
@@ -105,7 +107,13 @@ enum Command {
     AgentDeny(QuestionId, AgentReply),
     /// A skip of the agent for a question of this session.
     Skip(Skip, AgentReply),
+    /// A question about a project policy. The reply is the choice, or
+    /// `None` when pentd is not reachable.
+    Policy(Box<PolicyAsk>, PolicyReply),
 }
+
+/// The channel of the choice for one question about a project policy.
+type PolicyReply = tokio::sync::oneshot::Sender<Option<PolicyChoice>>;
 
 /// The place of one event in the count of the queue. The drop leaves the
 /// count, when the task takes the event or when the queue drops it.
@@ -263,6 +271,17 @@ impl Session {
             Ok(Err(_)) => Err(AgentFailure::NoPentd),
             Err(_) => Err(AgentFailure::NoReply),
         }
+    }
+
+    /// Ask the human about the project policy `ask`, and wait for the
+    /// choice with no limit. `None` when pentd is not reachable or the
+    /// connection ends first.
+    pub(crate) async fn ask_policy(&self, ask: PolicyAsk) -> Option<PolicyChoice> {
+        let (reply, choice) = tokio::sync::oneshot::channel();
+        self.commands
+            .send(Command::Policy(Box::new(ask), reply))
+            .ok()?;
+        choice.await.ok().flatten()
     }
 
     /// Ask `ask` and wait for the verdict, at most until its deadline when

@@ -71,7 +71,7 @@ fn each_message_survives_a_round_trip_on_one_line() -> Result<(), ProtocolError>
         let line = message.encode_line()?;
         assert!(line.ends_with('\n'), "{line}");
         assert_eq!(line.matches('\n').count(), 1, "{line}");
-        assert!(line.starts_with("{\"v\":4,"), "{line}");
+        assert!(line.starts_with("{\"v\":5,"), "{line}");
         assert_eq!(Message::decode_line(&line)?, message);
         assert_eq!(Message::decode_line(line.trim_end())?, message);
     }
@@ -89,7 +89,7 @@ fn the_form_of_a_line_is_stable() -> Result<(), ProtocolError> {
     });
     assert_eq!(
         answer.encode_line()?,
-        "{\"v\":4,\"msg\":{\"answer\":{\"id\":\"222229\",\"decision\":\"allow\",\"width\":1,\
+        "{\"v\":5,\"msg\":{\"answer\":{\"id\":\"222229\",\"decision\":\"allow\",\"width\":1,\
              \"scope\":\"remember\",\"source\":\"human\"}}}\n"
     );
     let hold = Message::Hold(Hold::Run {
@@ -100,7 +100,7 @@ fn the_form_of_a_line_is_stable() -> Result<(), ProtocolError> {
     });
     assert_eq!(
         hold.encode_line()?,
-        "{\"v\":4,\"msg\":{\"hold\":{\"run\":{\"key\":\"cargo\",\"command\":[]}}}}\n"
+        "{\"v\":5,\"msg\":{\"hold\":{\"run\":{\"key\":\"cargo\",\"command\":[]}}}}\n"
     );
     // A line of a run that knows no home decodes with no home.
     let decoded = Message::decode_line(&hold.encode_line()?)?;
@@ -128,18 +128,18 @@ fn the_version_comes_before_the_frame_and_the_message() {
     // Another build of pent can send a message that this pent does not
     // know, a new field in the frame, or no `msg`.
     for newer in [
-        "{\"v\":5,\"msg\":{\"stream\":{\"x\":1}}}",
-        "{\"v\":5,\"id\":5,\"msg\":{\"hold\":\"daemon\"}}",
-        "{\"v\":5,\"body\":[1,2]}",
+        "{\"v\":6,\"msg\":{\"stream\":{\"x\":1}}}",
+        "{\"v\":6,\"id\":5,\"msg\":{\"hold\":\"daemon\"}}",
+        "{\"v\":6,\"body\":[1,2]}",
     ] {
         assert!(
-            matches!(Message::decode_line(newer), Err(ProtocolError::Version(5))),
+            matches!(Message::decode_line(newer), Err(ProtocolError::Version(6))),
             "{newer}"
         );
     }
     // A line of an older version gives the version error too, also when
     // its message is valid now.
-    for old in [1, 3] {
+    for old in [1, 4] {
         assert!(
             matches!(
                 Message::decode_line(&format!("{{\"v\":{old},\"msg\":{{\"hold\":\"daemon\"}}}}")),
@@ -150,10 +150,10 @@ fn the_version_comes_before_the_frame_and_the_message() {
     }
     for bad in [
         "{\"msg\":{\"hold\":\"daemon\"}}",
-        "{\"v\":4,\"id\":5,\"msg\":{\"hold\":\"daemon\"}}",
-        "{\"v\":4}",
+        "{\"v\":5,\"id\":5,\"msg\":{\"hold\":\"daemon\"}}",
+        "{\"v\":5}",
         "[]",
-        "[4]",
+        "[5]",
     ] {
         assert!(
             matches!(Message::decode_line(bad), Err(ProtocolError::Json(_))),
@@ -164,7 +164,7 @@ fn the_version_comes_before_the_frame_and_the_message() {
 
 #[test]
 fn a_line_with_a_bad_value_is_refused() {
-    let line = |msg: &str| format!("{{\"v\":4,\"msg\":{msg}}}");
+    let line = |msg: &str| format!("{{\"v\":5,\"msg\":{msg}}}");
     let event = |request: &str| {
         line(&format!(
             r#"{{"event":{{"session":"222223","time":0,"program":"x","request":{request},"decided_by":"hidden"}}}}"#
@@ -236,7 +236,7 @@ fn a_line_with_a_bad_value_is_refused() {
 
 #[test]
 fn the_text_of_an_error_escapes_control_characters() {
-    let line = "{\"v\":4,\"msg\":{\"\\u001b]0;pwned\\u0007\":{}}}";
+    let line = "{\"v\":5,\"msg\":{\"\\u001b]0;pwned\\u0007\":{}}}";
     let Err(e) = Message::decode_line(line) else {
         panic!("the line must be refused");
     };
@@ -248,7 +248,7 @@ fn the_text_of_an_error_escapes_control_characters() {
 #[test]
 fn a_long_line_or_an_inner_newline_is_refused() -> Result<(), ProtocolError> {
     let long = format!(
-        "{{\"v\":4,\"msg\":{{\"hold\":{{\"run\":{{\"key\":\"x\",\"command\":[\"{}\"]}}}}}}}}",
+        "{{\"v\":5,\"msg\":{{\"hold\":{{\"run\":{{\"key\":\"x\",\"command\":[\"{}\"]}}}}}}}}",
         "a".repeat(MAX_LINE_LEN)
     );
     assert!(matches!(

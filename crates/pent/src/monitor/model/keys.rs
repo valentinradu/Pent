@@ -21,7 +21,10 @@ impl Model {
             _ => {}
         }
         match self.tab {
-            Tab::Questions => self.question_key(key),
+            Tab::Questions => match self.policy_key(key) {
+                Some(actions) => actions,
+                None => self.question_key(key),
+            },
             Tab::Events => {
                 self.event_key(key);
                 Vec::new()

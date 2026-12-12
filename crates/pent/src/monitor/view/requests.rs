@@ -24,6 +24,11 @@ const UNTRUSTED: Style = Style::new().fg(Color::Yellow);
 
 /// Draw the requests tab.
 pub(super) fn draw(frame: &mut Frame<'_>, area: Rect, model: &Model) {
+    // A run waits at its start for a project policy: that comes first.
+    if !model.policies().is_empty() {
+        super::policy::draw(frame, area, model);
+        return;
+    }
     let details = detail_lines(model);
     let (list, detail) = if area.width >= SIDE_BY_SIDE {
         let [list, detail] =

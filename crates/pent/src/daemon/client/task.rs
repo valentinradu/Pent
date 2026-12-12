@@ -71,6 +71,10 @@ pub(super) async fn run(
                 // The agent can be gone after its wait.
                 let _ = reply.send(Err(AgentFailure::NoPentd));
             }
+            Command::Policy(_, reply) => {
+                // The run can be gone.
+                let _ = reply.send(None);
+            }
         }
     }
 }
@@ -184,6 +188,18 @@ async fn serve(
                     let id = skip.id;
                     let message = Message::Skip(skip);
                     if !send_agent(&mut write, &mut waiting, id, AgentKind::Skip, reply, &message).await {
+                        break Served::Lost;
+                    }
+                }
+                Some(Command::Policy(ask, reply)) => {
+                    let Ok(line) = Message::PolicyAsk(*ask).encode_line() else {
+                        // The run uses the last signed copy. The run can
+                        // be gone.
+                        let _ = reply.send(None);
+                        continue;
+                    };
+                    waiting.policy.push_back(reply);
+                    if write.write_all(line.as_bytes()).await.is_err() {
                         break Served::Lost;
                     }
                 }

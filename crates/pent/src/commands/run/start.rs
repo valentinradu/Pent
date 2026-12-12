@@ -42,7 +42,7 @@ pub(super) struct Start {
 /// # Errors
 /// Returns an error when the key, the workspace, the rules or the settings
 /// are not valid.
-pub(super) fn start(args: &RunArgs, cwd: &Path) -> Result<Start, CliError> {
+pub(super) async fn start(args: &RunArgs, cwd: &Path) -> Result<Start, CliError> {
     let key = run_key(args.key.as_deref(), &args.command)?;
     if let Some(warning) = generic_key_warning(&key, args.key.as_deref()) {
         ui::warn(warning);
@@ -86,7 +86,18 @@ pub(super) fn start(args: &RunArgs, cwd: &Path) -> Result<Start, CliError> {
         .workspace
         .as_deref()
         .map(|dir| pent_settings::expand_and_join(dir, cwd));
-    let projects = super::projects::project_layers(&key, rule_workspace.as_ref())?;
+    let session = hold_pentd(
+        &key,
+        &args.command,
+        other_home(dirs::home_dir().as_deref(), run_home.as_deref()),
+        rule_workspace.as_ref(),
+    );
+    let approval = super::projects::Approval {
+        mode: args.policy,
+        session: session.as_ref(),
+    };
+    let projects =
+        super::projects::project_layers(&key, rule_workspace.as_ref(), &approval).await?;
     let decider = std::sync::Arc::new(
         make_decider(
             args,
@@ -94,12 +105,7 @@ pub(super) fn start(args: &RunArgs, cwd: &Path) -> Result<Start, CliError> {
             written_workspace.as_deref(),
             classes,
             rules,
-            hold_pentd(
-                &key,
-                &args.command,
-                other_home(dirs::home_dir().as_deref(), run_home.as_deref()),
-                rule_workspace.as_ref(),
-            ),
+            session,
         )
         .with_projects(projects),
     );

@@ -23,6 +23,9 @@ mod answer;
 mod apply;
 mod confirm;
 mod keys;
+mod policy;
+
+pub(crate) use policy::{Mark, PolicyView};
 
 use std::collections::{HashMap, VecDeque};
 
@@ -92,6 +95,9 @@ pub(crate) enum Action {
     LoadRules,
     /// Open this file of the selected question in the editor of the user.
     Open(std::path::PathBuf),
+    /// Sign the text of this project policy with the key of the user, and
+    /// then send the answer `Signed`.
+    SignPolicy(Box<pent_rules::PolicyQuestion>),
     /// End the monitor.
     Quit,
 }
@@ -153,6 +159,10 @@ pub(crate) struct Model {
     /// The time of the last change of the selection or of its group with
     /// no key of the human (see [`confirm`]).
     changed_at: Option<std::time::Instant>,
+    /// The open questions about project policies (see [`policy`]).
+    policies: Vec<PolicyView>,
+    /// True when the first policy question came with no key of the human.
+    policy_unconfirmed: bool,
     /// The time of a test, in place of the clock.
     #[cfg(test)]
     fixed_now: Option<std::time::Instant>,
@@ -181,6 +191,8 @@ impl Default for Model {
             unconfirmed: false,
             seen_group: None,
             changed_at: None,
+            policies: Vec::new(),
+            policy_unconfirmed: false,
             #[cfg(test)]
             fixed_now: None,
         }

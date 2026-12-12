@@ -358,6 +358,14 @@ command = ["sh", "-c", "notify-send -A open=Open pent \"$PENT_PENDING programs n
   after it shows the changes. An agent can edit `.pent.toml`; the change
   does nothing until the human signs it. Until then, a run uses the last
   signed copy, and pent refuses an older signature for the folder.
+- **The approval at the start of a run.** When a `.pent.toml` has no
+  valid signature, `pent run` sends its text to pentd and waits before the
+  program starts. `pent monitor` shows the policy, its changes since the
+  last signed copy, and each change that removes a restriction in red.
+  `S` signs the text with the key of the user, and `d` runs with the last
+  signed copy, or with no project policy. pentd only relays: the run
+  checks the signature again after the answer. `--policy=verified`, a run
+  with no pentd, and a file that is not valid ask nothing.
 - **Profiles** are named sets of rules in `~/.local/state/pent/profiles/`.
   `pent rules profile save NAME --from KEY [N...]` copies rules into a
   profile, and `pent rules profile use NAME KEY` links a key to it. At the

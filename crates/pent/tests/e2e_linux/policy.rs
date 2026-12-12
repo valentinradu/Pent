@@ -4,7 +4,14 @@
 
 use std::fs;
 
-use crate::common::e2e::{stderr, stdout, TestEnv, TestResult};
+use std::io::{BufRead as _, BufReader, Read as _, Write as _};
+use std::os::unix::net::UnixStream;
+use std::process::Stdio;
+use std::time::{Duration, Instant};
+
+use pent_rules::{Message, PolicyAnswer, PolicyChoice, QuestionId};
+
+use crate::common::e2e::{stderr, stdout, wait_timeout, BoxError, TestEnv, TestResult};
 use crate::support::ready;
 
 /// A section of the program allows a file, and a deny of the section for
@@ -72,7 +79,21 @@ fn a_signed_project_file_narrows_the_workspace() -> TestResult {
     )?;
     let script = "cat secret.txt 2>/dev/null || echo DENIED; cat open.txt; \
                   echo new > new.txt && cat new.txt; cat ~/.foorc 2>/dev/null || echo HIDDEN";
-    let run = || env.pent(&["run", "-w", "--key", "m", "--", "sh", "-c", script]);
+    // `--policy=verified`: the run asks nothing about a file with no valid
+    // signature (see the next test for the question).
+    let run = || {
+        env.pent(&[
+            "run",
+            "-w",
+            "--policy=verified",
+            "--key",
+            "m",
+            "--",
+            "sh",
+            "-c",
+            script,
+        ])
+    };
     let ws = env.ws.to_str().ok_or("the path is not UTF-8")?;
 
     // No signature: the run ignores the file.
@@ -114,5 +135,106 @@ fn a_signed_project_file_narrows_the_workspace() -> TestResult {
     assert!(env.pent(&["policy", "forget", ws])?.status.success());
     let out = run()?;
     assert_eq!(stdout(&out), "secret\nopen\nnew\nfoo\n", "{}", stderr(&out));
+    Ok(())
+}
+
+/// The longest wait of a step of the test below.
+const WAIT: Duration = Duration::from_secs(20);
+
+/// Watch pentd in the runtime directory of `env`, and return the number of
+/// the first question about a project policy.
+fn policy_question(env: &TestEnv) -> Result<(UnixStream, QuestionId), BoxError> {
+    let socket = env.runtime.join("pent/pentd.sock");
+    let start = Instant::now();
+    let stream = loop {
+        match UnixStream::connect(&socket) {
+            Ok(stream) => break stream,
+            Err(_) if start.elapsed() < WAIT => std::thread::sleep(Duration::from_millis(50)),
+            Err(e) => return Err(e.into()),
+        }
+    };
+    stream.set_read_timeout(Some(WAIT))?;
+    let mut write = stream.try_clone()?;
+    write.write_all(Message::Watch.encode_line()?.as_bytes())?;
+    let mut read = BufReader::new(stream);
+    loop {
+        let mut line = String::new();
+        if read.read_line(&mut line)? == 0 {
+            return Err("pentd closed the connection".into());
+        }
+        if let Message::PolicyQuestion(q) = Message::decode_line(&line)? {
+            return Ok((write, q.id));
+        }
+    }
+}
+
+/// A file with no valid signature makes the run wait at its start, until
+/// a client of pentd answers. After `signed`, the run uses the new file.
+/// After `verified`, it uses the last signed copy.
+#[test]
+fn a_run_waits_for_the_answer_about_a_project_file() -> TestResult {
+    if !ready(
+        "a_run_waits_for_the_answer_about_a_project_file",
+        &["sh", "cat"],
+    ) {
+        return Ok(());
+    }
+    let env = TestEnv::new()?;
+    fs::write(env.ws.join("secret.txt"), "secret\n")?;
+    fs::write(env.ws.join("open.txt"), "open\n")?;
+    let project = env.ws.join(".pent.toml");
+    fs::write(
+        &project,
+        "version = 2\n[files]\ndeny.read = [\"./secret.txt\"]\n",
+    )?;
+    assert!(env.pent(&["key", "init"])?.status.success());
+    let ws = env.ws.to_str().ok_or("the path is not UTF-8")?;
+    let script = "cat secret.txt 2>/dev/null || echo DENIED; cat open.txt 2>/dev/null || echo SHUT";
+    let answer_with = |choice: PolicyChoice, sign: bool| -> Result<String, BoxError> {
+        let mut child = env
+            .command(&["run", "-w", "--key", "m", "--", "sh", "-c", script])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        let (mut write, id) = policy_question(&env)?;
+        if sign {
+            assert!(env.pent(&["policy", "sign", "--yes", ws])?.status.success());
+        }
+        write.write_all(
+            Message::PolicyAnswer(PolicyAnswer { id, choice })
+                .encode_line()?
+                .as_bytes(),
+        )?;
+        let status = wait_timeout(&mut child, WAIT)?;
+        let mut out = String::new();
+        child
+            .stdout
+            .take()
+            .ok_or("no stdout")?
+            .read_to_string(&mut out)?;
+        let mut err = String::new();
+        child
+            .stderr
+            .take()
+            .ok_or("no stderr")?
+            .read_to_string(&mut err)?;
+        assert!(status.success(), "{err}");
+        assert!(err.contains("pent monitor"), "{err}");
+        Ok(out)
+    };
+    // The human signs.
+    assert_eq!(answer_with(PolicyChoice::Signed, true)?, "DENIED\nopen\n");
+    // An agent adds a line; the human declines: the signed copy applies.
+    fs::write(
+        &project,
+        "version = 2\n[files]\ndeny.read = [\"./secret.txt\", \"./open.txt\"]\n",
+    )?;
+    assert_eq!(
+        answer_with(PolicyChoice::Verified, false)?,
+        "DENIED\nopen\n"
+    );
+    // A client says `signed` with no signature: the run checks it and
+    // uses the signed copy.
+    assert_eq!(answer_with(PolicyChoice::Signed, false)?, "DENIED\nopen\n");
     Ok(())
 }

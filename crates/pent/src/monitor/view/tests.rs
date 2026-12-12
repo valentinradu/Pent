@@ -250,3 +250,27 @@ fn a_wide_terminal_shows_the_details_beside_the_list() {
     assert!(row.contains(" Request 222223 "), "{text}");
     assert!(text.contains("cargo wants to read /h/r/a"), "{text}");
 }
+
+#[test]
+fn a_project_policy_shows_in_place_of_the_requests_with_its_removals_in_red() {
+    let mut model = Model::default();
+    model.apply(Message::Question(read(1, "claude", "/h/r/a", "/h/r")));
+    model.apply(Message::PolicyQuestion(pent_rules::PolicyQuestion {
+        id: pent_rules::QuestionId(9),
+        session: SessionId(1),
+        key: "cargo".parse().unwrap(),
+        ask: pent_rules::PolicyAsk {
+            folder: pent_rules::RulePath::new("/h/app").unwrap(),
+            text: "version = 2\n[files]\ndeny.read = [\"./\\u001b[2J\"]\n".into(),
+            verified: Some("version = 2\n[network]\ndefault = \"deny\"\n".into()),
+            problem: "the file changed".into(),
+        },
+    }));
+    let text = screen(&model, 110, 30);
+    assert!(text.contains("Requests (2)"), "{text}");
+    assert!(text.contains("/h/app/.pent.toml"), "{text}");
+    assert!(!text.contains("/h/r/a"), "{text}");
+    assert!(!text.contains('\u{1b}'), "{text}");
+    assert!(text.contains("REMOVES a restriction"), "{text}");
+    assert!(text.contains("S sign"), "{text}");
+}

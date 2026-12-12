@@ -69,7 +69,40 @@ fn all_messages() -> Vec<Message> {
     messages.extend(event_messages(name, port));
     messages.extend(reply_messages(port));
     messages.extend(rule_and_session_messages(port));
+    messages.extend(policy_messages());
     messages
+}
+
+/// The messages of the question about a project policy.
+fn policy_messages() -> Vec<Message> {
+    let ask = PolicyAsk {
+        folder: path("/home/u/app"),
+        text: "version = 2\n[files]\ndeny.read = [\"./.env\"]\n".to_string(),
+        verified: Some("version = 2\n".to_string()),
+        problem: "the file changed".to_string(),
+    };
+    let unsigned = PolicyAsk {
+        verified: None,
+        ..ask.clone()
+    };
+    vec![
+        Message::PolicyAsk(ask.clone()),
+        Message::PolicyAsk(unsigned),
+        Message::PolicyQuestion(PolicyQuestion {
+            id: QuestionId(9),
+            session: SessionId(3),
+            key: "cargo".parse().unwrap_or_else(|e| panic!("{e}")),
+            ask,
+        }),
+        Message::PolicyAnswer(PolicyAnswer {
+            id: QuestionId(9),
+            choice: PolicyChoice::Signed,
+        }),
+        Message::PolicyAnswer(PolicyAnswer {
+            id: QuestionId(9),
+            choice: PolicyChoice::Verified,
+        }),
+    ]
 }
 
 fn domain(s: &str) -> Request {

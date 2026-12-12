@@ -57,7 +57,7 @@ struct RunEvents {
 
 pub(crate) async fn run(mut args: RunArgs, cwd: PathBuf) -> Result<(), CliError> {
     // ── Rules ────────────────────────────────────────────────────────────────
-    let mut start = start(&args, &cwd)?;
+    let mut start = start(&args, &cwd).await?;
     // The sandbox gets the same list of FUSE areas as the warnings, with the
     // home directory of its environment, so the warnings and the areas agree.
     let mut areas = if args.no_sandbox {

@@ -4,6 +4,7 @@
 //! Each text that a program chose (a path, a name, a command line) goes
 //! through [`safe`], so it cannot hold a control sequence for the terminal.
 
+mod policy;
 mod requests;
 
 use pent_rules::safe;
@@ -70,6 +71,12 @@ pub(crate) fn draw(frame: &mut Frame<'_>, model: &Model) {
         status,
     );
     let keys: &[(&str, &str)] = match model.tab() {
+        Tab::Questions if !model.policies().is_empty() => &[
+            ("S", "sign"),
+            ("d", "use the signed copy"),
+            ("tab", "next"),
+            ("q", "quit"),
+        ],
         Tab::Questions => &[
             ("a", "allow"),
             ("d", "deny"),
@@ -117,7 +124,10 @@ fn draw_tabs(frame: &mut Frame<'_>, area: Rect, model: &Model) {
     spans.push(Span::raw(" "));
     for tab in Tab::ALL {
         let title = match tab {
-            Tab::Questions => format!(" Requests ({}) ", model.open()),
+            Tab::Questions => format!(
+                " Requests ({}) ",
+                model.open().saturating_add(model.policies().len())
+            ),
             Tab::Events => " Events ".to_string(),
             Tab::Rules => " Rules ".to_string(),
         };

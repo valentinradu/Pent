@@ -84,6 +84,9 @@ impl Hub {
         for skip in state.queue.skips() {
             batch.push(&Message::Skip(skip));
         }
+        for question in state.policies.values() {
+            batch.push(&Message::PolicyQuestion(question.clone()));
+        }
         for event in state.denials.recent() {
             batch.push(&Message::Event(event));
         }
