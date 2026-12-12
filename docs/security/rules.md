@@ -119,5 +119,3 @@ devkit fuzz rule_file 150
 - **The order.** Each list of the file groups its lines, so the order of
   the rules in a file is not the order in which pent added them. The
   order has no effect on a decision.
-- **The defaults.** The format holds the defaults. The decision of a run
-  does not use them yet (step 2 of `PLAN.md`).
