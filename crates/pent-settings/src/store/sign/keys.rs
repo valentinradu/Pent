@@ -96,7 +96,7 @@ pub fn load_key(config: &Path) -> Result<PrivateKey, SignError> {
 
 /// The allowed signers in `config`: each line `PRINCIPALS [OPTIONS] TYPE
 /// KEY [COMMENT]`, as `ssh-keygen -Y verify` reads them, at the time now.
-/// A missing file gives no signer. See [`parse_signers`] for the lines that
+/// A missing file gives no signer. See `parse_signers` for the lines that
 /// pent skips.
 ///
 /// # Errors

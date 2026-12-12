@@ -4,7 +4,7 @@
 //!
 //! pentd only relays. It keeps no rule and decides nothing: `pent run`
 //! checks the signature again after the answer, so an answer of
-//! [`PolicyChoice::Signed`](pent_rules::PolicyChoice::Signed) with no valid
+//! [`PolicyChoice::Signed`] with no valid
 //! signature gives the run the last signed copy.
 
 use pent_rules::{
