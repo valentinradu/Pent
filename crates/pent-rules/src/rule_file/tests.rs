@@ -208,6 +208,18 @@ fn an_unknown_field_is_an_error_that_names_it() {
     }
 }
 
+/// The source `model` of the test builds with a judge gives an error that
+/// says what to do, not a TOML error.
+#[test]
+fn the_source_model_is_an_error_that_says_what_to_do() {
+    let model = ONE_RULE.replace("\"human\"", "\"model\"");
+    let error = entry_error(&model);
+    assert_eq!(error, Some(EntryError::ModelSource));
+    assert!(error.is_some_and(|e| e.to_string().contains("delete the rule")));
+    let agent = ONE_RULE.replace("\"human\"", "\"agent\"");
+    assert!(parse(&agent).is_ok());
+}
+
 #[test]
 fn a_field_of_another_kind_or_a_missing_field_is_an_error() {
     let with_port = ONE_RULE.replace("width", "port = 22\nwidth");

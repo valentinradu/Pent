@@ -1,8 +1,6 @@
 //! The sessions in pentd: the hold of a run, and the questions that it
 //! asks. pentd computes the class and the menu of each question itself.
 
-use std::sync::Arc;
-
 use pent_rules::{Class, Hold, Message, RejectReason, RuleKey, SessionId};
 
 use super::outbox::{broadcast, reject, Batch, Outbox};
@@ -54,7 +52,7 @@ impl Hub {
     /// the session (`session_classes`) or else its own classes. An access
     /// in the pent class gets `NoAnswer`: nobody answers it.
     pub(super) fn ask(
-        self: &Arc<Self>,
+        &self,
         session: SessionId,
         key: &RuleKey,
         session_classes: Option<&Classes>,

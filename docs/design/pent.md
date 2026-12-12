@@ -241,8 +241,8 @@ Each layer answers `allow`, `deny` or `skip` (the next layer decides).
 **Pent has no model.** 0.3.0 had an advisor: a local model that
 recommended an answer, and a key of the human accepted it. It was too slow
 on a normal machine, and the facts of each question (section 11) and the
-fixed groups of the monitor give the human the same help. 0.3.1 removes it
-(decision of the user, 2026-12-12). The human decides each question.
+fixed groups of the monitor give the human the same help. The release
+after 0.3.0 removes it (decision of the user, 2026-12-12). The human decides each question.
 
 ## 9. Agents
 

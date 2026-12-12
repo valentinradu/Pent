@@ -2,7 +2,6 @@
 //! verdicts, the deny and the skip of the agent, and the forget of rules.
 
 use std::collections::HashMap;
-use std::sync::Arc;
 
 use pent_rules::{
     Answer, Forget, Forgotten, Message, QuestionId, RejectReason, Rule, RuleKey, Scope, SessionId,
@@ -59,7 +58,7 @@ impl Hub {
 
     /// Keep the reason of a skip of the agent of `session`, and send the
     /// skip to the session, and to each watcher when the reason is new.
-    pub(super) fn skip(self: &Arc<Self>, session: SessionId, outbox: &Outbox, skip: Skip) {
+    pub(super) fn skip(&self, session: SessionId, outbox: &Outbox, skip: Skip) {
         let mut state = self.lock();
         let new = match state.queue.skip(session, &skip) {
             Ok(new) => new,

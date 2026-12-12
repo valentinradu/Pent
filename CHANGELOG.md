@@ -14,7 +14,9 @@ Pent is below 1.0, so a minor version can break what you have.
   decide each question; the facts of the question and the groups of the
   monitor stay. A `pent.toml` with `[advisor]` now gives an error that
   tells you to remove the section.
-- **The source `model` in a rule file.** No version of pent wrote it.
+- **The source `model` in a rule file.** No release wrote it. A rule file
+  from a test build with a model now gives an error that names the rule
+  and says what to do.
 
 ### Changed
 

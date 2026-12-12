@@ -251,12 +251,11 @@ dependencies = [
  "libfuzzer-sys",
  "pent-proxy",
  "pent-rules",
- "thiserror 2.0.18",
 ]
 
 [[package]]
 name = "pent-proxy"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "pent-rules",
  "pent-settings",
@@ -267,7 +266,7 @@ dependencies = [
 
 [[package]]
 name = "pent-rules"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -278,7 +277,7 @@ dependencies = [
 
 [[package]]
 name = "pent-settings"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "dirs",
  "libc",

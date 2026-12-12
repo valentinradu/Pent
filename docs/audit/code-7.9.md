@@ -63,7 +63,8 @@ grouping rules (`monitor/group.rs`). The profiles, the trust store and the
 review after a run are removed. The context of a question (`context.rs`)
 fills the gap that the audit found: an access knew only the `comm` of its
 program. Pent still finds no injected text without a model (see
-[advisor-models.md](../testing/advisor-models.md)).
+`docs/testing/advisor-models.md` at the tag `v0.3.0`; the next release
+removes the advisor and that file).
 
 ## The documents
 

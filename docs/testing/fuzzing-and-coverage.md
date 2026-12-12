@@ -100,7 +100,7 @@ inputs is the honest measure, not the time.
 
 | Target | Inputs | Coverage (edges) | Features | Corpus |
 |--------|-------:|-----------------:|---------:|-------:|
-| `advisor_reply` (removed in 0.3.1 with the advisor) | 32,351,965 | 188 | 573 | 126 |
+| `advisor_reply` (removed after 0.3.0 with the advisor) | 32,351,965 | 188 | 573 | 126 |
 | `domain_filter` | 11,084,509 | 364 | 1,630 | 546 |
 | `hostname` | 124,838,533 | 144 | 378 | 121 |
 | `protocol_line` | 159,966,966 | 804 | 2,403 | 1,243 |
@@ -115,7 +115,7 @@ each message of `pentd.sock` (the cause `base`, the operation `list`,
 `hostname` and `domain_filter` with `DomainName` and `DomainWidth`;
 `rule_file` with the field `workspace` and the scope `remember_here`.
 
-0.3.1 removes the message `Advice` and the source `model`, and the
+The release after 0.3.0 removes the message `Advice` and the source `model`, and the
 version of the protocol is now 4. The decoder and the rule parser have no
 new form, but no long run has read this code yet.
 
