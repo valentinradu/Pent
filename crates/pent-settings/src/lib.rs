@@ -72,16 +72,6 @@ pub enum SettingsError {
     /// I/O error reading or writing a config file.
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
-
-    /// The config file has a key that pent does not use now. The message
-    /// tells the user where the setting went.
-    #[error("{}: {message}", path.display())]
-    MovedKey {
-        /// The config file with the old key.
-        path: PathBuf,
-        /// What changed and what to do.
-        message: &'static str,
-    },
 }
 
 /// An additional mount point exposed inside the sandbox.
@@ -159,63 +149,6 @@ pub struct ProxySettings {
     pub private_destinations: Option<PrivateDestinations>,
 }
 
-/// The keys that older versions of pent used, and where each setting went.
-///
-/// Each entry is `(table, key, message)`. An empty table is the top level.
-const MOVED_KEYS: &[(&str, &str, &str)] = &[
-    (
-        "",
-        "judge",
-        "pent has no model now: remove the section [judge]; the human decides each question",
-    ),
-    (
-        "",
-        "advisor",
-        "pent has no advisor now: remove the section [advisor]; the human decides each question",
-    ),
-    (
-        "",
-        "profiles",
-        "`profiles` was removed: pent asks while a program runs and keeps each answer as a rule; \
-         see `pent rules`",
-    ),
-    (
-        "sandbox",
-        "paths",
-        "`sandbox.paths` was removed: pent asks for each path and keeps the answer as a rule; \
-         see `pent rules`",
-    ),
-    (
-        "proxy",
-        "domain_allowlist",
-        "`domain_allowlist` was removed: pent asks for each domain and keeps the answer as a \
-         rule; see `pent rules`",
-    ),
-    (
-        "sandbox",
-        "network",
-        "`sandbox.network` was removed; `pent run --network` sets the network mode",
-    ),
-];
-
-/// Find the first old key in the TOML text.
-///
-/// Returns `None` when the text has no old key, or when the text is not valid
-/// TOML. The typed parse then reports the syntax error.
-fn find_moved_key(text: &str) -> Option<&'static str> {
-    let table: toml::Table = text.parse().ok()?;
-    MOVED_KEYS.iter().find_map(|&(section, key, message)| {
-        let scope = if section.is_empty() {
-            Some(&table)
-        } else {
-            table.get(section).and_then(toml::Value::as_table)
-        };
-        scope
-            .is_some_and(|t| t.contains_key(key))
-            .then_some(message)
-    })
-}
-
 /// Top-level pent configuration, corresponding to the global `pent.toml`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -237,16 +170,9 @@ impl PentConfig {
     /// Parse a `PentConfig` from a TOML string.
     ///
     /// # Errors
-    /// Returns `SettingsError::MovedKey` if the TOML has a key of an older
-    /// version of pent, and `SettingsError::ParseError` if the TOML is
-    /// malformed or contains unrecognised keys for this schema.
+    /// Returns `SettingsError::ParseError` if the TOML is malformed or
+    /// contains unrecognised keys for this schema.
     pub fn parse(toml: &str) -> Result<Self, SettingsError> {
-        if let Some(message) = find_moved_key(toml) {
-            return Err(SettingsError::MovedKey {
-                path: PathBuf::from("pent.toml"),
-                message,
-            });
-        }
         toml::from_str(toml).map_err(SettingsError::ParseError)
     }
 
@@ -256,20 +182,13 @@ impl PentConfig {
     /// message.
     ///
     /// # Errors
-    /// Returns `SettingsError::NotUtf8` if the bytes are not UTF-8,
-    /// `SettingsError::MovedKey` if the file has a key of an older version of
-    /// pent, or `SettingsError::ParseFile` if the TOML is malformed or
-    /// contains unrecognised keys.
+    /// Returns `SettingsError::NotUtf8` if the bytes are not UTF-8, or
+    /// `SettingsError::ParseFile` if the TOML is malformed or contains
+    /// unrecognised keys.
     pub fn parse_file_contents(path: &Path, contents: &[u8]) -> Result<Self, SettingsError> {
         let text = std::str::from_utf8(contents).map_err(|_| SettingsError::NotUtf8 {
             path: path.to_path_buf(),
         })?;
-        if let Some(message) = find_moved_key(text) {
-            return Err(SettingsError::MovedKey {
-                path: path.to_path_buf(),
-                message,
-            });
-        }
         toml::from_str(text).map_err(|source| SettingsError::ParseFile {
             path: path.to_path_buf(),
             source: Box::new(source),

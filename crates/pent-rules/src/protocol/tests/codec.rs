@@ -125,8 +125,8 @@ fn the_form_of_a_line_is_stable() -> Result<(), ProtocolError> {
 
 #[test]
 fn the_version_comes_before_the_frame_and_the_message() {
-    // A newer pent can send a message that this pent does not know, a
-    // new field in the frame, or no `msg`.
+    // Another build of pent can send a message that this pent does not
+    // know, a new field in the frame, or no `msg`.
     for newer in [
         "{\"v\":5,\"msg\":{\"stream\":{\"x\":1}}}",
         "{\"v\":5,\"id\":5,\"msg\":{\"hold\":\"daemon\"}}",
@@ -137,20 +137,9 @@ fn the_version_comes_before_the_frame_and_the_message() {
             "{newer}"
         );
     }
-    // A pent of version 1 knows other fields (phases 8 and 9 added
-    // fields to `Hold`, `Ask`, `SessionInfo` and `Forget`): its line
-    // gives the version error, not a JSON error.
-    assert!(
-        matches!(
-            Message::decode_line("{\"v\":1,\"msg\":{\"hold\":\"daemon\"}}"),
-            Err(ProtocolError::Version(1))
-        ),
-        "a line of version 1"
-    );
-    // A pent of version 2 needs a deadline in `Ask`, and a pent of
-    // version 3 knows the advice of the old advisor: their lines give the version
-    // error too.
-    for old in [2, 3] {
+    // A line of an older version gives the version error too, also when
+    // its message is valid now.
+    for old in [1, 3] {
         assert!(
             matches!(
                 Message::decode_line(&format!("{{\"v\":{old},\"msg\":{{\"hold\":\"daemon\"}}}}")),

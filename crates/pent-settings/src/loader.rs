@@ -282,14 +282,16 @@ mod tests {
     }
 
     #[test]
-    fn test_load_old_global_config_names_the_new_flow() -> TestResult {
+    fn test_load_an_unknown_key_names_the_file_and_the_key() -> TestResult {
         let dir = tempfile::tempdir()?;
         let global = dir.path().join("pent.toml");
         fs::write(&global, "[proxy]\ndomain_allowlist = [\"a.com\"]\n")?;
         let err = ConfigLoader::load_from(dir.path(), Some(&global))
             .err()
             .ok_or("expected an error")?;
-        assert!(err.to_string().contains("pent rules"), "{err}");
+        let text = err.to_string();
+        assert!(text.contains("pent.toml"), "{text}");
+        assert!(text.contains("domain_allowlist"), "{text}");
         Ok(())
     }
 }

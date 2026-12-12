@@ -238,11 +238,9 @@ Each layer answers `allow`, `deny` or `skip` (the next layer decides).
 
 ## 8. No model
 
-**Pent has no model.** 0.3.0 had an advisor: a local model that
-recommended an answer, and a key of the human accepted it. It was too slow
-on a normal machine, and the facts of each question (section 11) and the
-fixed groups of the monitor give the human the same help. The release
-after 0.3.0 removes it (decision of the user, 2026-12-12). The human decides each question.
+**Pent has no model.** The human decides each question, with the facts of
+the question (section 11) and the fixed groups of the monitor. A model was
+too slow on a normal machine (decision of the user, 2026-12-12).
 
 ## 9. Agents
 
@@ -339,9 +337,6 @@ command = ["sh", "-c", "notify-send -A open=Open pent \"$PENT_PENDING programs n
 | `pent daemon` | Run pentd in the foreground. |
 | `pent check` | Show what the kernel gives (Landlock, user namespaces, FUSE, the PID namespace). |
 | `pent config init`, `show`, `edit` | The global settings. |
-
-The commands of version 0.2.x (`pent watch`, `pent trust`, `pent untrust`,
-`pent profile`, `--trace`) are gone. The rules of 0.2.x are not used.
 
 ## 14. Measured facts
 

@@ -11,17 +11,14 @@ Pent is below 1.0, so a minor version can break what you have.
 - **The advisor model.** It was too slow on a normal machine. The keys
   `r` and `R`, the section `[advisor]` of `pent.toml`, the advice in
   `pent questions` and the advisor check of `pent check` are gone. You
-  decide each question; the facts of the question and the groups of the
-  monitor stay. A `pent.toml` with `[advisor]` now gives an error that
-  tells you to remove the section.
-- **The source `model` in a rule file.** No release wrote it.
+  decide each question. Remove `[advisor]` from your `pent.toml`.
+- **The messages for old keys of `pent.toml`.** An unknown key is now a
+  plain error that names the file and the key.
 
 ### Changed
 
-- **The protocol of `pentd.sock` is version 4.** A `pent run` or a
-  `pent monitor` of 0.3.0 gets a clear version error from a pentd of this
-  version. Stop the old pentd after the update (`systemctl --user restart
-  pentd`, or end each run).
+- **The protocol of `pentd.sock` is version 4.** Restart pentd after the
+  update (`systemctl --user restart pentd`, or end each run).
 
 ## 0.3.0 — 2026-12-11
 

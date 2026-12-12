@@ -20,20 +20,6 @@ fn the_notify_command_is_a_program_and_its_arguments() {
 }
 
 #[test]
-fn the_old_sections_of_a_model_say_that_it_is_gone() {
-    for old in [
-        "[judge]\nserver = \"http://127.0.0.1:8012\"\n",
-        "[advisor]\nmodel = \"qwen\"\n",
-    ] {
-        let parsed = PentConfig::parse(old);
-        assert!(
-            matches!(&parsed, Err(SettingsError::MovedKey { message, .. }) if message.contains("remove the section")),
-            "{old}: {parsed:?}"
-        );
-    }
-}
-
-#[test]
 fn test_parse_empty_config() {
     let config = PentConfig::parse("").unwrap();
     assert!(config.sandbox.mounts.is_empty());
@@ -66,44 +52,6 @@ fn test_private_destinations_parse() {
         Some(PrivateDestinations::Allow)
     );
     assert!(PentConfig::parse("[proxy]\nprivate_destinations = \"maybe\"\n").is_err());
-}
-
-#[test]
-fn test_old_keys_name_the_new_flow() {
-    for (toml, key) in [
-        (
-            "[proxy]\ndomain_allowlist = [\"a.com\"]\n",
-            "`domain_allowlist`",
-        ),
-        ("[sandbox.paths]\nread = [\"/x\"]\n", "`sandbox.paths`"),
-        ("profiles = [\"@npm\"]\n", "`profiles`"),
-        (
-            "[sandbox.network]\nmode = \"blocked\"\n",
-            "`sandbox.network`",
-        ),
-    ] {
-        let err = PentConfig::parse(toml).unwrap_err();
-        let msg = err.to_string();
-        assert!(msg.contains(key), "{toml:?}: {msg}");
-        assert!(msg.starts_with("pent.toml: "), "{toml:?}: {msg}");
-        if key != "`sandbox.network`" {
-            assert!(msg.contains("pent rules"), "{toml:?}: {msg}");
-        }
-    }
-}
-
-#[test]
-fn test_old_key_error_names_the_file() {
-    let err = PentConfig::parse_file_contents(
-        Path::new("/x/pent.toml"),
-        b"[proxy]\ndomain_allowlist = []\n",
-    )
-    .unwrap_err();
-    assert_eq!(
-        err.to_string(),
-        "/x/pent.toml: `domain_allowlist` was removed: pent asks for each domain and keeps \
-             the answer as a rule; see `pent rules`"
-    );
 }
 
 #[test]

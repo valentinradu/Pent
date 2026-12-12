@@ -22,7 +22,7 @@ Delete this file when each step is done. After each step, the user runs
 
 ### 0. Remove the advisor (done)
 
-Commits `fb5f418`, `cc660c2` and `5086a63` on `next`.
+Commits `fb5f418` to the removal of the old keys, on `next`.
 
 ### 1. The policy format, version 2
 
@@ -42,10 +42,9 @@ Commits `fb5f418`, `cc660c2` and `5086a63` on `next`.
   - Pent adds each answer to the correct list with `toml_edit`, and it
     keeps the comments. A comment after each line gives the date and the
     source.
-- **The conversion:** pent converts each rule file of 0.3.0 one time, and
-  it keeps the old file as `KEY.toml.bak`.
-- **The tests:** the parse, the round trip, the conversion, and each
-  refused form. The fuzz target `rule_file` reads the new format. Run the
+- **No conversion.** Below 1.0, pent keeps no compatibility. A rule file
+  of version 1 gives the version error, and the user deletes it.
+- **The tests:** the parse, the round trip, and each refused form. The fuzz target `rule_file` reads the new format. Run the
   fuzz target only when the user asks.
 
 ### 2. The evaluator of the layers
