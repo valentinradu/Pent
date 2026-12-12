@@ -20,7 +20,7 @@ of pentd does not stop a run.
   loop, and the groups of the questions in `group.rs`).
 - `crates/pent/src/commands/answer.rs` (`pent allow`, `pent deny`,
   `pent questions`, `pent denials`), `crates/pent/src/commands/answer/agent.rs`
-  (the same commands through `agent.sock`, and `pent skip`) and `crates/pent/src/commands/rules.rs`
+  (the same commands through `run.sock`, and `pent justify`) and `crates/pent/src/commands/rules.rs`
   (`pent rules list`, `show`, `forget`).
 - `[notify]` in `crates/pent-settings/src/notify.rs` (`NotifySettings`).
 - `crates/pent-settings/src/runtime.rs`: the runtime directory.

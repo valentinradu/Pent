@@ -1,14 +1,14 @@
-//! The text of the agent about a question: the reason of a skip. The text is
+//! The text of the agent about a question: the reason of a justification. The text is
 //! untrusted.
 
 use serde::{Deserialize, Serialize};
 
 use super::QuestionId;
 
-/// The most bytes of the reason of a [`Skip`].
+/// The most bytes of the reason of a [`Justify`].
 pub const MAX_REASON_LEN: usize = 512;
 
-/// The reason of the agent for a [`Skip`]: text of 1 to [`MAX_REASON_LEN`]
+/// The reason of the agent for a [`Justify`]: text of 1 to [`MAX_REASON_LEN`]
 /// bytes. The agent chose it, so it is untrusted: a screen shows it through
 /// [`safe`](crate::text::safe).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -48,7 +48,7 @@ impl AgentReason {
 /// The agent sends a question up to the human, with a reason.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Skip {
+pub struct Justify {
     /// The question.
     pub id: QuestionId,
     /// Why the human must answer it.

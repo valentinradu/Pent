@@ -1,11 +1,11 @@
 //! The answers in pentd: the check of an answer, the write of its rule, the
-//! verdicts, the deny and the skip of the agent, and the forget of rules.
+//! verdicts, the deny and the justification of the agent, and the forget of rules.
 
 use std::collections::HashMap;
 
 use pent_rules::{
-    Answer, Forget, Forgotten, Message, QuestionId, RejectReason, Rule, RuleKey, Scope, SessionId,
-    Skip, Verdict,
+    Answer, Forget, Forgotten, Justify, Message, QuestionId, RejectReason, Rule, RuleKey, Scope,
+    SessionId, Verdict,
 };
 use pent_settings::ForgetRules;
 
@@ -56,18 +56,18 @@ impl Hub {
         self.apply(outbox, plan, Answerer::Session).await;
     }
 
-    /// Keep the reason of a skip of the agent of `session`, and send the
-    /// skip to the session, and to each watcher when the reason is new.
-    pub(super) fn skip(&self, session: SessionId, outbox: &Outbox, skip: Skip) {
+    /// Keep the reason of a justification of the agent of `session`, and send the
+    /// justification to the session, and to each watcher when the reason is new.
+    pub(super) fn justify(&self, session: SessionId, outbox: &Outbox, justification: Justify) {
         let mut state = self.lock();
-        let new = match state.queue.skip(session, &skip) {
+        let new = match state.queue.justify(session, &justification) {
             Ok(new) => new,
             Err(reason) => {
-                reject(outbox, Some(skip.id), reason);
+                reject(outbox, Some(justification.id), reason);
                 return;
             }
         };
-        let batch = Batch::of(&Message::Skip(skip.clone()));
+        let batch = Batch::of(&Message::Justify(justification.clone()));
         outbox.send(batch.clone());
         // A repeat of the same reason goes to no watcher.
         if new {

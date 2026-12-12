@@ -4,7 +4,7 @@
 use super::*;
 
 /// SEC-1 (`docs/audit/security-10.1.md`): the program can end its own
-/// question at a time that it chooses (`pent deny` on `agent.sock`).
+/// question at a time that it chooses (`pent deny` on `run.sock`).
 /// The human reads the selected question and presses `a`. When the
 /// question goes just before the key, the key must not answer another
 /// question that the human did not read: here a sensitive one. The key

@@ -9,7 +9,7 @@
 # It needs `jq`. See examples/claude-code/README.md.
 
 # Outside the sandbox of pent run there is no agent socket.
-[ -n "$PENT_AGENT_SOCK" ] || exit 0
+[ -n "$PENT_RUN_SOCK" ] || exit 0
 command -v jq >/dev/null 2>&1 || exit 0
 
 # One mark file for each session of Claude Code. /tmp in the sandbox is
@@ -38,6 +38,6 @@ jq -n --arg denials "$new" '{
       + $denials
       + "\nA refused access failed in the tool with a permission error. "
       + "`pent denials` lists each refusal of the run, and "
-      + "`pent skip ID REASON` sends an open question to the human with a reason.")
+      + "`pent justify ID REASON` sends an open question to the human with a reason.")
   }
 }'

@@ -29,7 +29,7 @@ fn a_merged_connection_starts_the_idle_time_again() {
     assert_eq!(next_idle(Some(t0), idle, &mut last, true, later), None);
 }
 
-/// The check of `pentd.sock` and `agent.sock`: a peer of the same user
+/// The check of `pentd.sock` and `run.sock`: a peer of the same user
 /// passes, and the same peer fails for another user.
 #[tokio::test]
 async fn only_the_same_user_may_talk_to_pentd() -> std::io::Result<()> {

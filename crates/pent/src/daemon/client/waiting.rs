@@ -128,7 +128,9 @@ impl Waiting {
                     self.end_agent(id, None, Err(AgentFailure::Rejected(rejected.reason)));
                 }
             },
-            Message::Skip(skip) => self.end_agent(skip.id, Some(AgentKind::Skip), Ok(())),
+            Message::Justify(justification) => {
+                self.end_agent(justification.id, Some(AgentKind::Justify), Ok(()))
+            }
             Message::PolicyQuestion(question) => {
                 if let Some(reply) = self.policy.pop_front() {
                     self.policy_numbered.insert(question.id, reply);

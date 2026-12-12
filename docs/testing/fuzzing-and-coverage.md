@@ -79,7 +79,7 @@ The HTML report is in `target/llvm-cov/html/index.html`.
 
 Two surfaces have no fuzz target:
 
-- `agent.sock` (`AgentRequest`, also the verb `new_denials`). Its decoder
+- `run.sock` (`AgentRequest`, also the verb `new_denials`). Its decoder
   is the one of `pentd.sock` (`decode_line`), and AG-1 has a unit test for
   each refused form.
 - The requests of the FUSE server. The `fuser` crate decodes the kernel

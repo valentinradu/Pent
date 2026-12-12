@@ -1,15 +1,15 @@
-//! `agent.sock`: the one channel of the agent in the sandbox
+//! `run.sock`: the one channel of the agent in the sandbox
 //! (`docs/design/pent.md`, section 9).
 //!
 //! `pent run` makes the socket in a new directory next to the runtime
-//! directory of pentd (`$XDG_RUNTIME_DIR/pent-agent-XXXXXX/agent.sock`), and
+//! directory of pentd (`$XDG_RUNTIME_DIR/pent-run-XXXXXX/run.sock`), and
 //! the sandbox gets it as an allowed Unix socket, named in
-//! [`AGENT_SOCK_VAR`]. The socket lives as long as the run, also when pentd
+//! [`RUN_SOCK_VAR`]. The socket lives as long as the run, also when pentd
 //! restarts. The protocol is [`pent_rules::agent`]:
 //!
 //! - `denials`: `pent run` answers from its own list of refusals
 //!   ([`DenialLog`]), so it works also without pentd.
-//! - `deny ID` and `skip ID REASON`: `pent run` relays them to pentd on the
+//! - `deny ID` and `justify ID REASON`: `pent run` relays them to pentd on the
 //!   connection of its session. pentd checks that the question belongs to
 //!   that session, and a deny holds for this run and for the exact target.
 //!
@@ -27,14 +27,14 @@ use tokio::net::{UnixListener, UnixStream};
 
 use crate::commands::decide::Decider;
 
-/// The variable that names `agent.sock` in the sandbox.
-pub(crate) const AGENT_SOCK_VAR: &str = "PENT_AGENT_SOCK";
+/// The variable that names `run.sock` in the sandbox.
+pub(crate) const RUN_SOCK_VAR: &str = "PENT_RUN_SOCK";
 
 /// The most different refusals in the list of a run. A refusal of the same
 /// access by the same program adds to the count of its entry.
 pub(crate) const MAX_DENIALS: usize = 1024;
 
-/// The most connections to `agent.sock` at one time. A later connection
+/// The most connections to `run.sock` at one time. A later connection
 /// closes at once, so the program cannot make `pent run` grow.
 const MAX_CONNECTIONS: usize = 16;
 
@@ -190,7 +190,7 @@ impl DenialLog {
     }
 }
 
-/// The server of `agent.sock`. The socket and its directory go when the
+/// The server of `run.sock`. The socket and its directory go when the
 /// value drops.
 pub(crate) struct AgentServer {
     dir: PathBuf,
@@ -207,13 +207,13 @@ impl Drop for AgentServer {
     }
 }
 
-/// Make a new directory `pent-agent-CODE` in `parent`, with the mode 0700.
+/// Make a new directory `pent-run-CODE` in `parent`, with the mode 0700.
 fn new_dir(parent: &Path) -> std::io::Result<PathBuf> {
     use std::os::unix::fs::DirBuilderExt as _;
     let mut tries = 0_u32;
     loop {
         let code = pent_rules::SessionId(crate::daemon::random::fresh(|_| false));
-        let dir = parent.join(format!("{}{code}", pent_rules::AGENT_DIR_PREFIX));
+        let dir = parent.join(format!("{}{code}", pent_rules::RUN_DIR_PREFIX));
         match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
             Ok(()) => return Ok(dir),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && tries < 8 => {
@@ -225,7 +225,7 @@ fn new_dir(parent: &Path) -> std::io::Result<PathBuf> {
 }
 
 impl AgentServer {
-    /// Make `agent.sock` in a new directory in `parent` (mode 0700), and
+    /// Make `run.sock` in a new directory in `parent` (mode 0700), and
     /// serve it with `decider`.
     ///
     /// # Errors
@@ -237,7 +237,7 @@ impl AgentServer {
     /// [`AgentServer::start`] with the idle time `idle` of a connection.
     fn start_with(parent: &Path, decider: Arc<Decider>, idle: Duration) -> std::io::Result<Self> {
         let dir = new_dir(parent)?;
-        let path = dir.join("agent.sock");
+        let path = dir.join("run.sock");
         let listener = match UnixListener::bind(&path) {
             Ok(listener) => listener,
             Err(e) => {
@@ -263,17 +263,17 @@ async fn accept_loop(listener: UnixListener, decider: Arc<Decider>, own_uid: u32
         let stream = match listener.accept().await {
             Ok((stream, _)) => stream,
             Err(e) => {
-                tracing::debug!("agent.sock: no connection: {e}");
+                tracing::debug!("run.sock: no connection: {e}");
                 tokio::time::sleep(ACCEPT_PAUSE).await;
                 continue;
             }
         };
         if !crate::daemon::is_same_user(&stream, own_uid) {
-            tracing::debug!("agent.sock refuses a peer of another user");
+            tracing::debug!("run.sock refuses a peer of another user");
             continue;
         }
         let Ok(slot) = Arc::clone(&slots).try_acquire_owned() else {
-            tracing::debug!("agent.sock has too many connections; one closes");
+            tracing::debug!("run.sock has too many connections; one closes");
             continue;
         };
         let decider = Arc::clone(&decider);
@@ -300,7 +300,7 @@ async fn connection(stream: UnixStream, decider: &Decider, idle: Duration) {
         let request = match AgentRequest::decode_line(&text) {
             Ok(request) => request,
             Err(e) => {
-                tracing::debug!("agent.sock closes a connection: {e}");
+                tracing::debug!("run.sock closes a connection: {e}");
                 return;
             }
         };
@@ -308,7 +308,7 @@ async fn connection(stream: UnixStream, decider: &Decider, idle: Duration) {
         for reply in replies(decider, request).await {
             match reply.encode_line() {
                 Ok(line) => out.push_str(&line),
-                Err(e) => tracing::debug!("agent.sock cannot send a reply: {e}"),
+                Err(e) => tracing::debug!("run.sock cannot send a reply: {e}"),
             }
         }
         match tokio::time::timeout(idle, write.write_all(out.as_bytes())).await {
@@ -336,7 +336,9 @@ async fn replies(decider: &Decider, request: AgentRequest) -> Vec<AgentReply> {
             replies
         }
         AgentRequest::Deny(id) => vec![done(decider.agent_deny(id).await)],
-        AgentRequest::Skip(skip) => vec![done(decider.agent_skip(skip).await)],
+        AgentRequest::Justify(justification) => {
+            vec![done(decider.agent_justify(justification).await)]
+        }
     }
 }
 
@@ -347,15 +349,15 @@ fn done(outcome: crate::daemon::client::AgentOutcome) -> AgentReply {
     }
 }
 
-/// The path of `agent.sock` when this process runs in the sandbox of
+/// The path of `run.sock` when this process runs in the sandbox of
 /// `pent run`.
 pub(crate) fn agent_socket() -> Option<PathBuf> {
-    std::env::var_os(AGENT_SOCK_VAR)
+    std::env::var_os(RUN_SOCK_VAR)
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
 }
 
-/// Send `request` on `agent.sock` at `socket`, and read the replies until
+/// Send `request` on `run.sock` at `socket`, and read the replies until
 /// the last one (`End`, `NewEnd`, `Done` or `Failed`).
 ///
 /// # Errors
@@ -367,7 +369,7 @@ pub(crate) async fn call(
 ) -> Result<Vec<AgentReply>, crate::error::CliError> {
     use crate::error::CliError;
     let failed = |e: &dyn std::fmt::Display| {
-        CliError::Other(format!("agent.sock ({}): {e}", socket.display()))
+        CliError::Other(format!("run.sock ({}): {e}", socket.display()))
     };
     let line = request.encode_line().map_err(|e| failed(&e))?;
     let mut stream = UnixStream::connect(socket).await.map_err(|e| failed(&e))?;

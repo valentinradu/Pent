@@ -47,7 +47,7 @@ pub(super) fn static_paths(
 ) -> Result<SandboxPaths, CliError> {
     let mut paths = grants.paths.clone();
     add_cli_paths(&mut paths, args);
-    // The agent runs `pent denials`, `pent deny` and `pent skip` with this
+    // The agent runs `pent denials`, `pent deny` and `pent justify` with this
     // binary, and its first run must not ask.
     if has_agent {
         if let Ok(exe) = std::env::current_exe() {

@@ -23,7 +23,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use pent_rules::{
-    AgentFailure, Ask, Event, Hold, Message, PolicyAsk, PolicyChoice, QuestionId, Skip, Verdict,
+    AgentFailure, Ask, Event, Hold, Justify, Message, PolicyAsk, PolicyChoice, QuestionId, Verdict,
 };
 use pent_settings::RuntimeDir;
 use tokio::net::UnixStream;
@@ -67,8 +67,8 @@ type AgentReply = tokio::sync::oneshot::Sender<AgentOutcome>;
 enum AgentKind {
     /// A deny: the verdict of the agent ends it.
     Deny,
-    /// A skip: the skip that pentd sends back ends it.
-    Skip,
+    /// A justification: the justification that pentd sends back ends it.
+    Justify,
 }
 
 /// The result of a question.
@@ -105,8 +105,8 @@ enum Command {
     Flush(tokio::sync::oneshot::Sender<()>),
     /// A deny of the agent for a question of this session.
     AgentDeny(QuestionId, AgentReply),
-    /// A skip of the agent for a question of this session.
-    Skip(Skip, AgentReply),
+    /// A justification of the agent for a question of this session.
+    Justify(Justify, AgentReply),
     /// The layers of the policy of the run.
     Layers(Vec<pent_rules::LayerInfo>),
     /// A question about a project policy. The reply is the choice, or
@@ -254,10 +254,11 @@ impl Session {
         self.agent(Command::AgentDeny(id, reply), result).await
     }
 
-    /// Send a skip of the agent, as [`Session::agent_deny`] does.
-    pub(crate) async fn agent_skip(&self, skip: Skip) -> AgentOutcome {
+    /// Send a justification of the agent, as [`Session::agent_deny`] does.
+    pub(crate) async fn agent_justify(&self, justification: Justify) -> AgentOutcome {
         let (reply, result) = tokio::sync::oneshot::channel();
-        self.agent(Command::Skip(skip, reply), result).await
+        self.agent(Command::Justify(justification, reply), result)
+            .await
     }
 
     async fn agent(

@@ -42,8 +42,8 @@
 //!   it. pentd never drops a question or a verdict.
 //! - [`Message::AgentDeny`]: the agent of a session denies one question of
 //!   that session, for this run and for the exact target, through
-//!   `agent.sock` and `pent run`.
-//! - [`Skip`]: the agent of a session sends one question of that session
+//!   `run.sock` and `pent run`.
+//! - [`Justify`]: the agent of a session sends one question of that session
 //!   up to the human, with a reason. pentd sends it to each watcher too.
 //! - [`PolicyAsk`]: a project policy with no valid signature, from
 //!   `pent run` to pentd. pentd gives it a number and sends a
@@ -54,7 +54,7 @@
 //!   from `pent monitor` to pentd. pentd sends it to the session and to
 //!   each watcher.
 //!
-//! The agent in the sandbox has its own protocol on `agent.sock` (see
+//! The agent in the sandbox has its own protocol on `run.sock` (see
 //! [`crate::agent`]); `pent run` relays two of its requests with the
 //! messages above.
 use serde::{Deserialize, Serialize};
@@ -75,7 +75,7 @@ mod time;
 pub use code::{BadCode, QuestionId, SessionId, CODE_SPACE};
 pub use event::{CauseLine, DecidedBy, Denial, Event, EventsDropped, LayerName, PolicyCause};
 pub use forget::{Forget, Forgotten};
-pub use notes::{AgentReason, BadReason, Skip, MAX_REASON_LEN};
+pub use notes::{AgentReason, BadReason, Justify, MAX_REASON_LEN};
 pub use project::{PolicyAnswer, PolicyAsk, PolicyChoice, PolicyQuestion};
 pub use question::{Answer, Ask, MenuIndex, Question, Request, Scope, Verdict};
 pub use reject::{RejectReason, Rejected};
@@ -146,8 +146,8 @@ pub enum Message {
     Gone(QuestionId),
     /// The agent of the session denies this question of the session.
     AgentDeny(QuestionId),
-    /// See [`Skip`].
-    Skip(Skip),
+    /// See [`Justify`].
+    Justify(Justify),
     /// See [`PolicyAsk`].
     PolicyAsk(PolicyAsk),
     /// See [`PolicyQuestion`].
@@ -188,7 +188,7 @@ struct FrameIn<T> {
 }
 
 /// Encode `msg` as one line of the version `version`, with its `\n`. The
-/// codec of each socket of pent (`pentd.sock`, `agent.sock`).
+/// codec of each socket of pent (`pentd.sock`, `run.sock`).
 pub(crate) fn encode_frame<T: Serialize>(version: u32, msg: &T) -> Result<String, ProtocolError> {
     let mut line = serde_json::to_string(&FrameOut { v: version, msg })?;
     if line.len() > MAX_LINE_LEN {

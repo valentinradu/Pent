@@ -1,4 +1,4 @@
-//! The protocol of `agent.sock`: JSON lines between the agent in the
+//! The protocol of `run.sock`: JSON lines between the agent in the
 //! sandbox and `pent run` (`docs/design/pent.md`, section 9).
 //!
 //! Each line is one frame, `{"v":1,"msg":{...}}`, and ends with `\n`, as on
@@ -14,10 +14,10 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::protocol::{
-    DecidedBy, ProtocolError, QuestionId, RejectReason, Request, Skip, Timestamp,
+    DecidedBy, Justify, ProtocolError, QuestionId, RejectReason, Request, Timestamp,
 };
 
-/// The version of the protocol of `agent.sock`.
+/// The version of the protocol of `run.sock`.
 pub(crate) const AGENT_PROTOCOL_VERSION: u32 = 1;
 
 /// A request of the agent.
@@ -36,7 +36,7 @@ pub enum AgentRequest {
     /// target.
     Deny(QuestionId),
     /// Send one open question of the run up to the human, with a reason.
-    Skip(Skip),
+    Justify(Justify),
 }
 
 /// A place in the order of the refusals of a run, for
@@ -156,7 +156,7 @@ pub enum AgentReply {
 }
 
 /// The codec of the lines: the one of `pentd.sock`, with the version of
-/// `agent.sock`.
+/// `run.sock`.
 fn encode<T: Serialize>(msg: &T) -> Result<String, ProtocolError> {
     crate::protocol::encode_frame(AGENT_PROTOCOL_VERSION, msg)
 }
@@ -266,7 +266,7 @@ mod tests {
                 place: 3,
             })),
             AgentRequest::Deny(id("k3m9tx")),
-            AgentRequest::Skip(Skip {
+            AgentRequest::Justify(Justify {
                 id: id("k3m9tx"),
                 reason,
             }),
@@ -305,7 +305,7 @@ mod tests {
     }
 
     /// No line of `pentd.sock` is a request of the agent that changes a
-    /// question: an allow cannot reach pentd through `agent.sock`. Only
+    /// question: an allow cannot reach pentd through `run.sock`. Only
     /// `Message::Denials(None)` reads as the request `Denials`, which only
     /// reads the refusals of the run.
     #[test]
@@ -332,7 +332,7 @@ mod tests {
         }
         // The two sockets have their own versions, so `denials` of
         // `pentd.sock` does not decode either. The same body with the
-        // version of `agent.sock` is the request of the agent.
+        // version of `run.sock` is the request of the agent.
         let line = Message::Denials(None)
             .encode_line()
             .unwrap_or_else(|e| panic!("{e}"));
@@ -363,7 +363,7 @@ mod tests {
         let long = "x".repeat(crate::protocol::MAX_REASON_LEN + 1);
         assert!(AgentReason::try_from(long).is_err());
         let line = format!(
-            r#"{{"v":1,"msg":{{"skip":{{"id":"k3m9tx","reason":"{}"}}}}}}"#,
+            r#"{{"v":1,"msg":{{"justify":{{"id":"k3m9tx","reason":"{}"}}}}}}"#,
             "x".repeat(crate::protocol::MAX_REASON_LEN + 1)
         );
         assert!(AgentRequest::decode_line(&line).is_err());

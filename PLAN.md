@@ -131,7 +131,7 @@ Commits `fb5f418` to the removal of the old keys, on `next`.
 - **The rules tab** shows the global policy, the remembered answers and
   the project policy of each session.
 
-### 7. The names of the channel in the sandbox
+### 7. The names of the channel in the sandbox (done)
 
 - **The socket:** `agent.sock` becomes `run.sock`, and `PENT_AGENT_SOCK`
   becomes `PENT_RUN_SOCK`.

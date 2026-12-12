@@ -67,7 +67,7 @@ pub(super) async fn run(
                 let _ = done.send(());
             }
             Command::Event(..) | Command::Layers(_) => {}
-            Command::AgentDeny(_, reply) | Command::Skip(_, reply) => {
+            Command::AgentDeny(_, reply) | Command::Justify(_, reply) => {
                 // The agent can be gone after its wait.
                 let _ = reply.send(Err(AgentFailure::NoPentd));
             }
@@ -184,10 +184,10 @@ async fn serve(
                         break Served::Lost;
                     }
                 }
-                Some(Command::Skip(skip, reply)) => {
-                    let id = skip.id;
-                    let message = Message::Skip(skip);
-                    if !send_agent(&mut write, &mut waiting, id, AgentKind::Skip, reply, &message).await {
+                Some(Command::Justify(justification, reply)) => {
+                    let id = justification.id;
+                    let message = Message::Justify(justification);
+                    if !send_agent(&mut write, &mut waiting, id, AgentKind::Justify, reply, &message).await {
                         break Served::Lost;
                     }
                 }

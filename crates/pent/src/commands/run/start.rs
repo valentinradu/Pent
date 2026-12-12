@@ -1,6 +1,6 @@
 //! The start of `pent run`: the key, the workspace, the rules, the
 //! settings, the environment, the classes, the chain of deciders, the hold
-//! on pentd and `agent.sock`.
+//! on pentd and `run.sock`.
 
 use std::collections::HashMap;
 use std::num::NonZeroU16;
@@ -32,12 +32,12 @@ pub(super) struct Start {
     pub(super) flag_ports: Vec<NonZeroU16>,
     /// The chain of deciders of the run.
     pub(super) decider: Arc<Decider>,
-    /// The server of `agent.sock`, or `None`.
+    /// The server of `run.sock`, or `None`.
     pub(super) agent: Option<crate::agent::AgentServer>,
 }
 
 /// Read the rules and the settings of the run, and make the chain of
-/// deciders, the hold on pentd and the server of `agent.sock`.
+/// deciders, the hold on pentd and the server of `run.sock`.
 ///
 /// # Errors
 /// Returns an error when the key, the workspace, the rules or the settings
@@ -117,7 +117,7 @@ pub(super) async fn start(args: &RunArgs, cwd: &Path) -> Result<Start, CliError>
         decider.classes(),
         crate::commands::decide::PathKind::of,
     );
-    // `agent.sock` (design, section 9): the agent reads the refusals of the
+    // `run.sock` (design, section 9): the agent reads the refusals of the
     // run, and it can deny or skip a question of the run. Without a sandbox
     // the program reaches pentd anyway, so it gets no socket.
     let agent = if args.no_sandbox {
@@ -127,7 +127,7 @@ pub(super) async fn start(args: &RunArgs, cwd: &Path) -> Result<Start, CliError>
     };
     if let Some(agent) = &agent {
         env_map.insert(
-            crate::agent::AGENT_SOCK_VAR.to_string(),
+            crate::agent::RUN_SOCK_VAR.to_string(),
             agent.path().to_string_lossy().into_owned(),
         );
     }
@@ -285,7 +285,7 @@ fn make_decider(
     Decider::new(flags, rules, classes, session)
 }
 
-/// Start the server of `agent.sock` next to the runtime directory of pentd,
+/// Start the server of `run.sock` next to the runtime directory of pentd,
 /// or in `/tmp` when that fails (a socket path has at most 108 bytes). Both
 /// are private directories of the sandbox, so the program does not see the
 /// file; the supervisor connects to it from the host. Without both, warn
@@ -304,7 +304,7 @@ fn start_agent(
         }
     }
     if let Some(e) = last {
-        ui::warn(format!("the run has no agent.sock: {e}"));
+        ui::warn(format!("the run has no run.sock: {e}"));
     }
     None
 }

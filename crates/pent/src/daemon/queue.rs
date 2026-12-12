@@ -23,8 +23,8 @@
 //!   with the scope `remember` becomes a rule.
 //! - **A question of a session that ended** stays open for [`ORPHAN_TTL`],
 //!   so a late answer still becomes a rule. Then the queue drops it.
-//! - **The agent of a session** can deny or skip only a question of that
-//!   session ([`Queue::check_agent_deny`], [`Queue::skip`]). Its deny holds
+//! - **The agent of a session** can deny or justify only a question of that
+//!   session ([`Queue::check_agent_deny`], [`Queue::justify`]). Its deny holds
 //!   for this run and for the exact target.
 
 mod plan;
@@ -34,8 +34,8 @@ use std::time::Duration;
 
 use super::random;
 use pent_rules::{
-    exact_target, Access, AgentReason, Answer, Ask, Class, Decision, MenuIndex, Question,
-    QuestionId, RejectReason, Request, RuleKey, Scope, SessionId, Skip, Source, Target, Verdict,
+    exact_target, Access, AgentReason, Answer, Ask, Class, Decision, Justify, MenuIndex, Question,
+    QuestionId, RejectReason, Request, RuleKey, Scope, SessionId, Source, Target, Verdict,
 };
 
 /// How long a question of a session that ended stays open.
@@ -47,7 +47,7 @@ struct Entry {
     question: Question,
     /// When the session of the question ended, or `None` while it runs.
     orphaned: Option<std::time::Instant>,
-    /// The reason of the agent of the session, after a skip. It is
+    /// The reason of the agent of the session, after a justification. It is
     /// untrusted.
     reason: Option<AgentReason>,
 }
@@ -303,24 +303,28 @@ impl Queue {
         Ok(plan)
     }
 
-    /// Keep the reason of a skip of the agent of `session`. A later skip
+    /// Keep the reason of a justification of the agent of `session`. A later justification
     /// of the same question replaces the reason. Returns true when the
     /// reason is new: a repeat of the same reason changes nothing.
     ///
     /// # Errors
     /// Returns `UnknownQuestion` when the question is not an open question
     /// of `session`.
-    pub(crate) fn skip(&mut self, session: SessionId, skip: &Skip) -> Result<bool, RejectReason> {
-        self.own_entry(session, skip.id)?;
+    pub(crate) fn justify(
+        &mut self,
+        session: SessionId,
+        justification: &Justify,
+    ) -> Result<bool, RejectReason> {
+        self.own_entry(session, justification.id)?;
         let entry = self
             .seq_of
-            .get(&skip.id)
+            .get(&justification.id)
             .and_then(|seq| self.open.get_mut(seq))
             .ok_or(RejectReason::UnknownQuestion)?;
-        if entry.reason.as_ref() == Some(&skip.reason) {
+        if entry.reason.as_ref() == Some(&justification.reason) {
             return Ok(false);
         }
-        entry.reason = Some(skip.reason.clone());
+        entry.reason = Some(justification.reason.clone());
         Ok(true)
     }
 
@@ -335,11 +339,11 @@ impl Queue {
         self.entry(id).map(|e| &e.question)
     }
 
-    /// The skip of each open question that has a reason, in the order of
+    /// The justification of each open question that has a reason, in the order of
     /// the questions.
-    pub(crate) fn skips(&self) -> impl Iterator<Item = Skip> + '_ {
+    pub(crate) fn justifications(&self) -> impl Iterator<Item = Justify> + '_ {
         self.open.values().filter_map(|e| {
-            e.reason.as_ref().map(|reason| Skip {
+            e.reason.as_ref().map(|reason| Justify {
                 id: e.question.id,
                 reason: reason.clone(),
             })

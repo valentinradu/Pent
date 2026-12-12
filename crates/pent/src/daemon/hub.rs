@@ -275,12 +275,12 @@ impl Hub {
                 };
                 self.agent_deny(*session, outbox, id).await;
             }
-            Message::Skip(skip) => {
+            Message::Justify(justification) => {
                 let Role::Session { id: session, .. } = role else {
-                    reject(outbox, Some(skip.id), RejectReason::NotPermitted);
+                    reject(outbox, Some(justification.id), RejectReason::NotPermitted);
                     return;
                 };
-                self.skip(*session, outbox, skip);
+                self.justify(*session, outbox, justification);
             }
             Message::PolicyAsk(ask) => {
                 let Role::Session { id, key, .. } = role else {

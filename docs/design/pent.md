@@ -34,7 +34,7 @@ the program runs. The answer is the rule, and pent keeps it for the next run.
  │ lookups in the rules        (fast path)      │   │                              │
  └──────────────────────────────────────────────┘   └──────────────▲───────────────┘
                      ▲                                             │ pentd.sock
-                     │ agent.sock (denials, deny, skip)            │
+                     │ run.sock (denials, deny, justify)           │
               the program (for example claude)        pent monitor, pent allow, scripts
 ```
 
@@ -218,7 +218,7 @@ Each layer answers `allow`, `deny` or `skip` (the next layer decides).
 |---|---|---|---|
 | 1. Fixed rules (the base, the pent class) | yes | yes | yes |
 | 2. The policy: the flags of `pent run`, the global layer, the projects | yes | yes | yes |
-| 3. The agent, through `agent.sock` | **no** | yes | yes |
+| 3. The agent, through `run.sock` | **no** | yes | yes |
 | 4. The human, in `pent monitor` | yes | yes | — |
 
 - **An answer has a width and a scope.** The width: the exact path, the
@@ -255,13 +255,13 @@ too slow on a normal machine (decision of the user, 2026-12-12).
   of the agent, also its file tools, is in the same sandbox.
 - **The agent cannot allow.** Inside the sandbox it cannot reach
   `pentd.sock`, the rules or `pent.toml`.
-- **`agent.sock` is the one channel of the agent.** `pent run` serves it for
-  the life of the run, and `PENT_AGENT_SOCK` names it. The verbs:
+- **`run.sock` is the one channel of the agent.** `pent run` serves it for
+  the life of the run, and `PENT_RUN_SOCK` names it. The verbs:
   - `denials`: the refusals of the run;
   - `new_denials MARK`: only the refusals after the mark of the client
     (`pent denials --new MARK_FILE`);
   - `deny ID`: holds for this run and the exact target only;
-  - `skip ID REASON`: sends the question to the human, with a reason.
+  - `justify ID REASON`: sends the question to the human, with a reason.
 
   pentd checks that the question belongs to the session. No verb allows.
 - **The agent learns of a refusal** from the error, or from a hook that runs
@@ -393,7 +393,7 @@ command = ["sh", "-c", "notify-send -A open=Open pent \"$PENT_PENDING programs n
 | `pent monitor` | Answer the questions. |
 | `pent questions` | List the open questions with their menus (`--json` for a script). |
 | `pent allow ID`, `pent deny ID` | Answer one question. `--width N` picks the target in the menu (0 is the exact target), `--remember` keeps a rule, and `--remember --here` keeps it for the workspace of the run. |
-| `pent skip ID REASON` | In the sandbox: send a question to the human, with a reason. |
+| `pent justify ID REASON` | In the sandbox: send a question to the human, with a reason. |
 | `pent denials [SESSION]` | Show the refusals of a session, or of each session, up to 5 minutes after its end. In the sandbox: the refusals of the run, or with `--new MARK_FILE` only the new ones. |
 | `pent rules list`, `show KEY`, `forget KEY [RULE]` | Read and change the rules. `forget` takes the number that `show` gives. |
 | `pent rules profile list`, `show`, `save`, `use`, `unuse`, `delete` | The profiles (section 12). |

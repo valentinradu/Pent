@@ -22,7 +22,7 @@ pub(crate) mod queue;
 pub(crate) mod random;
 pub(crate) mod server;
 
-/// The check of each Unix socket of pent (`pentd.sock`, `agent.sock`):
+/// The check of each Unix socket of pent (`pentd.sock`, `run.sock`):
 /// return true if the peer of `stream` is the user `own`. A peer whose
 /// credentials pent cannot read is refused too.
 pub(crate) fn is_same_user(stream: &tokio::net::UnixStream, own: u32) -> bool {
@@ -193,7 +193,7 @@ where
 
 /// One line of at most `MAX_LINE_LEN` bytes and its `\r\n` from `reader`,
 /// or `None` at the end of the stream. Each reader of a socket of pent
-/// (`pentd.sock`, `agent.sock`, both ends) reads through it, so no peer can
+/// (`pentd.sock`, `run.sock`, both ends) reads through it, so no peer can
 /// make it keep an endless line.
 ///
 /// # Errors

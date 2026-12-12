@@ -35,7 +35,7 @@ pub(crate) enum Command {
     Deny(AnswerArgs),
     /// Inside the sandbox of `pent run`: send one open question of the run
     /// up to the human, with a reason
-    Skip(SkipArgs),
+    Justify(JustifyArgs),
     /// List the open questions with their width menus
     Questions(QuestionsArgs),
     /// Answer the questions, and see the events and the rules, on a
@@ -120,7 +120,7 @@ pub(crate) struct AnswerArgs {
 }
 
 #[derive(Args)]
-pub(crate) struct SkipArgs {
+pub(crate) struct JustifyArgs {
     /// The code of the question, for example k3m9tx. `pent denials` shows
     /// it
     pub id: String,
@@ -132,8 +132,8 @@ pub(crate) struct SkipArgs {
 
 #[derive(Args)]
 pub(crate) struct QuestionsArgs {
-    /// Print each question as one line of JSON (for scripts). Each skip of
-    /// the agent is one more line {"skip":{...}}; its text is untrusted
+    /// Print each question as one line of JSON (for scripts). Each justification of
+    /// the agent is one more line {"justify":{...}}; its text is untrusted
     #[arg(long)]
     pub json: bool,
 }

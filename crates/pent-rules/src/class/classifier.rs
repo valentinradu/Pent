@@ -4,8 +4,8 @@
 use std::path::{Path, PathBuf};
 
 use super::{
-    Class, Sensitive, AGENT_DIR_PREFIX, ESCAPE_SOCKETS, HOME_AGENT_SOCKETS, PENT_HOME_DIRS,
-    RESOLVER_SOCKETS,
+    Class, Sensitive, ESCAPE_SOCKETS, HOME_AGENT_SOCKETS, PENT_HOME_DIRS, RESOLVER_SOCKETS,
+    RUN_DIR_PREFIX,
 };
 use crate::guard::{classify, guard_rules_with, GuardAccess, GuardRule, GuardTarget};
 use crate::localhost::CONTROL_PORTS;
@@ -18,7 +18,7 @@ pub struct Classifier {
     pub(super) guard: Vec<GuardRule>,
     pub(super) pent: Vec<PathBuf>,
     /// The directories where `pent run` makes the directory of an
-    /// `agent.sock` ([`AGENT_DIR_PREFIX`]): the parent of each directory of
+    /// `run.sock` ([`RUN_DIR_PREFIX`]): the parent of each directory of
     /// pent, and `/tmp`.
     agent_parents: Vec<PathBuf>,
 }
@@ -157,8 +157,8 @@ impl Classifier {
         self.pent.iter().any(|dir| path.starts_with(dir))
     }
 
-    /// Return true if `path` is in a directory of an `agent.sock`
-    /// ([`AGENT_DIR_PREFIX`]) where `pent run` makes one (SEC-7).
+    /// Return true if `path` is in a directory of an `run.sock`
+    /// ([`RUN_DIR_PREFIX`]) where `pent run` makes one (SEC-7).
     fn is_agent_socket(&self, path: &Path) -> bool {
         let Some(dir) = path.parent() else {
             return false;
@@ -166,7 +166,7 @@ impl Classifier {
         let named = dir
             .file_name()
             .and_then(|n| n.to_str())
-            .is_some_and(|n| n.starts_with(AGENT_DIR_PREFIX));
+            .is_some_and(|n| n.starts_with(RUN_DIR_PREFIX));
         named
             && dir
                 .parent()

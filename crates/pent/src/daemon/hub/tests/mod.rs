@@ -5,8 +5,8 @@
 use std::num::NonZeroU16;
 
 use pent_rules::{
-    Answer, Class, DecidedBy, Decision, Event, Hold, MenuIndex, QuestionId, Rejected, Request,
-    Scope, Skip, Source, Target, Timestamp, Verdict,
+    Answer, Class, DecidedBy, Decision, Event, Hold, Justify, MenuIndex, QuestionId, Rejected,
+    Request, Scope, Source, Target, Timestamp, Verdict,
 };
 use tokio::sync::mpsc;
 

@@ -82,8 +82,10 @@ impl Model {
             }
             Message::PolicyQuestion(question) => self.add_policy(question),
             Message::PolicyAnswer(answer) => self.policy_answered(answer),
-            Message::Skip(skip) if self.questions.iter().any(|q| q.id == skip.id) => {
-                self.reasons.insert(skip.id, skip.reason);
+            Message::Justify(justification)
+                if self.questions.iter().any(|q| q.id == justification.id) =>
+            {
+                self.reasons.insert(justification.id, justification.reason);
             }
             _ => {}
         }

@@ -155,11 +155,11 @@ fn the_details_show_the_facts_of_the_question_as_untrusted_text() {
 }
 
 #[test]
-fn a_skip_of_the_agent_shows_its_reason_as_untrusted_text() {
+fn a_justification_of_the_agent_shows_its_reason_as_untrusted_text() {
     let mut model = Model::default();
     model.apply(Message::Question(read(3, "claude", "/h/r/a", "/h/r")));
     let reason = pent_rules::AgentReason::try_from("needs it \u{1b}[31m".to_string()).unwrap();
-    model.apply(Message::Skip(pent_rules::Skip {
+    model.apply(Message::Justify(pent_rules::Justify {
         id: pent_rules::QuestionId(3),
         reason,
     }));
@@ -170,8 +170,8 @@ fn a_skip_of_the_agent_shows_its_reason_as_untrusted_text() {
         "{text}"
     );
     assert!(!text.contains('\u{1b}'), "{text}");
-    // A skip of a question that is not on the screen changes nothing.
-    model.apply(Message::Skip(pent_rules::Skip {
+    // A justification of a question that is not on the screen changes nothing.
+    model.apply(Message::Justify(pent_rules::Justify {
         id: pent_rules::QuestionId(9),
         reason: pent_rules::AgentReason::try_from("x".to_string()).unwrap(),
     }));

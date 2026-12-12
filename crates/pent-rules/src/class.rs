@@ -71,12 +71,12 @@ pub const HOME_AGENT_SOCKETS: &[(&str, &str)] = &[
 /// them.
 pub const PENT_HOME_DIRS: &[&str] = &[".config/pent", ".local/state/pent", ".local/share/pent"];
 
-/// The name prefix of the directory of an `agent.sock`. `pent run` makes
-/// `pent-agent-CODE` next to the runtime directory of pentd, or in `/tmp`.
+/// The name prefix of the directory of an `run.sock`. `pent run` makes
+/// `pent-run-CODE` next to the runtime directory of pentd, or in `/tmp`.
 /// A socket in such a directory is in the pent class: no answer opens the
-/// `agent.sock` of another run. The socket of the run itself is on the list
+/// `run.sock` of another run. The socket of the run itself is on the list
 /// of the sandbox, which the supervisor checks before the classes.
-pub const AGENT_DIR_PREFIX: &str = "pent-agent-";
+pub const RUN_DIR_PREFIX: &str = "pent-run-";
 
 /// Why an access is sensitive. The text of the warning comes from here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

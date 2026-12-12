@@ -230,8 +230,8 @@ hand. The test must fail on the mutant. The rows of removed code are gone.
 |---|---|
 | The queue does not check the session of a question. The deny of the agent keeps the source `human`. | `hub::tests::agent::the_agent_of_a_session_denies_only_its_own_questions` |
 | The deny of the agent takes the widest place of the menu. | `hub::tests::agent::the_deny_of_the_agent_names_the_exact_target` (a question of a port has one place, so the first test did not see it) |
-| `pent run` does not relay a deny. `pent run` does not relay a skip. `pent run` gives no exec access to its own binary. The normal end of the run does not drop the socket of the agent. `pent questions --json` writes a skip with no tag. | `pentd::agent::the_agent_can_deny_and_skip_but_never_allow` |
-| An idle connection to `agent.sock` has no time limit. | `agent::tests::an_idle_connection_frees_its_place_and_the_drop_removes_the_socket` |
+| `pent run` does not relay a deny. `pent run` does not relay a justification. `pent run` gives no exec access to its own binary. The normal end of the run does not drop the socket of the agent. `pent questions --json` writes a justification with no tag. | `pentd::agent::the_agent_can_deny_and_justify_but_never_allow` |
+| An idle connection to `run.sock` has no time limit. | `agent::tests::an_idle_connection_frees_its_place_and_the_drop_removes_the_socket` |
 
 ### The private sockets
 

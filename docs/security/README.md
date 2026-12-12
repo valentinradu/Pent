@@ -15,7 +15,7 @@ The reports describe the current code of the branch `next`.
 | [pentd.md](pentd.md) | The daemon, its socket, its lock, its queue, the clients of the CLI and `pent monitor` |
 | [run.md](run.md) | The rules in `pent run`: the key, the chain of deciders, the grants, the questions and the events |
 | [fuse.md](fuse.md) | The FUSE server, the grafts and the FUSE areas |
-| [agent.md](agent.md) | `agent.sock`, the channel of the agent in the sandbox |
+| [agent.md](agent.md) | `run.sock`, the channel of the agent in the sandbox |
 | [differential.md](differential.md) | The differential tests: the rules against the kernel |
 | [fuzzing.md](fuzzing.md) | The findings of the fuzz runs of the parsers |
 

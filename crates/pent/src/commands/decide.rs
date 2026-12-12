@@ -89,7 +89,7 @@ pub(crate) struct Decider {
     /// layer (the proxy), and it takes its cause from here: an answer or a
     /// deadline has a question that the chain alone cannot know again.
     hooked: Mutex<std::collections::VecDeque<Hooked>>,
-    /// The refusals of the run, for `agent.sock`. No decision reads them.
+    /// The refusals of the run, for `run.sock`. No decision reads them.
     refusals: Mutex<crate::agent::DenialLog>,
     /// The recent decisions of each program: the earlier accesses in the
     /// context of a question. No decision reads them.
@@ -199,13 +199,13 @@ impl Decider {
         }
     }
 
-    /// Relay a skip of the agent to pentd (see [`Session::agent_skip`]).
-    pub(crate) async fn agent_skip(
+    /// Relay a justification of the agent to pentd (see [`Session::agent_justify`]).
+    pub(crate) async fn agent_justify(
         &self,
-        skip: pent_rules::Skip,
+        justification: pent_rules::Justify,
     ) -> crate::daemon::client::AgentOutcome {
         match &self.session {
-            Some(session) => session.agent_skip(skip).await,
+            Some(session) => session.agent_justify(justification).await,
             None => Err(pent_rules::AgentFailure::NoPentd),
         }
     }

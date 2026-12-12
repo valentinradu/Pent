@@ -141,7 +141,7 @@ impl Decision {
 pub enum Source {
     /// The human, in `pent monitor` or with `pent allow`.
     Human,
-    /// The agent in the sandbox, through `agent.sock`. It can only deny,
+    /// The agent in the sandbox, through `run.sock`. It can only deny,
     /// for one run, so pentd never writes a rule for its answer.
     Agent,
 }

@@ -1,8 +1,8 @@
 //! `pent allow`, `pent deny`, `pent questions` and `pent denials`: the
 //! clients of pentd for a script or a terminal.
 //!
-//! Inside the sandbox of `pent run` ([`crate::agent::AGENT_SOCK_VAR`] is
-//! set), `pent denials`, `pent deny` and `pent skip` use `agent.sock`, and
+//! Inside the sandbox of `pent run` ([`crate::agent::RUN_SOCK_VAR`] is
+//! set), `pent denials`, `pent deny` and `pent justify` use `run.sock`, and
 //! `pent allow` fails: the agent cannot allow.
 //!
 //! Each command sends one request to pentd (see [`Call`]). The data goes to
@@ -26,7 +26,7 @@ use crate::daemon::call::Call;
 use crate::daemon::DaemonError;
 use crate::error::CliError;
 use crate::ui;
-pub(crate) use agent::skip;
+pub(crate) use agent::justify;
 use agent::{agent_denials, agent_deny, agent_new_denials};
 
 /// `pent allow ID` and `pent deny ID`: answer one question.
@@ -93,17 +93,17 @@ pub(crate) fn verdict_text(verdict: &Verdict) -> String {
 }
 
 /// `pent questions`: list the open questions. A question that the agent
-/// skipped shows its reason as untrusted text; with `--json`, each skip is
-/// one more line `{"skip":{...}}` after the questions, so a script cannot
+/// skipped shows its reason as untrusted text; with `--json`, each justification is
+/// one more line `{"justify":{...}}` after the questions, so a script cannot
 /// take it for a question.
 pub(crate) async fn questions(args: &QuestionsArgs) -> Result<(), CliError> {
     let mut call = Call::send(&RuntimeDir::from_env(), &Message::Questions).await?;
     let mut questions = Vec::new();
-    let mut skips = Vec::new();
+    let mut justifications = Vec::new();
     loop {
         match call.next().await? {
             Message::Question(question) => questions.push(question),
-            Message::Skip(skip) => skips.push(skip),
+            Message::Justify(justification) => justifications.push(justification),
             Message::Rejected(Rejected { reason, .. }) => {
                 return Err(DaemonError::Rejected(reason).into())
             }
@@ -116,8 +116,8 @@ pub(crate) async fn questions(args: &QuestionsArgs) -> Result<(), CliError> {
         for question in &questions {
             println!("{}", serde_json::to_string(question).map_err(failed)?);
         }
-        for skip in &skips {
-            let tagged = serde_json::json!({ "skip": skip });
+        for justification in &justifications {
+            let tagged = serde_json::json!({ "justify": justification });
             println!("{}", serde_json::to_string(&tagged).map_err(failed)?);
         }
         return Ok(());
@@ -125,10 +125,10 @@ pub(crate) async fn questions(args: &QuestionsArgs) -> Result<(), CliError> {
     let home = dirs::home_dir();
     for question in &questions {
         print!("{}", question_text(question, home.as_deref()));
-        if let Some(skip) = skips.iter().find(|s| s.id == question.id) {
+        if let Some(justification) = justifications.iter().find(|s| s.id == question.id) {
             println!(
                 "    the agent says (untrusted): {}",
-                safe(skip.reason.as_str())
+                safe(justification.reason.as_str())
             );
         }
     }

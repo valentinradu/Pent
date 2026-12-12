@@ -16,8 +16,8 @@ The scope is each parser that reads bytes which an attacker chooses:
 | The protocol of `pentd.sock` | `crates/pent-rules/src/protocol.rs` | A client of the socket ([protocol.md](protocol.md), PR-7) |
 | The rule files | `crates/pent-rules/src/rule_file.rs` | The user, by hand ([rules.md](rules.md), RF-11) |
 
-`agent.sock` and the requests of the FUSE server have no fuzz target. The
-decoder of `agent.sock` is the one of `pentd.sock` (AG-1 in
+`run.sock` and the requests of the FUSE server have no fuzz target. The
+decoder of `run.sock` is the one of `pentd.sock` (AG-1 in
 [agent.md](agent.md)), and the `fuser` crate decodes the FUSE messages.
 
 A finding has a test. A test of an open finding holds the secure assertion

@@ -136,7 +136,7 @@ pub(crate) struct Model {
     questions: Vec<Question>,
     /// The selected place in the menu of each question.
     widths: HashMap<QuestionId, u16>,
-    /// The reason of the agent for each question that it skipped. It is
+    /// The reason of the agent for each question that it justified. It is
     /// untrusted.
     reasons: HashMap<QuestionId, pent_rules::AgentReason>,
     selected: Option<QuestionId>,
@@ -363,7 +363,7 @@ impl Model {
         self.status = Some(text);
     }
 
-    /// The reason of the agent for the question `id`, after a skip.
+    /// The reason of the agent for the question `id`, after a justification.
     pub(crate) fn reason(&self, id: QuestionId) -> Option<&pent_rules::AgentReason> {
         self.reasons.get(&id)
     }

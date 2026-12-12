@@ -19,7 +19,7 @@ run. Linux only, no root, no capability. License: MIT.
 pent          the CLI: run, monitor, allow, deny, skip, questions, denials,
               rules, config, check, daemon (pentd)
 pent-rules    the rules, the rule files, the classes, the guard list, the
-              protocols of pentd.sock and agent.sock, psl
+              protocols of pentd.sock and run.sock, psl
 pent-settings pent.toml (PentConfig), the rule store
 pent-sandbox  namespaces, Landlock, FUSE, the seccomp supervisor
 pent-proxy    DNS server, SOCKS5 and HTTP CONNECT proxy

@@ -216,7 +216,7 @@ fn check_sandbox(args: &RunArgs) -> Result<(), CliError> {
 
 /// Spawn the command of `command` in the sandbox of `sandbox_cfg`, send its
 /// events to the chain `decider`, and exit as the command exits. The proxy,
-/// the server of `agent.sock` and the forwarders of `events` stop at the
+/// the server of `run.sock` and the forwarders of `events` stop at the
 /// end.
 ///
 /// # Errors

@@ -1,4 +1,4 @@
-//! The tests of the agent of a session: its deny, its skip, and the limits
+//! The tests of the agent of a session: its deny, its justification, and the limits
 //! of both.
 
 use super::*;
@@ -24,12 +24,16 @@ async fn the_agent_of_a_session_denies_only_its_own_questions() {
         &messages(&mut rx_b)[..],
         [Message::Rejected(Rejected { id: Some(r), reason: RejectReason::UnknownQuestion })] if *r == id_a
     ));
-    let skip = Skip {
+    let justification = Justify {
         id: id_a,
         reason: reason("x"),
     };
-    hub.handle(&mut role_b, &session_b, Message::Skip(skip.clone()))
-        .await;
+    hub.handle(
+        &mut role_b,
+        &session_b,
+        Message::Justify(justification.clone()),
+    )
+    .await;
     assert!(matches!(
         &messages(&mut rx_b)[..],
         [Message::Rejected(Rejected {
@@ -42,7 +46,8 @@ async fn the_agent_of_a_session_denies_only_its_own_questions() {
     let mut plain = Role::Client;
     hub.handle(&mut plain, &client, Message::AgentDeny(id_a))
         .await;
-    hub.handle(&mut plain, &client, Message::Skip(skip)).await;
+    hub.handle(&mut plain, &client, Message::Justify(justification))
+        .await;
     let refused = messages(&mut rx_c);
     assert_eq!(refused.len(), 2);
     assert!(refused.iter().all(|m| matches!(
@@ -132,24 +137,27 @@ async fn the_deny_of_the_agent_names_the_exact_target() {
     );
 }
 
-/// A skip keeps its reason on the question: the session and each
+/// A justification keeps its reason on the question: the session and each
 /// watcher get it, and so do `pent questions` and a new watcher.
 #[tokio::test]
-async fn a_skip_of_the_agent_reaches_each_watcher() {
+async fn a_justification_of_the_agent_reaches_each_watcher() {
     let hub = hub_with(None);
     let (watcher, mut watched, _c) = Outbox::new();
     hub.handle(&mut Role::Client, &watcher, Message::Watch)
         .await;
     let (mut role, session, mut rx, id) = ask_port_rx(&hub, 5432).await;
     drain(&mut watched);
-    let skip = Skip {
+    let justification = Justify {
         id,
         reason: reason("the tests need the database"),
     };
-    hub.handle(&mut role, &session, Message::Skip(skip.clone()))
+    hub.handle(&mut role, &session, Message::Justify(justification.clone()))
         .await;
-    assert_eq!(messages(&mut rx), [Message::Skip(skip.clone())]);
-    assert_eq!(messages(&mut watched), [Message::Skip(skip.clone())]);
+    assert_eq!(messages(&mut rx), [Message::Justify(justification.clone())]);
+    assert_eq!(
+        messages(&mut watched),
+        [Message::Justify(justification.clone())]
+    );
     // The question stays open for the human.
     assert_eq!(hub.lock().queue.len(), 1);
 
@@ -158,10 +166,10 @@ async fn a_skip_of_the_agent_reaches_each_watcher() {
         .await;
     let listed = messages(&mut rx_c);
     assert!(
-        matches!(&listed[..], [Message::Question(q), Message::Skip(s), Message::End] if q.id == id && *s == skip),
+        matches!(&listed[..], [Message::Question(q), Message::Justify(s), Message::End] if q.id == id && *s == justification),
         "{listed:?}"
     );
     let (late, mut rx_late, _cl) = Outbox::new();
     hub.handle(&mut Role::Client, &late, Message::Watch).await;
-    assert!(messages(&mut rx_late).contains(&Message::Skip(skip)));
+    assert!(messages(&mut rx_late).contains(&Message::Justify(justification)));
 }

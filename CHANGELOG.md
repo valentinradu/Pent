@@ -56,6 +56,11 @@ Pent is below 1.0, so a minor version can break what you have.
   its width. Before, the most specific rule won.
 - **`pent rules show`** gives the number, the decision and the target of
   each rule, with no source and no date.
+- **The channel of the agent in the sandbox:** `agent.sock` is now
+  `run.sock`, `PENT_AGENT_SOCK` is now `PENT_RUN_SOCK`, and `pent skip ID
+  REASON` is now `pent justify ID REASON`. `pent questions --json` writes
+  a justification as `{"justify":{...}}`. Update a hook that uses the old
+  names, for example the hook in `examples/claude-code`.
 - **The protocol of `pentd.sock` is version 5.** Restart pentd after the
   update (`systemctl --user restart pentd`, or end each run).
 

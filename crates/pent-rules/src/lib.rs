@@ -8,7 +8,7 @@
 //! - `guard` (internal): the sensitive paths of the guard list, which the
 //!   classes read.
 //! - [`protocol`]: the messages of `pentd.sock` and their JSON lines codec.
-//! - [`agent`]: the messages of `agent.sock`.
+//! - [`agent`]: the messages of `run.sock`.
 //! - [`context`]: the facts of a question (the chain of processes, the
 //!   working directory, the earlier accesses).
 //! - [`place`]: the descriptions of known places, paths and domains.
@@ -41,8 +41,8 @@ pub mod text;
 pub use agent::{AgentDenial, AgentFailure, AgentReply, AgentRequest, Mark, MarkError};
 pub use authority::{parse_authority, Authority, AuthorityError, AuthorityHost};
 pub use class::{
-    exact_target, Class, Classifier, GuardSpot, Sensitive, AGENT_DIR_PREFIX, ESCAPE_SOCKETS,
-    HOME_AGENT_SOCKETS, PENT_HOME_DIRS, RESOLVER_SOCKETS,
+    exact_target, Class, Classifier, GuardSpot, Sensitive, ESCAPE_SOCKETS, HOME_AGENT_SOCKETS,
+    PENT_HOME_DIRS, RESOLVER_SOCKETS, RUN_DIR_PREFIX,
 };
 pub use context::{
     Context, ContextTooLong, Earlier, ProcessFacts, MAX_ARGS, MAX_CHAIN, MAX_CONTEXT_LEN,
@@ -55,10 +55,11 @@ pub use place::{describe_place, tool_root};
 pub use policy::{Effective, Grantor, Layer, LayerSource, Policy};
 pub use protocol::{
     AgentReason, Answer, Ask, BadCode, BadReason, CauseLine, Deadline, DeadlineTooLong, DecidedBy,
-    Denial, Event, EventsDropped, Forget, Forgotten, Hold, LayerInfo, LayerName, MenuIndex,
-    Message, PolicyAnswer, PolicyAsk, PolicyCause, PolicyChoice, PolicyQuestion, ProtocolError,
-    Question, QuestionId, RejectReason, Rejected, Request, Scope, SessionId, SessionInfo, SignedBy,
-    Skip, Timestamp, Verdict, CODE_SPACE, MAX_DEADLINE, MAX_LINE_LEN, MAX_REASON_LEN,
+    Denial, Event, EventsDropped, Forget, Forgotten, Hold, Justify, LayerInfo, LayerName,
+    MenuIndex, Message, PolicyAnswer, PolicyAsk, PolicyCause, PolicyChoice, PolicyQuestion,
+    ProtocolError, Question, QuestionId, RejectReason, Rejected, Request, Scope, SessionId,
+    SessionInfo, SignedBy, Timestamp, Verdict, CODE_SPACE, MAX_DEADLINE, MAX_LINE_LEN,
+    MAX_REASON_LEN,
 };
 pub use rule::{
     is_exact, Access, Decision, Depth, DomainName, DomainNameError, DomainWidth, FileKind,

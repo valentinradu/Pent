@@ -1,4 +1,4 @@
-//! `agent.sock`: the agent of a run can deny and skip a question, but it
+//! `run.sock`: the agent of a run can deny and justify a question, but it
 //! can never allow one.
 
 use std::process::Stdio;
@@ -7,18 +7,18 @@ use crate::common::e2e::{have_tools, sandbox_ready, stdout, TestEnv, TestResult}
 use crate::common::PENT;
 use crate::support::{Reap, Runtime};
 
-/// The program of the test of `agent.sock`. `$P` is the `pent` binary, `$A`
+/// The program of the test of `run.sock`. `$P` is the `pent` binary, `$A`
 /// and `$B` are two files that no rule gives, and `$S` is the socket of
 /// pentd. Each access waits for a short deadline, so its question stays
 /// open.
 const AGENT_SCRIPT: &str = r#"exec 2>&1
 code_of() { "$P" denials | grep -F "$1" | sed -n 's/.*question \([2-9a-z]*\)).*/\1/p' | tail -n 1; }
-[ -n "$PENT_AGENT_SOCK" ] && echo agent-sock
+[ -n "$PENT_RUN_SOCK" ] && echo agent-sock
 cat "$A" 2>/dev/null || echo a-refused
 cat "$B" 2>/dev/null || echo b-refused
 a=$(code_of "$A"); b=$(code_of "$B")
 [ -n "$a" ] && [ -n "$b" ] && [ "$a" != "$b" ] && echo two-codes
-python3 -I - "$PENT_AGENT_SOCK" "$a" <<'PY'
+python3 -I - "$PENT_RUN_SOCK" "$a" <<'PY'
 import socket, sys
 path, code = sys.argv[1], sys.argv[2]
 lines = [
@@ -37,8 +37,8 @@ cat "$A" 2>/dev/null || echo a-still-refused
 "$P" allow "$a" >/dev/null 2>&1 || echo allow-fails
 "$P" deny --remember "$a" >/dev/null 2>&1 || echo wide-deny-fails
 "$P" deny "$a" >/dev/null 2>&1 && echo denied
-"$P" skip "$b" "the build needs b" >/dev/null 2>&1 && echo skipped
-"$P" skip zzzzzz "no such question" >/dev/null 2>&1 || echo unknown-fails
+"$P" justify "$b" "the build needs b" >/dev/null 2>&1 && echo skipped
+"$P" justify zzzzzz "no such question" >/dev/null 2>&1 || echo unknown-fails
 python3 -I - "$S" <<'PY'
 import socket, sys
 try:
@@ -50,13 +50,13 @@ PY
 echo "$b" > "$T/b-code"
 "#;
 
-/// `agent.sock`: the agent reads the refusals of its run,
+/// `run.sock`: the agent reads the refusals of its run,
 /// denies one question for this run and sends another up to the human. No
 /// line on the socket allows, `pent allow` fails in the sandbox, and the
 /// program cannot reach `pentd.sock`.
 #[test]
-fn the_agent_can_deny_and_skip_but_never_allow() -> TestResult {
-    let test = "the_agent_can_deny_and_skip_but_never_allow";
+fn the_agent_can_deny_and_justify_but_never_allow() -> TestResult {
+    let test = "the_agent_can_deny_and_justify_but_never_allow";
     if !have_tools(test, &["sh", "cat", "grep", "sed", "python3"]) || !sandbox_ready(test) {
         return Ok(());
     }
@@ -118,13 +118,13 @@ fn the_agent_can_deny_and_skip_but_never_allow() -> TestResult {
         matches!(&open[..], [q] if q.id.to_string() == b_code.trim()),
         "{text}"
     );
-    let skips: Vec<pent_rules::Skip> = text
+    let justifications: Vec<pent_rules::Justify> = text
         .lines()
         .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
-        .filter_map(|value| serde_json::from_value(value.get("skip")?.clone()).ok())
+        .filter_map(|value| serde_json::from_value(value.get("justify")?.clone()).ok())
         .collect();
     assert!(
-        matches!(&skips[..], [s] if s.id.to_string() == b_code.trim()
+        matches!(&justifications[..], [s] if s.id.to_string() == b_code.trim()
             && s.reason.as_str() == "the build needs b"),
         "{text}"
     );
@@ -132,7 +132,7 @@ fn the_agent_can_deny_and_skip_but_never_allow() -> TestResult {
     let left: Vec<std::ffi::OsString> = std::fs::read_dir(rt.xdg())?
         .filter_map(Result::ok)
         .map(|e| e.file_name())
-        .filter(|name| name.to_string_lossy().starts_with("pent-agent-"))
+        .filter(|name| name.to_string_lossy().starts_with("pent-run-"))
         .collect();
     assert!(left.is_empty(), "{left:?}");
     Ok(())

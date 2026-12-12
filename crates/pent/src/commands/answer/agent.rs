@@ -1,13 +1,13 @@
 //! The commands of the agent inside the sandbox of `pent run`: `pent deny`,
-//! `pent skip` and `pent denials` through `agent.sock`, and the mark file of
+//! `pent justify` and `pent denials` through `run.sock`, and the mark file of
 //! `pent denials --new`.
 
 use pent_rules::{
-    safe, AgentDenial, AgentReason, AgentReply, AgentRequest, Decision, QuestionId, Skip,
+    safe, AgentDenial, AgentReason, AgentReply, AgentRequest, Decision, Justify, QuestionId,
 };
 
 use super::{time_text, why_text};
-use crate::cli::{AnswerArgs, SkipArgs};
+use crate::cli::{AnswerArgs, JustifyArgs};
 use crate::error::CliError;
 use crate::ui;
 
@@ -41,12 +41,12 @@ pub(super) async fn agent_deny(
     .await
 }
 
-/// `pent skip ID REASON`: send a question up to the human, inside the
+/// `pent justify ID REASON`: send a question up to the human, inside the
 /// sandbox.
-pub(crate) async fn skip(args: &SkipArgs) -> Result<(), CliError> {
+pub(crate) async fn justify(args: &JustifyArgs) -> Result<(), CliError> {
     let Some(socket) = crate::agent::agent_socket() else {
         return Err(CliError::Other(
-            "pent skip works only inside the sandbox of pent run".to_string(),
+            "pent justify works only inside the sandbox of pent run".to_string(),
         ));
     };
     let id: QuestionId = args.id.parse()?;
@@ -54,7 +54,7 @@ pub(crate) async fn skip(args: &SkipArgs) -> Result<(), CliError> {
         AgentReason::try_from(args.reason.clone()).map_err(|e| CliError::Other(e.to_string()))?;
     agent_done(
         &socket,
-        &AgentRequest::Skip(Skip { id, reason }),
+        &AgentRequest::Justify(Justify { id, reason }),
         &format!("question {id}: sent to the human"),
     )
     .await
@@ -76,7 +76,7 @@ async fn agent_done(
             AgentReply::Denial(_) | AgentReply::End { .. } | AgentReply::NewEnd { .. } => {}
         }
     }
-    Err(CliError::Other("agent.sock gave no result".to_string()))
+    Err(CliError::Other("run.sock gave no result".to_string()))
 }
 
 /// `pent denials` inside the sandbox: the refusals of this run.
@@ -236,7 +236,7 @@ pub(super) fn report_new(
     }
     out.flush()?;
     let Some(next) = next else {
-        return Err(CliError::Other("agent.sock gave no mark".to_string()));
+        return Err(CliError::Other("run.sock gave no mark".to_string()));
     };
     marks.set_len(0)?;
     marks.rewind()?;

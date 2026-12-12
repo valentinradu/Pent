@@ -31,7 +31,7 @@ impl Hub {
         }
     }
 
-    /// Send the open questions and the skips to `outbox`, as
+    /// Send the open questions and the justifications to `outbox`, as
     /// one batch with an end.
     pub(super) fn send_questions(&self, outbox: &Outbox) {
         let mut batch = Batch::default();
@@ -39,8 +39,8 @@ impl Hub {
         for question in state.queue.open() {
             batch.push(&Message::Question(question.clone()));
         }
-        for skip in state.queue.skips() {
-            batch.push(&Message::Skip(skip));
+        for justification in state.queue.justifications() {
+            batch.push(&Message::Justify(justification));
         }
         drop(state);
         batch.push(&Message::End);
@@ -81,8 +81,8 @@ impl Hub {
         for question in state.queue.open() {
             batch.push(&Message::Question(question.clone()));
         }
-        for skip in state.queue.skips() {
-            batch.push(&Message::Skip(skip));
+        for justification in state.queue.justifications() {
+            batch.push(&Message::Justify(justification));
         }
         for question in state.policies.values() {
             batch.push(&Message::PolicyQuestion(question.clone()));

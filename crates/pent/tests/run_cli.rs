@@ -204,7 +204,7 @@ fn denials_new_fails_outside_the_sandbox() -> TestResult {
     let file = dir.path().join("hook.mark");
     let mut cmd = Command::new(PENT);
     xdg.apply(&mut cmd)
-        .env_remove("PENT_AGENT_SOCK")
+        .env_remove("PENT_RUN_SOCK")
         .args(["denials", "--new"])
         .arg(&file)
         .stdin(Stdio::null());

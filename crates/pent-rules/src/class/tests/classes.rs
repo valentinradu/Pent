@@ -150,23 +150,23 @@ fn each_sensitive_reason_has_a_warning() {
     }
 }
 
-/// SEC-7: the `agent.sock` of another run is in the pent class. Only a
+/// SEC-7: the `run.sock` of another run is in the pent class. Only a
 /// directory with the prefix next to a directory of pent or in `/tmp`
 /// counts.
 #[test]
 fn the_agent_socket_of_another_run_is_in_the_pent_class() {
     for s in [
-        "/run/user/1000/pent-agent-123456/agent.sock",
-        "/tmp/pent-agent-777777/agent.sock",
+        "/run/user/1000/pent-run-123456/run.sock",
+        "/tmp/pent-run-777777/run.sock",
     ] {
         assert_eq!(socket_class(s), Class::Pent, "{s}");
         let p = path(s);
         assert!(classifier().widths(&Access::UnixSocket(&p)).is_empty());
     }
     for s in [
-        "/home/u/src/pent-agent-1/agent.sock",
-        "/run/user/1000/pent-agents/agent.sock",
-        "/run/user/1000/pent-agent-1/sub/agent.sock",
+        "/home/u/src/pent-run-1/run.sock",
+        "/run/user/1000/pent-runs/run.sock",
+        "/run/user/1000/pent-run-1/sub/run.sock",
     ] {
         assert_eq!(socket_class(s), Class::Normal, "{s}");
     }
