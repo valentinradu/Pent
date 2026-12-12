@@ -304,3 +304,37 @@ Description: Run processes under filesystem and network containment
  (Linux Landlock + network namespaces) with a built-in DNS/TCP proxy for domain
  allowlisting.
 
+Package: pent
+Version: 0.4.0
+Architecture: amd64
+Maintainer: Valentin Radu
+Installed-Size: 9898
+Filename: ./pent_0.4.0_amd64.deb
+Size: 2565452
+MD5sum: d6cd67b274787063d5150b24534ca70e
+SHA1: 9d7a7a091592d706aec9197710b9e2e3a180a8aa
+SHA256: 942668a62c509657e743f01cb73b15784478cb488342f28aef4716dc039a0527
+Section: utils
+Priority: optional
+Description: Run processes under filesystem and network containment
+ Wrap any process in a filesystem and network sandbox using native OS mechanisms
+ (Linux Landlock + network namespaces) with a built-in DNS/TCP proxy for domain
+ allowlisting.
+
+Package: pent
+Version: 0.4.0
+Architecture: arm64
+Maintainer: Valentin Radu
+Installed-Size: 9665
+Filename: ./pent_0.4.0_arm64.deb
+Size: 2301040
+MD5sum: 5e4e3c6def5221a559e43af8277940d0
+SHA1: 21f39ab8e276d023a1174adf2ca5f62055b09b94
+SHA256: c165dee45124eba852ef97fb0091a02d3e38770abf522a7bbe2abfb101f1dd81
+Section: utils
+Priority: optional
+Description: Run processes under filesystem and network containment
+ Wrap any process in a filesystem and network sandbox using native OS mechanisms
+ (Linux Landlock + network namespaces) with a built-in DNS/TCP proxy for domain
+ allowlisting.
+

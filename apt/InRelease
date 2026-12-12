@@ -8,27 +8,27 @@ Codename: stable
 Architectures: amd64 arm64
 Components: main
 Description: Pent APT repository
-Date: Fri, 11 Dec 2026 23:18:59 +0000
+Date: Sat, 12 Dec 2026 18:13:07 +0000
 MD5Sum:
- dcbf7996fdddcb258666bfa452a1c47e            10494 Packages
- 2961cc051444daa7211ccbdbcaffce05             2269 Packages.gz
- 6719ab7b51739e002f6d944e10f35644              171 Release
+ b2da36903a4db163a9e92bafddb4771d            11660 Packages
+ de032548d47bf191a5e232b22ec5047e             2483 Packages.gz
+ 3a7854444a2bb5dcaf70756ca99ec20f              171 Release
 SHA1:
- e2a27ddbd9ed608c907a3d1238cc192ec14f4e9c            10494 Packages
- 44a91285775d32604043ec79df2474c2eb46bb26             2269 Packages.gz
- 026c7fa733e9a02648dce6175efc8394bc10a24b              171 Release
+ dd502348e4e3e7631af607cf680380df6c9544d1            11660 Packages
+ 23848ea0eebd56c4562d0f5f85eecca3803eaa32             2483 Packages.gz
+ de6e9513a9069067b78dc884cc429c90e911ad74              171 Release
 SHA256:
- 1a93c5111fa7be35417d5e956407884468071623bd1b52dc8c1a2f1dae41ac1d            10494 Packages
- 0d72df636b6556c93bd3f641a8b0d4459bcd70ba50611d5900fe78926531503e             2269 Packages.gz
- c19584ccf52fee59b9a1d3705656556b09ef7b97307c8423d97809e6260a6871              171 Release
+ 0bcc7286b3b0043cf4cb1461fb7aa03aad8b65c14952f380247c509209c8ccfc            11660 Packages
+ 35f1ff9c1834deb4db7201794c8e10d16b3955f8a84ca5634f2d122653ea5d10             2483 Packages.gz
+ 94a95801e78defc83f41cfdc41a0192830f89b2d9318fe746b8f00a4f7c662e7              171 Release
 SHA512:
- e939bd0ade0a4f9b1b1897342404169b1c96329317a685111edda9f6d460b2bdb5b92f9fab6dbb749e5d6bff589ef5879d98e7a2f856f30f37e7e8db01d2ce33            10494 Packages
- 300268012b85b3635cfc876a3747057ad844d378c2ec7831a30095d9d7049260259f06521d885273b31505bf6994e47a96637ad0f76df8748557e0b396930cab             2269 Packages.gz
- 591ab92520dac81f56ab0182a490638d9ef6bedac981b29809984fafbac9565f725e8ada2ff5507e2d9ad8e0e947a0aecb17a96f33e7c975c5a29779e6adf4d5              171 Release
+ 054567df6a6660c8159895c99a8ed339c371f63f032e1f55ecc29ad58fa395659b23da8bfbf284488d7cff9ef3a8496a448891e3efb5e96fa5d9af09ebb6b111            11660 Packages
+ 1218490cdb3e8390b9b31b51e440a81a35022476a298cd97958b5c2b703302de141cfab6a10c60e9a138a7c23fdf0131ff7ea26d2722be2f18d25384a067a5b2             2483 Packages.gz
+ d29ebc0ad3f578ba1be77855335024cd2aec5b3afcf29cb46fa1af112fdf81c485f9b80e775fce7ddc78e322594020da4e8876f82105f7978948180eeea65465              171 Release
 -----BEGIN PGP SIGNATURE-----
 
-iHUEARYKAB0WIQRNp7Vym4X0souOTxRtK9Lure/4yQUCaxyE4wAKCRBtK9Lure/4
-yS8tAQC3YcN5eIir/G8xgeVtZOf3od9CEGmiQYvV84N2dKw2dgEAg7hEniQALR5Z
-W55Uqw6bZXMsxzCVFbKrytxYXSV5FQQ=
-=Jiw5
+iHUEARYKAB0WIQRNp7Vym4X0souOTxRtK9Lure/4yQUCax2OswAKCRBtK9Lure/4
+yQaMAQDHttrXMU3Mb0X9n0+QrOhR53TfKFHKRxy3WnSNdeQLkwD9GN27gtaPo0K1
+AJ335AnyBxQd7LECzrUhsHTeXBTv4gA=
+=E7yh
 -----END PGP SIGNATURE-----
