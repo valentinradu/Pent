@@ -111,26 +111,6 @@ enum Width {
     Subtree,
 }
 
-/// The source of a rule as the file writes it. `model` is only here to
-/// give a clear error: test builds with a judge (2026-11) wrote it, and
-/// pent has no model now.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-enum FileSource {
-    Human,
-    Agent,
-    Model,
-}
-
-impl From<Source> for FileSource {
-    fn from(source: Source) -> Self {
-        match source {
-            Source::Human => Self::Human,
-            Source::Agent => Self::Agent,
-        }
-    }
-}
-
 /// One `[[rule]]` table.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -145,7 +125,7 @@ pub(super) struct Entry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     port: Option<NonZeroU16>,
     decision: Decision,
-    source: FileSource,
+    source: Source,
     created: Datetime,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     workspace: Option<PathBuf>,
@@ -161,7 +141,7 @@ impl Entry {
             domain: None,
             port: None,
             decision: rule.decision,
-            source: rule.source.into(),
+            source: rule.source,
             created: to_datetime(rule.created)?,
             workspace: rule.workspace.as_ref().map(|w| w.as_path().to_path_buf()),
         };
@@ -196,11 +176,6 @@ impl Entry {
         {
             return Err(EntryError::NotPermitted { field, kind });
         }
-        let source = match self.source {
-            FileSource::Human => Source::Human,
-            FileSource::Agent => Source::Agent,
-            FileSource::Model => return Err(EntryError::ModelSource),
-        };
         let missing = |field| EntryError::Missing { field };
         let target = match kind.group() {
             Group::File(file_kind) => {
@@ -228,7 +203,7 @@ impl Entry {
         Ok(Rule {
             target,
             decision: self.decision,
-            source,
+            source: self.source,
             created: from_datetime(&self.created).ok_or(EntryError::Date(self.created))?,
             workspace: self.workspace.map(RulePath::new).transpose()?,
         })

@@ -123,13 +123,6 @@ pub enum EntryError {
          for example 2026-11-22T12:00:00Z"
     )]
     Date(Datetime),
-    /// The source is `model`: a test build with a judge wrote the rule,
-    /// and pent has no model now.
-    #[error(
-        "the source \"model\" is from a test build with a model; pent has no model now: \
-         delete the rule, or write source = \"human\" if you keep it"
-    )]
-    ModelSource,
 }
 
 /// The version alone. Pent reads it before the strict parse.
