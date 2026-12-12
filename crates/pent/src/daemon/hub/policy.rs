@@ -1,6 +1,6 @@
 //! The questions about project policies in pentd: a run waits at its start
 //! for the human, and `pent monitor` signs the policy or declines it
-//! (`docs/design/pent.md`, section 12).
+//! (`docs/design/pent.md`, section 12.1).
 //!
 //! pentd only relays. It keeps no rule and decides nothing: `pent run`
 //! checks the signature again after the answer, so an answer of

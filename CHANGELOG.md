@@ -6,6 +6,11 @@ Pent is below 1.0, so a minor version can break what you have.
 
 ## Unreleased
 
+This release adds policies that you write by hand: a global policy for
+each program, and project policies in `.pent.toml` that only narrow and
+apply only with your signature. See section 12.1 of
+[docs/design/pent.md](docs/design/pent.md).
+
 ### Added
 
 - **The global policy:** `~/.config/pent/policy.toml`, in the format of

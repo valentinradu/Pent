@@ -309,7 +309,7 @@ too slow on a normal machine (decision of the user, 2026-12-12).
 command = ["sh", "-c", "notify-send -A open=Open pent \"$PENT_PENDING programs need your attention\" | grep -q open && foot -e pent monitor"]
 ```
 
-## 12. The rules
+## 12. The rules and the policies
 
 - **The key is the root program:** the file name of the program after
   `pent run --`, or `--key NAME`. A rule holds for the whole process tree.
@@ -341,37 +341,6 @@ command = ["sh", "-c", "notify-send -A open=Open pent \"$PENT_PENDING programs n
   writes `# added YYYY-MM-DD` above each line that it adds, and an update
   keeps the comments of the user.
 - **pentd is the only writer.** The sandbox cannot see the rules.
-- **The global policy** is `~/.config/pent/policy.toml`, in the same
-  format, with a section `[default]` for each program and `[program.KEY]`
-  for one program. Only the user writes it. It joins the remembered
-  answers in the global layer of a run (section 7).
-- **A project policy** is `.pent.toml` in the workspace or in a parent
-  folder below the home directory. It can only narrow: `deny`, `only`, and
-  a `default` of `ask` or `deny`. A path can start with `./`, the folder of
-  the file. When a project narrows the workspace or a flag, that width
-  leaves the static grants, and FUSE and the chain decide each access
-  there.
-- **A signature is the sign-off of a human.** A project policy applies
-  only with an SSH signature (namespace `pent-policy`) of a key in
-  `~/.config/pent/allowed_signers`, over the folder, the time and the
-  exact file. `pent key init` makes the key, and `pent policy sign` signs
-  after it shows the changes. An agent can edit `.pent.toml`; the change
-  does nothing until the human signs it. Until then, a run uses the last
-  signed copy, and pent refuses an older signature for the folder.
-- **The approval at the start of a run.** When a `.pent.toml` has no
-  valid signature, `pent run` sends its text to pentd and waits before the
-  program starts. `pent monitor` shows the policy, its changes since the
-  last signed copy, and each change that removes a restriction in red.
-  `S` signs the text with the key of the user, and `d` runs with the last
-  signed copy, or with no project policy. pentd only relays: the run
-  checks the signature again after the answer. `--policy=verified`, a run
-  with no pentd, and a file that is not valid ask nothing.
-- **The monitor names the layers.** `pent run` sends the layers of its
-  policy to pentd, with the signature, the defaults and the `only` lists
-  of each one. `pent monitor` shows them with each request of the run. The
-  event of a refusal by a policy names the layer and the line. The rules
-  tab shows the remembered answers, the global policy and the project
-  policy of each live session.
 - **Profiles** are named sets of rules in `~/.local/state/pent/profiles/`.
   `pent rules profile save NAME --from KEY [N...]` copies rules into a
   profile, and `pent rules profile use NAME KEY` links a key to it. At the
@@ -385,11 +354,71 @@ command = ["sh", "-c", "notify-send -A open=Open pent \"$PENT_PENDING programs n
   workspace, and `remember here` for the workspace of the run. The file
   keeps the rules of a workspace in its `[workspace."PATH".AREA]` sections.
 
+### 12.1 The policies and the signatures
+
+- **Authority comes from reachability.** The program in the sandbox
+  cannot see the files of pent, so it cannot change the global policy,
+  the key, the allowed signers or the signed copies. It can write a file
+  in the project.
+- **The global policy can widen.** Only the user writes it:
+  `~/.config/pent/policy.toml`, in the format of the rule files, with a
+  section `[default]` for each program and `[program.KEY]` for one
+  program. It joins the remembered answers in the global layer of a run
+  (section 7).
+- **A project policy can only narrow.** It is `.pent.toml` in the
+  workspace or in a parent folder below the home directory: `deny`,
+  `only`, and a `default` of `ask` or `deny`. A path can start with `./`,
+  the folder of the file. An `allow` is an error.
+
+  ```toml
+  # ~/projects/app/.pent.toml
+  version = 2
+
+  [files]
+  deny.read = ["./.env", "./secrets/**"]
+
+  [network]
+  default = "ask"
+  ```
+
+  When a project narrows the workspace or a flag, that width leaves the
+  static grants, and FUSE and the chain decide each access there.
+- **A signature is the sign-off of a human.** A project policy applies
+  only with an SSH signature (`sshsig`, Ed25519, namespace `pent-policy`)
+  of a key in `~/.config/pent/allowed_signers`. The signed text is a
+  header with the absolute folder and the time, and the exact bytes of
+  `.pent.toml`, so a copy in another folder has no valid signature. The
+  signature is `.pent.toml.sig`, next to the file and in git, and
+  `ssh-keygen -Y verify` can check it. `pent key init` makes the key in
+  `~/.config/pent/keys/`; pent never signs with a key of `ssh-agent`,
+  because a run can reach its socket.
+- **No rollback.** Pent keeps, for each folder, the time of the newest
+  valid signature and a copy of the content that it signed. It refuses an
+  older signature. When the file changes, when its signature is missing or
+  not valid, or when the file goes, a run uses the signed copy. An agent
+  can thus edit `.pent.toml`, and the change does nothing until the human
+  signs it.
+- **The approval at the start of a run.** When a `.pent.toml` has no
+  valid signature, `pent run` sends its text to pentd and waits before the
+  program starts. `pent monitor` shows the policy, its changes since the
+  last signed copy, and each change that removes a restriction in red.
+  `S` signs the text with the key of the user, and `d` runs with the last
+  signed copy, or with no project policy. pentd only relays: the run
+  checks the signature again after the answer. `--policy=verified`, a run
+  with no pentd, and a file that is not valid ask nothing.
+  `pent policy sign` does the same on a terminal.
+- **The monitor names the layers.** `pent run` sends the layers of its
+  policy to pentd, with the signature, the defaults and the `only` lists
+  of each one. `pent monitor` shows them with each request of the run. The
+  event of a refusal by a policy names the layer and the line. The rules
+  tab shows the remembered answers, the global policy and the project
+  policy of each live session.
+
 ## 13. The command line
 
 | Command | Description |
 |---|---|
-| `pent run [-w[=DIR]] [FLAGS] -- CMD` | Run a command. The flags are answers in advance for this run. |
+| `pent run [-w[=DIR]] [FLAGS] -- CMD` | Run a command. The flags are answers in advance for this run. `--policy=verified` uses the last signed copy of a project policy and asks nothing. |
 | `pent monitor` | Answer the questions. |
 | `pent questions` | List the open questions with their menus (`--json` for a script). |
 | `pent allow ID`, `pent deny ID` | Answer one question. `--width N` picks the target in the menu (0 is the exact target), `--remember` keeps a rule, and `--remember --here` keeps it for the workspace of the run. |
@@ -397,6 +426,8 @@ command = ["sh", "-c", "notify-send -A open=Open pent \"$PENT_PENDING programs n
 | `pent denials [SESSION]` | Show the refusals of a session, or of each session, up to 5 minutes after its end. In the sandbox: the refusals of the run, or with `--new MARK_FILE` only the new ones. |
 | `pent rules list`, `show KEY`, `forget KEY [RULE]` | Read and change the rules. `forget` takes the number that `show` gives. |
 | `pent rules profile list`, `show`, `save`, `use`, `unuse`, `delete` | The profiles (section 12). |
+| `pent key init` | Make the key of the user that signs the project policies, and trust it. |
+| `pent policy sign [DIR]`, `verify`, `explain`, `forget` | Sign the project policy of a folder after a confirmation, check its signature, show the policies of a folder in plain words, or forget the signed copy (section 12.1). |
 | `pent daemon` | Run pentd in the foreground. |
 | `pent check` | Show what the kernel gives (Landlock, user namespaces, FUSE, the PID namespace). |
 | `pent config init`, `show`, `edit` | The global settings. |

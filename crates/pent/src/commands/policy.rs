@@ -1,6 +1,6 @@
 //! `pent key init` and `pent policy sign|verify|explain`: the key of the
 //! user and the signatures of the project policies (`docs/design/pent.md`,
-//! section 12).
+//! section 12.1).
 
 use std::io::{BufRead as _, IsTerminal as _};
 use std::path::{Path, PathBuf};

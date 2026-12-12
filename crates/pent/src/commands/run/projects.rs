@@ -1,6 +1,6 @@
 //! The project layers of a run: the `.pent.toml` of the workspace and of
 //! each parent folder below the home directory (`docs/design/pent.md`,
-//! section 12). A layer applies only with a valid signature of a trusted
+//! section 12.1). A layer applies only with a valid signature of a trusted
 //! key.
 //!
 //! A file with no valid signature makes the run wait at its start: pentd

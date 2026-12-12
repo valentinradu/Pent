@@ -138,7 +138,7 @@ Commits `fb5f418` to the removal of the old keys, on `next`.
 - **The command:** `pent skip ID REASON` becomes `pent justify ID REASON`.
 - **The Claude Code hook** in `examples/claude-code` changes with them.
 
-### 8. The documents and the release
+### 8. The documents and the release (the documents are done)
 
 - The design gets a new section on the policies and the signatures.
 - `docs/security/` gets new claims, each with a test. They go in a new

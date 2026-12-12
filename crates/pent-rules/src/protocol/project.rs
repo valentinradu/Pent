@@ -1,6 +1,6 @@
 //! The question about a project policy: `pent run` found a `.pent.toml`
 //! with no valid signature, and it waits at its start for the human
-//! (`docs/design/pent.md`, section 12).
+//! (`docs/design/pent.md`, section 12.1).
 
 use serde::{Deserialize, Serialize};
 
