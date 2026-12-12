@@ -4,7 +4,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/1.1.0/),
 and the versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Pent is below 1.0, so a minor version can break what you have.
 
-## Unreleased
+## 0.4.0 — 2026-12-12
 
 This release adds policies that you write by hand: a global policy for
 each program, and project policies in `.pent.toml` that only narrow and

@@ -1002,7 +1002,7 @@ dependencies = [
 
 [[package]]
 name = "pent"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "clap",
  "clap_mangen",
@@ -1026,7 +1026,7 @@ dependencies = [
 
 [[package]]
 name = "pent-proxy"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "pent-rules",
  "pent-settings",
@@ -1038,7 +1038,7 @@ dependencies = [
 
 [[package]]
 name = "pent-rules"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -1050,7 +1050,7 @@ dependencies = [
 
 [[package]]
 name = "pent-sandbox"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "dirs",
  "fuser",
@@ -1065,7 +1065,7 @@ dependencies = [
 
 [[package]]
 name = "pent-settings"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "dirs",
  "libc",
