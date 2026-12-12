@@ -1,7 +1,8 @@
 # The plan for the release after 0.3.0 (0.4.0)
 
-Delete this file when each step is done. After each step, the user runs
-`/code-review`, and we fix each finding before the next step.
+Delete this file when each step is done. Each step gets its own commit.
+The user runs `/code-review` at the end of step 8, and we fix each
+finding.
 
 ## The model of the policies
 
@@ -80,8 +81,11 @@ Commits `fb5f418` to the removal of the old keys, on `next`.
 - **The signature file:** `.pent.toml.sig`, next to the file, in git. The
   signature thus goes with the repository: on another machine, or for a
   teammate who trusts your key, the policy applies with no question.
-- **The signed text** is the exact bytes of `.pent.toml`, with one header
-  line that pent adds before it signs: the time of the signature.
+- **The signed text** is the exact bytes of `.pent.toml`, with a header
+  that pent adds before it signs: the time of the signature and the
+  absolute path of the folder. A copy of the file and its signature in
+  another folder thus has no valid signature there, and pent asks again.
+  A move of the project also needs a new signature.
 - **No rollback:** pent keeps the time of the newest valid signature for
   each project folder, in its state directory. It refuses an older
   signature, so a program cannot restore an old signed version.
@@ -133,7 +137,6 @@ Commits `fb5f418` to the removal of the old keys, on `next`.
   becomes `PENT_RUN_SOCK`.
 - **The command:** `pent skip ID REASON` becomes `pent justify ID REASON`.
 - **The Claude Code hook** in `examples/claude-code` changes with them.
-- The user asked for better names. Confirm these names before this step.
 
 ### 8. The documents and the release
 
@@ -145,11 +148,10 @@ Commits `fb5f418` to the removal of the old keys, on `next`.
 - The CHANGELOG gets the 0.4.0 entry. Then the CI, the tag and the
   release.
 
-## Open questions
+## Decisions
 
-- **A signed policy that is copied to another project:** does it apply
-  there? It only narrows, but the user did not sign it for that folder.
-  Proposal: the signed header also holds the name of the project (a field
-  `project` in the file), and pent shows it at the first run in a new
-  folder.
-- **The names in step 7.**
+- **A signed policy that is copied to another folder** does not apply
+  there: the signed text holds the path of the folder (step 4).
+- **The names of step 7** are confirmed (2026-12-12).
+- **The review** comes at the end of step 8, not after each step
+  (2026-12-12).
